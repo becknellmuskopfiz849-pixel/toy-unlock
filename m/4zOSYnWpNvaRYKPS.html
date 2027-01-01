@@ -1,0 +1,2828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head><base href="https://www.bilibilitoy.com/toy/4zOSYnWpNvaRYKPS/63884446668800-v175395/"><script>window.__TOY_META__={"toy_id":63884446668800,"author_mid":0,"room":false};window.__TOY_SLUG__="4zOSYnWpNvaRYKPS";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=63884446668800;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/4zOSYnWpNvaRYKPS/63884446668800-v175395/index.html");}</script>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light only" />
+    <meta name="supported-color-schemes" content="light" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="口袋波兰球" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>boxob：口袋波兰球</title>
+    <style id="pb-boot-critical-css">
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #080c1a;
+      }
+      .pb-boot-loader {
+        position: fixed;
+        top: 0; right: 0; bottom: 0; left: 0;
+        z-index: 9500;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        padding: 54px 16px 36px 16px;
+        padding:
+          calc(var(--pb-safe-top, 18px) + 36px)
+          calc(var(--pb-safe-right, 0px) + 16px)
+          calc(var(--pb-safe-bottom, 0px) + 34px)
+          calc(var(--pb-safe-left, 0px) + 16px);
+        background:
+          radial-gradient(circle at 50% 48%, rgba(20, 32, 68, 0.56) 0%, rgba(8, 12, 26, 0.92) 78%);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+        color: #eef2ff;
+        user-select: none;
+        -webkit-user-select: none;
+        transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1), background 0.45s ease, visibility 0.48s;
+      }
+      .pb-boot-loader:not(.is-canvas-live) {
+        background-color: #080c1a;
+      }
+      /* Keep an unstyled game out of both hit testing and keyboard navigation. */
+      body.is-boot-splash #app-shell {
+        visibility: hidden;
+        pointer-events: none;
+      }
+      body.pb-style-error #app-shell,
+      body.pb-style-error #toy-admission,
+      body.pb-style-error #first-squad {
+        display: none;
+      }
+      body.pb-style-error #pb-boot-loader {
+        visibility: visible;
+      }
+      .pb-boot-loader.is-canvas-live {
+        background:
+          radial-gradient(circle at 50% 48%, rgba(8, 12, 26, 0) 24%, rgba(8, 12, 26, 0.34) 100%);
+      }
+      .pb-boot-loader.is-hidden {
+        display: none !important;
+      }
+      .pb-boot-loader.is-done {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .pbl-hero-header {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 10px;
+        width: 100%;
+        max-width: 380px;
+        animation: pblHeroFloat 3.0s ease-in-out infinite;
+        transition: opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .pb-boot-loader.is-done .pbl-hero-header {
+        opacity: 0;
+        transform: translateY(-26px) scale(0.95);
+      }
+      /* Match the landing plaza before any external styles have loaded. */
+      .pbl-brand-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 12px;
+        border-radius: 10px;
+        background: linear-gradient(#ae6836, #753613);
+        border: 2px solid #47260e;
+        box-shadow: 0 3px #311b10, inset 0 2px #e3a35c;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 11px;
+        font-weight: 900;
+        letter-spacing: 0.14em;
+        color: #fff3b0;
+        text-transform: uppercase;
+      }
+      .pbl-title-dot {
+        width: 6px;
+        height: 6px;
+        background: #ffd55e;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px #4a230c;
+      }
+      .pbl-pixel-logo-wrap {
+        width: 92%;
+        max-width: 344px;
+        filter: drop-shadow(0 8px 18px rgba(255, 203, 5, 0.26));
+      }
+      .pbl-pixel-logo {
+        display: block;
+        width: 100%;
+        height: auto;
+        image-rendering: pixelated;
+        image-rendering: crisp-edges;
+      }
+      .pbl-ch {
+        animation: pblCharPop 0.46s cubic-bezier(0.22, 1.45, 0.42, 1) both;
+        transform-box: fill-box;
+        transform-origin: center bottom;
+      }
+      .pbl-ch-0 { animation-delay: 0.02s; }
+      .pbl-ch-1 { animation-delay: 0.08s; }
+      .pbl-ch-2 { animation-delay: 0.14s; }
+      .pbl-ch-3 { animation-delay: 0.20s; }
+      .pbl-ch-4 { animation-delay: 0.26s; }
+      .pbl-twinkle-a {
+        animation: pblTwinkle 1.6s steps(2, end) infinite;
+      }
+      .pbl-twinkle-b {
+        animation: pblTwinkle 1.6s steps(2, end) 0.8s infinite;
+      }
+      @keyframes pblCharPop {
+        0% { opacity: 0; transform: translateY(-9px) scale(0.84); }
+        65% { opacity: 1; transform: translateY(1.5px) scale(1.06); }
+        100% { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes pblTwinkle {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.22; }
+      }
+      /* Pre-canvas bouncing pixel Polandball parade (fades cleanly once live planet canvas paints!) */
+      .pbl-center-parade {
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        gap: 18px;
+        height: 62px;
+        transition: opacity 0.36s ease, transform 0.36s ease;
+      }
+      .pb-boot-loader.is-canvas-live .pbl-center-parade {
+        opacity: 0;
+        transform: scale(0.86);
+        pointer-events: none;
+      }
+      .pbl-hop-unit {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .pbl-hop-ball {
+        width: 34px;
+        height: 34px;
+        image-rendering: pixelated;
+        animation: pblBallBounce 0.78s cubic-bezier(0.36, 0.07, 0.19, 0.97) infinite;
+      }
+      .pbl-hop-unit:nth-child(2) .pbl-hop-ball { animation-delay: 0.16s; }
+      .pbl-hop-unit:nth-child(3) .pbl-hop-ball { animation-delay: 0.32s; }
+      .pbl-hop-shadow {
+        width: 22px;
+        height: 4px;
+        background: rgba(125, 211, 252, 0.32);
+        animation: pblShadowPulse 0.78s ease-in-out infinite;
+      }
+      .pbl-hop-unit:nth-child(2) .pbl-hop-shadow { animation-delay: 0.16s; }
+      .pbl-hop-unit:nth-child(3) .pbl-hop-shadow { animation-delay: 0.32s; }
+      @keyframes pblBallBounce {
+        0%, 100% { transform: translateY(0) scaleX(1.08) scaleY(0.92); }
+        42% { transform: translateY(-14px) scaleX(0.94) scaleY(1.06); }
+        78% { transform: translateY(0) scaleX(1.04) scaleY(0.96); }
+      }
+      @keyframes pblShadowPulse {
+        0%, 100% { transform: scaleX(1); opacity: 0.55; }
+        42% { transform: scaleX(0.62); opacity: 0.22; }
+      }
+      /* Bottom Handheld 12-Segment Pixel Cartridge Progress Dock */
+      .pbl-bottom-dock {
+        width: 82%;
+        max-width: 268px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 7px;
+        transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.44s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      #pbl-retry {
+        min-height: 44px;
+        margin-top: 8px;
+        padding: 0 28px;
+        border: 2px solid #442813;
+        border-radius: 14px;
+        background: linear-gradient(#fff2b6, #ffc645);
+        color: #40210d;
+        font: bold 16px sans-serif;
+        box-shadow: 0 4px #8d491d;
+        cursor: pointer;
+        pointer-events: auto;
+      }
+      .pb-boot-loader.is-done .pbl-bottom-dock {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+      .pbl-status-row {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        color: #fff2d2;
+        text-shadow: 0 2px 0 #351a10;
+      }
+      .pbl-status-pct {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        color: #ffde59;
+      }
+      .pbl-bar-frame {
+        width: 100%;
+        padding: 4px;
+        background: #613b25;
+        border: 2px solid #492715;
+        border-radius: 9px;
+        box-shadow: 0 3px #30180e, inset 0 2px #aa7047;
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        gap: 3px;
+      }
+      .pbl-seg {
+        height: 10px;
+        background: #422719;
+        border-radius: 3px;
+        transition: background 0.14s steps(2, end), box-shadow 0.14s ease;
+      }
+      .pbl-seg.is-lit {
+        background: #ffe2a5;
+        box-shadow: inset 0 2px #fff8db, inset 0 -2px #d18e47;
+      }
+      .pbl-seg.is-lit.is-gold {
+        background: #ffcb05;
+        box-shadow: inset 0 2px 0 #fffce0, inset 0 -2px 0 #d97706;
+      }
+      @keyframes pblHeroFloat {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-4px); }
+      }
+      /* Seamless Splash -> Main Hub Chrome Handoff */
+      #top-bar,
+      #hub-top-plaque-row,
+      #planet-draw-guide-pill,
+      #hub-bottom-zone {
+        transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), transform 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      body.is-boot-splash #top-bar,
+      body.is-boot-splash #planet-draw-guide-pill {
+        opacity: 0 !important;
+        transform: translateY(-18px) !important;
+        pointer-events: none !important;
+      }
+      body.is-boot-splash #hub-top-plaque-row {
+        opacity: 0 !important;
+        transform: translate(-50%, -18px) !important;
+        pointer-events: none !important;
+      }
+      body.is-boot-splash #hub-bottom-zone {
+        opacity: 0 !important;
+        transform: translateY(24px) !important;
+        pointer-events: none !important;
+      }
+      body.is-boot-splash #evo-banner,
+      body.is-boot-splash #global-top-mm-banner,
+      body.is-boot-splash #duel-invite-modal {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    </style>
+    <script>
+      (function () {
+        // Early <head> Pure-Pixel Viewport & Safe-Area Injector + Legacy WebView Polyfills (iOS 13~18 / Chromium 75+)
+        if (typeof window.globalThis === 'undefined') {
+          window.globalThis = window;
+        }
+        if (typeof Element !== 'undefined') {
+          if (!Element.prototype.matches) {
+            Element.prototype.matches =
+              Element.prototype.msMatchesSelector || Element.prototype.webkitMatchesSelector;
+          }
+          if (!Element.prototype.closest) {
+            Element.prototype.closest = function (s) {
+              var el = this;
+              do {
+                if (el.nodeType === 1 && el.matches(s)) return el;
+                el = el.parentElement || el.parentNode;
+              } while (el !== null && el.nodeType === 1);
+              return null;
+            };
+          }
+          if (!Element.prototype.remove) {
+            Element.prototype.remove = function () {
+              if (this.parentNode) this.parentNode.removeChild(this);
+            };
+          }
+        }
+        if (typeof NodeList !== 'undefined' && NodeList.prototype && !NodeList.prototype.forEach) {
+          NodeList.prototype.forEach = Array.prototype.forEach;
+        }
+        var __pbEnvProbe = null;
+        var __pbLastViewport = '';
+        var __pbToySafe = { top: 0, right: 0, bottom: 0, left: 0 };
+        function __pbReadEnvInsets() {
+          var host = document.body || document.documentElement;
+          if (!host) return { top: 0, right: 0, bottom: 0, left: 0 };
+          if (!__pbEnvProbe || !__pbEnvProbe.parentNode) {
+            __pbEnvProbe = document.createElement('div');
+            __pbEnvProbe.style.cssText =
+              'position:fixed;top:0;left:0;width:0;height:0;pointer-events:none;visibility:hidden;' +
+              'padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);' +
+              'padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);';
+            host.appendChild(__pbEnvProbe);
+          }
+          var cs = window.getComputedStyle ? window.getComputedStyle(__pbEnvProbe) : null;
+          if (!cs) return { top: 0, right: 0, bottom: 0, left: 0 };
+          return {
+            top: Math.max(0, Math.round(parseFloat(cs.paddingTop) || 0)),
+            right: Math.max(0, Math.round(parseFloat(cs.paddingRight) || 0)),
+            bottom: Math.max(0, Math.round(parseFloat(cs.paddingBottom) || 0)),
+            left: Math.max(0, Math.round(parseFloat(cs.paddingLeft) || 0)),
+          };
+        }
+        function syncLegacyViewportUnit(toySafeOverride) {
+          if (toySafeOverride && typeof toySafeOverride === 'object') {
+            __pbToySafe.top = Math.max(0, Math.round(Number(toySafeOverride.top) || 0));
+            __pbToySafe.right = Math.max(0, Math.round(Number(toySafeOverride.right) || 0));
+            __pbToySafe.bottom = Math.max(0, Math.round(Number(toySafeOverride.bottom) || 0));
+            __pbToySafe.left = Math.max(0, Math.round(Number(toySafeOverride.left) || 0));
+          }
+          var root = document.documentElement;
+          var rawH = Math.max(240, Math.round(window.innerHeight || root.clientHeight || 640));
+          var rawW = Math.max(240, Math.round(window.innerWidth || root.clientWidth || 360));
+          var vh = rawH * 0.01;
+          var vw = rawW * 0.01;
+          var envIn = __pbReadEnvInsets();
+          var sTop = Math.min(84, Math.max(envIn.top, __pbToySafe.top));
+          var sRight = Math.min(84, Math.max(envIn.right, __pbToySafe.right));
+          var sBottom = Math.min(48, Math.max(envIn.bottom, __pbToySafe.bottom));
+          var sLeft = Math.min(84, Math.max(envIn.left, __pbToySafe.left));
+          var isLand = rawW > rawH || root.getAttribute('data-toy-orientation') === 'landscape';
+          var isShortLand = isLand && rawH <= 540;
+          var uaStr = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+          var isBiliHost = Boolean(
+            window.toy ||
+            /BiliApp|BiliHarmony/i.test(uaStr) ||
+            /bilibili\.com/i.test((window.location && window.location.hostname) || '') ||
+            /bilibili\.com/i.test((document && document.referrer) || '') ||
+            sTop >= 32
+          );
+          var useCenterSlot = isShortLand && isBiliHost;
+          // Window and visualViewport can both fire for one change. Read env() first:
+          // WebView safe-area padding can change while the CSS viewport stays fixed.
+          var viewportKey = [rawW, rawH, envIn.top, sTop, sRight, sBottom, sLeft, isShortLand, useCenterSlot].join('|');
+          if (viewportKey === __pbLastViewport) return;
+          __pbLastViewport = viewportKey;
+          // Toy reports the capsule height as part of the top inset. Only the
+          // central strip may use that space. Reserve the expanded Toy label.
+          var hudLeft = Math.max(164, sLeft + 108);
+          var hudRight = Math.max(256, sRight + 240);
+          var middle = rawW - hudLeft - hudRight;
+          var below = useCenterSlot ? Math.max(56, sTop + 2) : sTop + 7;
+          var slotTop = Math.max(10, envIn.top + 4);
+          var hubSlot = useCenterSlot && middle >= 390;
+          var townSlot = useCenterSlot && middle >= 330;
+          root.style.setProperty('--pb-hud-left', hudLeft + 'px');
+          root.style.setProperty('--pb-hud-right', hudRight + 'px');
+          root.style.setProperty('--pb-hud-below', below + 'px');
+          root.style.setProperty('--pb-draw-top', (isShortLand ? Math.max(44, below) : sTop + 42) + 'px');
+          root.style.setProperty('--pb-harbor-y', (hubSlot ? slotTop : below) + 'px');
+          root.style.setProperty('--pb-town-y', (townSlot ? slotTop : below) + 'px');
+          root.style.setProperty('--pb-town-left', (townSlot ? hudLeft : sLeft + 10) + 'px');
+          // When the safe row cannot fit all three groups, put social tools below navigation.
+          var smallTownKeys = rawW <= 650;
+          var townStack = !townSlot && rawW - sLeft - sRight < (smallTownKeys ? 502 : 576);
+          var townReserve = townStack ? 10 : (smallTownKeys ? 190 : 218);
+          root.style.setProperty('--pb-town-right', (townSlot ? hudRight : sRight + townReserve) + 'px');
+          // In the Toy center slot, align row two with the zoom keys and nav.
+          // The map + channel take 149px, followed by a 5px gap and 43px for the eye.
+          var socialY = townSlot ? slotTop + 43 : below + (townStack ? (smallTownKeys ? 41 : 43) : 0);
+          root.style.setProperty('--pb-town-social-y', socialY + 'px');
+          root.style.setProperty('--pb-town-social-right', (townSlot ? hudRight : sRight + 10) + 'px');
+          root.style.setProperty('--pb-town-social-limit', townSlot ? (middle - 149 - 5 - 43) + 'px' : 'none');
+          if (hubSlot) root.setAttribute('data-harbor-center', '');
+          else root.removeAttribute('data-harbor-center');
+          // The full player strip needs more space than the title of a dialog.
+          var stackHub = useCenterSlot && rawW - sLeft - sRight < 760;
+          if (stackHub) root.setAttribute('data-hub-below-caps', '');
+          else root.removeAttribute('data-hub-below-caps');
+          root.style.setProperty('--pb-wide-sheet-top', (useCenterSlot ? Math.max(42, sTop) : sTop) + 'px');
+          root.style.setProperty('--pb-app-h', rawH + 'px');
+          root.style.setProperty('--pb-app-w', rawW + 'px');
+          root.style.setProperty('--pb-vh', vh.toFixed(2) + 'px');
+          root.style.setProperty('--pb-vw', vw.toFixed(2) + 'px');
+          root.style.setProperty('--pb-safe-top', sTop + 'px');
+          root.style.setProperty('--pb-safe-right', sRight + 'px');
+          root.style.setProperty('--pb-safe-bottom', sBottom + 'px');
+          root.style.setProperty('--pb-safe-left', sLeft + 'px');
+          root.style.setProperty('--pb-bili-landscape-top', (useCenterSlot ? 4 : isShortLand ? Math.min(sTop, 8) : sTop) + 'px');
+          root.style.setProperty('--pb-bili-cap-left', (useCenterSlot ? 152 : 0) + 'px');
+          root.style.setProperty('--pb-bili-cap-right', (useCenterSlot ? 168 : 0) + 'px');
+        }
+        window.__pbSyncViewportMetrics = syncLegacyViewportUnit;
+        syncLegacyViewportUnit();
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', function () { syncLegacyViewportUnit(); }, { once: true });
+        }
+        window.addEventListener('resize', function () { syncLegacyViewportUnit(); }, { passive: true });
+        if (window.visualViewport && window.visualViewport.addEventListener) {
+          window.visualViewport.addEventListener('resize', function () { syncLegacyViewportUnit(); }, { passive: true });
+        }
+        window.addEventListener('orientationchange', function () {
+          setTimeout(function () { syncLegacyViewportUnit(); }, 120);
+        });
+
+        // CanvasRenderingContext2D.prototype.roundRect polyfill (missing on iOS < 16 / WebView < 97, and broken for scalar radii on Chrome 97~98!)
+        if (typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype) {
+          var _needsRoundRectPolyfill = typeof CanvasRenderingContext2D.prototype.roundRect !== 'function';
+          if (!_needsRoundRectPolyfill) {
+            try {
+              var _rrTestCanvas = document.createElement('canvas');
+              var _rrTestCtx = _rrTestCanvas && _rrTestCanvas.getContext ? _rrTestCanvas.getContext('2d') : null;
+              if (_rrTestCtx) {
+                _rrTestCtx.beginPath();
+                _rrTestCtx.roundRect(0, 0, 10, 10, 4);
+              }
+            } catch (_rrErr) {
+              _needsRoundRectPolyfill = true;
+            }
+          }
+          if (_needsRoundRectPolyfill) {
+            CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+              if (w < 0) { x += w; w = -w; }
+              if (h < 0) { y += h; h = -h; }
+              var r0 = 0, r1 = 0, r2 = 0, r3 = 0;
+              if (typeof radii === 'number') {
+                r0 = r1 = r2 = r3 = Math.max(0, Number(radii) || 0);
+              } else if (Array.isArray(radii) && radii.length > 0) {
+                var n = radii.map(function (v) { return Math.max(0, Number(v) || 0); });
+                if (n.length === 1) { r0 = r1 = r2 = r3 = n[0]; }
+                else if (n.length === 2) { r0 = r2 = n[0]; r1 = r3 = n[1]; }
+                else if (n.length === 3) { r0 = n[0]; r1 = r3 = n[1]; r2 = n[2]; }
+                else { r0 = n[0]; r1 = n[1]; r2 = n[2]; r3 = n[3]; }
+              }
+              var maxScale = Math.min(
+                1,
+                w / Math.max(1e-6, r0 + r1),
+                w / Math.max(1e-6, r3 + r2),
+                h / Math.max(1e-6, r0 + r3),
+                h / Math.max(1e-6, r1 + r2)
+              );
+              r0 *= maxScale; r1 *= maxScale; r2 *= maxScale; r3 *= maxScale;
+              this.moveTo(x + r0, y);
+              this.lineTo(x + w - r1, y);
+              if (r1 > 0) this.arcTo(x + w, y, x + w, y + r1, r1);
+              this.lineTo(x + w, y + h - r2);
+              if (r2 > 0) this.arcTo(x + w, y + h, x + w - r2, y + h, r2);
+              this.lineTo(x + r3, y + h);
+              if (r3 > 0) this.arcTo(x, y + h, x, y + h - r3, r3);
+              this.lineTo(x, y + r0);
+              if (r0 > 0) this.arcTo(x, y, x + r0, y, r0);
+              this.closePath();
+              return this;
+            };
+          }
+        }
+
+        // Standard ES2018~ES2023 safety shims for older iOS 11~15 / Android 7~10 WebViews
+        if (typeof Promise !== 'undefined' && Promise.prototype && typeof Promise.prototype.finally !== 'function') {
+          Promise.prototype.finally = function (onFinally) {
+            var P = this.constructor;
+            return this.then(
+              function (val) { return P.resolve(onFinally ? onFinally() : undefined).then(function () { return val; }); },
+              function (err) { return P.resolve(onFinally ? onFinally() : undefined).then(function () { throw err; }); }
+            );
+          };
+        }
+        // The external Toy SDK reads all three while evaluating, before window.toy exists.
+        ['entries', 'values'].forEach(function (method) {
+          if (typeof Object[method] === 'function') return;
+          Object.defineProperty(Object, method, { configurable: true, writable: true, value: function (obj) {
+            var result = [];
+            Object.keys(obj).forEach(function (key) {
+              if (Object.prototype.propertyIsEnumerable.call(obj, key)) {
+                result.push(method === 'entries' ? [key, obj[key]] : obj[key]);
+              }
+            });
+            return result;
+          } });
+        });
+        if (typeof Object.fromEntries !== 'function') {
+          Object.defineProperty(Object, 'fromEntries', { configurable: true, writable: true, value: function (entries) {
+            var result = {};
+            for (var pair of entries) {
+              if (Object(pair) !== pair) throw new TypeError('Expected an entry object');
+              // Define a data property even for "__proto__" and symbol keys.
+              Object.defineProperty(result, pair[0], {
+                value: pair[1], enumerable: true, writable: true, configurable: true
+              });
+            }
+            return result;
+          } });
+        }
+        if (!Object.hasOwn) {
+          Object.hasOwn = function (obj, prop) {
+            return Object.prototype.hasOwnProperty.call(Object(obj), prop);
+          };
+        }
+        if (!String.prototype.replaceAll) {
+          String.prototype.replaceAll = function (search, replacement) {
+            if (search instanceof RegExp) return this.replace(search, replacement);
+            return this.split(String(search)).join(String(replacement));
+          };
+        }
+        if (!Array.prototype.at) {
+          Array.prototype.at = function (n) {
+            var i = Math.trunc(n) || 0;
+            if (i < 0) i += this.length;
+            return i < 0 || i >= this.length ? undefined : this[i];
+          };
+        }
+        if (typeof Promise !== 'undefined' && typeof Promise.allSettled !== 'function') {
+          Promise.allSettled = function (items) {
+            return Promise.all(
+              Array.prototype.map.call(items, function (p) {
+                return Promise.resolve(p).then(
+                  function (value) { return { status: 'fulfilled', value: value }; },
+                  function (reason) { return { status: 'rejected', reason: reason }; }
+                );
+              })
+            );
+          };
+        }
+        if (typeof window.queueMicrotask !== 'function') {
+          window.queueMicrotask = function (cb) {
+            Promise.resolve().then(cb);
+          };
+        }
+
+        if (!('PointerEvent' in window)) {
+          var capturedTargets = {};
+          if (typeof Element !== 'undefined' && Element.prototype) {
+            if (!Element.prototype.setPointerCapture) {
+              Element.prototype.setPointerCapture = function (id) { capturedTargets[id] = this; };
+            }
+            if (!Element.prototype.releasePointerCapture) {
+              Element.prototype.releasePointerCapture = function (id) { if (capturedTargets[id] === this) delete capturedTargets[id]; };
+            }
+            if (!Element.prototype.hasPointerCapture) {
+              Element.prototype.hasPointerCapture = function (id) { return capturedTargets[id] === this; };
+            }
+          }
+          var dispatchSynthPointer = function (type, srcEvt, touch, ptrType, id) {
+            var captured = capturedTargets[id];
+            var target = (captured && captured.isConnected ? captured : null) || (touch && touch.target) || srcEvt.target || document;
+            var ev;
+            try {
+              ev = new CustomEvent(type, { bubbles: true, cancelable: true });
+            } catch (_) {
+              ev = document.createEvent('Event');
+              ev.initEvent(type, true, true);
+            }
+            var pt = touch || srcEvt;
+            ev.clientX = pt.clientX || 0;
+            ev.clientY = pt.clientY || 0;
+            ev.pageX = pt.pageX || 0;
+            ev.pageY = pt.pageY || 0;
+            ev.button = srcEvt.button || 0;
+            ev.pointerId = id;
+            ev.pointerType = ptrType;
+            ev.isPrimary = true;
+            var ok = target.dispatchEvent(ev);
+            if (type === 'pointerup' || type === 'pointercancel') {
+              delete capturedTargets[id];
+            }
+            if (!ok && srcEvt.cancelable) srcEvt.preventDefault();
+          };
+          var touchActive = false;
+          document.addEventListener('touchstart', function (e) {
+            touchActive = true;
+            for (var i = 0; i < e.changedTouches.length; i++) {
+              var t = e.changedTouches[i];
+              dispatchSynthPointer('pointerdown', e, t, 'touch', t.identifier + 2);
+            }
+          }, { passive: false });
+          document.addEventListener('touchmove', function (e) {
+            for (var i = 0; i < e.changedTouches.length; i++) {
+              var t = e.changedTouches[i];
+              dispatchSynthPointer('pointermove', e, t, 'touch', t.identifier + 2);
+            }
+          }, { passive: false });
+          document.addEventListener('touchend', function (e) {
+            for (var i = 0; i < e.changedTouches.length; i++) {
+              var t = e.changedTouches[i];
+              dispatchSynthPointer('pointerup', e, t, 'touch', t.identifier + 2);
+            }
+            setTimeout(function () { touchActive = false; }, 350);
+          }, { passive: false });
+          document.addEventListener('touchcancel', function (e) {
+            for (var i = 0; i < e.changedTouches.length; i++) {
+              var t = e.changedTouches[i];
+              dispatchSynthPointer('pointercancel', e, t, 'touch', t.identifier + 2);
+            }
+            touchActive = false;
+          }, { passive: false });
+          document.addEventListener('mousedown', function (e) {
+            if (!touchActive) dispatchSynthPointer('pointerdown', e, null, 'mouse', 1);
+          }, true);
+          document.addEventListener('mousemove', function (e) {
+            if (!touchActive) dispatchSynthPointer('pointermove', e, null, 'mouse', 1);
+          }, true);
+          document.addEventListener('mouseup', function (e) {
+            if (!touchActive) dispatchSynthPointer('pointerup', e, null, 'mouse', 1);
+          }, true);
+        }
+      })();
+    </script>
+    <!-- fflate, used by the drawing studio
+MIT License
+
+Copyright (c) 2023 Arjun Barrett
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+    -->
+  <style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+  <body class="is-boot-splash" data-pb-build="202701011325-fd110884">
+    <div class="pb-boot-loader" id="pb-boot-loader" role="status" aria-live="polite">
+      <div class="pbl-hero-header">
+        <div class="pbl-brand-badge">
+          <span class="pbl-title-dot"></span>
+          <span>BOXOB · POCKET PLANET</span>
+          <span class="pbl-title-dot"></span>
+        </div>
+        <div class="pbl-pixel-logo-wrap">
+          <svg class="pbl-pixel-logo" viewBox="0 0 120 32" shape-rendering="crispEdges" role="img" aria-label="口袋波兰球"><g class="pbl-ch pbl-ch-0"><path fill="#0E152B" d="M7 5h17v1h-17zM7 6h1v1h-1zM23 6h1v1h-1zM7 7h1v1h-1zM23 7h1v1h-1zM7 8h1v1h-1zM23 8h1v1h-1zM7 9h1v1h-1zM23 9h1v1h-1zM7 10h1v1h-1zM11 10h9v1h-9zM23 10h1v1h-1zM7 11h1v1h-1zM10 11h2v1h-2zM19 11h2v1h-2zM23 11h1v1h-1zM7 12h1v1h-1zM10 12h1v1h-1zM20 12h1v1h-1zM23 12h1v1h-1zM7 13h1v1h-1zM10 13h1v1h-1zM20 13h1v1h-1zM23 13h1v1h-1zM7 14h1v1h-1zM10 14h1v1h-1zM20 14h1v1h-1zM23 14h1v1h-1zM7 15h1v1h-1zM10 15h1v1h-1zM20 15h1v1h-1zM23 15h1v1h-1zM7 16h1v1h-1zM10 16h1v1h-1zM20 16h1v1h-1zM23 16h1v1h-1zM7 17h1v1h-1zM10 17h11v1h-11zM23 17h1v1h-1zM7 18h1v1h-1zM23 18h1v1h-1zM7 19h1v1h-1zM23 19h1v1h-1zM7 20h1v1h-1zM23 20h1v1h-1zM7 21h1v1h-1zM23 21h1v1h-1zM7 22h1v1h-1zM11 22h9v1h-9zM23 22h1v1h-1zM7 23h1v1h-1zM10 23h2v1h-2zM19 23h2v1h-2zM23 23h1v1h-1zM7 24h4v1h-4zM20 24h4v1h-4z"/><path fill="#B2520C" d="M11 8h9v1h-9zM10 9h11v1h-11zM10 10h1v1h-1zM20 10h1v1h-1zM11 20h9v1h-9zM10 21h11v1h-11zM8 22h3v1h-3zM20 22h3v1h-3zM8 23h2v1h-2zM21 23h2v1h-2z"/><path fill="#F59E0B" d="M8 17h2v1h-2zM21 17h2v1h-2zM8 18h15v1h-15zM8 19h15v1h-15zM8 20h3v1h-3zM20 20h3v1h-3zM8 21h2v1h-2zM21 21h2v1h-2z"/><path fill="#FFD426" d="M8 7h15v1h-15zM8 8h3v1h-3zM20 8h3v1h-3zM8 9h2v1h-2zM21 9h2v1h-2zM8 10h2v1h-2zM21 10h2v1h-2zM8 11h2v1h-2zM21 11h2v1h-2zM8 12h2v1h-2zM21 12h2v1h-2zM8 13h2v1h-2zM21 13h2v1h-2zM8 14h2v1h-2zM21 14h2v1h-2zM8 15h2v1h-2zM21 15h2v1h-2zM8 16h2v1h-2zM21 16h2v1h-2z"/><path fill="#FFFCE0" d="M8 6h15v1h-15z"/></g><g class="pbl-ch pbl-ch-1"><path fill="#0E152B" d="M40 4h3v1h-3zM31 5h10v1h-10zM42 5h2v1h-2zM30 6h2v1h-2zM35 6h2v1h-2zM39 6h1v1h-1zM43 6h1v1h-1zM29 7h2v1h-2zM35 7h2v1h-2zM39 7h1v1h-1zM43 7h4v1h-4zM28 8h2v1h-2zM35 8h2v1h-2zM46 8h1v1h-1zM28 9h1v1h-1zM46 9h1v1h-1zM28 10h1v1h-1zM46 10h1v1h-1zM28 11h1v1h-1zM33 11h1v1h-1zM46 11h1v1h-1zM28 12h1v1h-1zM46 12h1v1h-1zM28 13h1v1h-1zM30 13h1v1h-1zM34 13h2v1h-2zM38 13h1v1h-1zM46 13h1v1h-1zM28 14h3v1h-3zM34 14h2v1h-2zM38 14h2v1h-2zM46 14h1v1h-1zM28 15h1v1h-1zM46 15h1v1h-1zM28 16h1v1h-1zM46 16h1v1h-1zM28 17h1v1h-1zM46 17h1v1h-1zM28 18h1v1h-1zM46 18h1v1h-1zM28 19h1v1h-1zM44 19h3v1h-3zM28 20h1v1h-1zM35 20h3v1h-3zM44 20h3v1h-3zM28 21h1v1h-1zM38 21h1v1h-1zM46 21h1v1h-1zM28 22h1v1h-1zM38 22h2v1h-2zM46 22h1v1h-1zM28 23h4v1h-4zM38 23h3v1h-3zM46 23h1v1h-1zM31 24h1v1h-1zM38 24h1v1h-1zM40 24h3v1h-3zM46 24h1v1h-1zM31 25h2v1h-2zM35 25h4v1h-4zM42 25h5v1h-5zM32 26h4v1h-4z"/><path fill="#B2520C" d="M34 7h1v1h-1zM40 7h2v1h-2zM34 8h1v1h-1zM33 9h1v1h-1zM33 10h1v1h-1zM41 10h5v1h-5zM30 11h1v1h-1zM34 11h5v1h-5zM42 11h2v1h-2zM29 12h2v1h-2zM34 12h6v1h-6zM29 13h1v1h-1zM39 13h2v1h-2zM45 13h1v1h-1zM31 14h3v1h-3zM40 14h6v1h-6zM29 17h4v1h-4zM40 17h2v1h-2zM44 17h2v1h-2zM29 18h2v1h-2zM35 18h3v1h-3zM44 18h2v1h-2zM35 19h4v1h-4zM43 19h1v1h-1zM32 20h1v1h-1zM38 20h2v1h-2zM29 21h4v1h-4zM39 21h2v1h-2zM29 22h3v1h-3zM40 22h3v1h-3zM32 23h1v1h-1zM35 23h3v1h-3zM41 23h5v1h-5zM32 24h6v1h-6zM43 24h3v1h-3zM33 25h2v1h-2z"/><path fill="#F59E0B" d="M31 18h4v1h-4zM38 18h6v1h-6zM29 19h6v1h-6zM39 19h4v1h-4zM29 20h3v1h-3zM33 20h2v1h-2zM40 20h4v1h-4zM33 21h5v1h-5zM41 21h5v1h-5zM32 22h6v1h-6zM43 22h3v1h-3zM33 23h2v1h-2z"/><path fill="#FFD426" d="M41 6h1v1h-1zM32 7h2v1h-2zM37 7h2v1h-2zM42 7h1v1h-1zM31 8h3v1h-3zM37 8h2v1h-2zM42 8h1v1h-1zM30 9h3v1h-3zM37 9h9v1h-9zM29 10h4v1h-4zM34 10h7v1h-7zM29 11h1v1h-1zM31 11h2v1h-2zM39 11h2v1h-2zM31 12h2v1h-2zM40 12h2v1h-2zM44 12h2v1h-2zM31 13h3v1h-3zM41 13h4v1h-4zM36 14h2v1h-2zM36 15h2v1h-2zM29 16h17v1h-17zM33 17h7v1h-7zM42 17h2v1h-2z"/><path fill="#FFFCE0" d="M41 5h1v1h-1zM32 6h3v1h-3zM37 6h2v1h-2zM40 6h1v1h-1zM42 6h1v1h-1zM31 7h1v1h-1zM30 8h1v1h-1zM39 8h3v1h-3zM43 8h3v1h-3zM29 9h1v1h-1zM34 9h3v1h-3zM41 11h1v1h-1zM44 11h2v1h-2zM33 12h1v1h-1zM42 12h2v1h-2zM36 13h2v1h-2zM29 15h7v1h-7zM38 15h8v1h-8z"/></g><g class="pbl-ch pbl-ch-2"><path fill="#0E152B" d="M60 3h4v1h-4zM51 4h4v1h-4zM60 4h1v1h-1zM63 4h1v1h-1zM51 5h1v1h-1zM54 5h2v1h-2zM60 5h1v1h-1zM63 5h1v1h-1zM51 6h1v1h-1zM55 6h6v1h-6zM63 6h6v1h-6zM51 7h1v1h-1zM68 7h1v1h-1zM51 8h1v1h-1zM68 8h1v1h-1zM50 9h3v1h-3zM68 9h1v1h-1zM50 10h1v1h-1zM53 10h1v1h-1zM55 10h1v1h-1zM68 10h1v1h-1zM50 11h1v1h-1zM55 11h1v1h-1zM58 11h3v1h-3zM63 11h2v1h-2zM68 11h1v1h-1zM50 12h1v1h-1zM55 12h1v1h-1zM67 12h2v1h-2zM50 13h1v1h-1zM55 13h1v1h-1zM67 13h1v1h-1zM50 14h2v1h-2zM55 14h1v1h-1zM67 14h1v1h-1zM51 15h2v1h-2zM54 15h2v1h-2zM67 15h1v1h-1zM51 16h2v1h-2zM55 16h1v1h-1zM58 16h1v1h-1zM62 16h1v1h-1zM67 16h1v1h-1zM51 17h1v1h-1zM55 17h1v1h-1zM58 17h1v1h-1zM66 17h2v1h-2zM51 18h1v1h-1zM58 18h2v1h-2zM65 18h2v1h-2zM50 19h2v1h-2zM58 19h2v1h-2zM66 19h3v1h-3zM50 20h1v1h-1zM54 20h1v1h-1zM68 20h1v1h-1zM50 21h1v1h-1zM54 21h1v1h-1zM68 21h1v1h-1zM50 22h1v1h-1zM53 22h2v1h-2zM62 22h1v1h-1zM68 22h1v1h-1zM50 23h1v1h-1zM53 23h2v1h-2zM57 23h1v1h-1zM61 23h4v1h-4zM68 23h1v1h-1zM50 24h8v1h-8zM59 24h3v1h-3zM64 24h5v1h-5zM57 25h3v1h-3z"/><path fill="#B2520C" d="M52 7h1v1h-1zM52 8h2v1h-2zM55 8h1v1h-1zM53 9h3v1h-3zM58 9h3v1h-3zM63 9h2v1h-2zM54 10h1v1h-1zM58 10h3v1h-3zM63 10h2v1h-2zM67 10h1v1h-1zM65 11h3v1h-3zM51 12h1v1h-1zM51 13h2v1h-2zM54 13h1v1h-1zM52 14h3v1h-3zM58 14h1v1h-1zM61 14h3v1h-3zM58 15h1v1h-1zM61 15h3v1h-3zM66 15h1v1h-1zM59 16h1v1h-1zM65 16h2v1h-2zM59 17h1v1h-1zM65 17h1v1h-1zM54 18h1v1h-1zM60 18h1v1h-1zM64 18h1v1h-1zM54 19h1v1h-1zM53 20h1v1h-1zM62 20h1v1h-1zM53 21h1v1h-1zM57 21h1v1h-1zM61 21h4v1h-4zM51 22h2v1h-2zM55 22h3v1h-3zM59 22h3v1h-3zM63 22h5v1h-5zM51 23h2v1h-2zM55 23h2v1h-2zM58 23h3v1h-3zM65 23h3v1h-3zM58 24h1v1h-1z"/><path fill="#F59E0B" d="M52 17h3v1h-3zM56 17h2v1h-2zM60 17h5v1h-5zM52 18h2v1h-2zM55 18h3v1h-3zM61 18h3v1h-3zM52 19h2v1h-2zM55 19h3v1h-3zM60 19h6v1h-6zM51 20h2v1h-2zM55 20h7v1h-7zM63 20h5v1h-5zM51 21h2v1h-2zM55 21h2v1h-2zM58 21h3v1h-3zM65 21h3v1h-3zM58 22h1v1h-1z"/><path fill="#FFD426" d="M61 5h2v1h-2zM52 6h2v1h-2zM61 6h2v1h-2zM53 7h2v1h-2zM61 7h2v1h-2zM54 8h1v1h-1zM56 8h12v1h-12zM56 9h2v1h-2zM61 9h2v1h-2zM65 9h3v1h-3zM56 10h2v1h-2zM61 10h2v1h-2zM65 10h2v1h-2zM51 11h2v1h-2zM56 11h2v1h-2zM61 11h2v1h-2zM52 12h3v1h-3zM56 12h2v1h-2zM61 12h2v1h-2zM53 13h1v1h-1zM56 13h11v1h-11zM56 14h2v1h-2zM59 14h2v1h-2zM64 14h3v1h-3zM53 15h1v1h-1zM56 15h2v1h-2zM59 15h2v1h-2zM64 15h2v1h-2zM53 16h2v1h-2zM56 16h2v1h-2zM60 16h2v1h-2zM63 16h2v1h-2z"/><path fill="#FFFCE0" d="M61 4h2v1h-2zM52 5h2v1h-2zM54 6h1v1h-1zM55 7h6v1h-6zM63 7h5v1h-5zM51 10h2v1h-2zM53 11h2v1h-2zM58 12h3v1h-3zM63 12h4v1h-4z"/></g><g class="pbl-ch pbl-ch-3"><path fill="#0E152B" d="M77 5h3v1h-3zM83 5h3v1h-3zM76 6h2v1h-2zM79 6h2v1h-2zM82 6h2v1h-2zM85 6h2v1h-2zM76 7h1v1h-1zM80 7h1v1h-1zM82 7h1v1h-1zM86 7h1v1h-1zM76 8h1v1h-1zM80 8h3v1h-3zM86 8h1v1h-1zM73 9h4v1h-4zM80 9h2v1h-2zM86 9h4v1h-4zM73 10h1v1h-1zM89 10h1v1h-1zM73 11h1v1h-1zM89 11h1v1h-1zM73 12h1v1h-1zM89 12h1v1h-1zM73 13h1v1h-1zM89 13h1v1h-1zM73 14h17v1h-17zM75 15h13v1h-13zM75 16h1v1h-1zM87 16h1v1h-1zM75 17h1v1h-1zM87 17h1v1h-1zM75 18h1v1h-1zM87 18h1v1h-1zM75 19h1v1h-1zM87 19h1v1h-1zM72 20h19v1h-19zM72 21h1v1h-1zM90 21h1v1h-1zM72 22h1v1h-1zM90 22h1v1h-1zM72 23h1v1h-1zM90 23h1v1h-1zM72 24h1v1h-1zM90 24h1v1h-1zM72 25h19v1h-19z"/><path fill="#B2520C" d="M77 8h1v1h-1zM85 8h1v1h-1zM77 9h1v1h-1zM85 9h1v1h-1zM74 12h15v1h-15zM74 13h15v1h-15zM76 18h11v1h-11zM76 19h11v1h-11zM73 23h17v1h-17zM73 24h17v1h-17z"/><path fill="#F59E0B" d="M73 21h17v1h-17zM73 22h17v1h-17z"/><path fill="#FFD426" d="M78 7h1v1h-1zM84 7h1v1h-1zM78 8h2v1h-2zM83 8h2v1h-2zM78 9h2v1h-2zM83 9h2v1h-2zM78 10h2v1h-2zM82 10h3v1h-3zM74 11h15v1h-15zM76 16h11v1h-11zM76 17h11v1h-11z"/><path fill="#FFFCE0" d="M78 6h1v1h-1zM84 6h1v1h-1zM77 7h1v1h-1zM79 7h1v1h-1zM83 7h1v1h-1zM85 7h1v1h-1zM82 9h1v1h-1zM74 10h4v1h-4zM80 10h2v1h-2zM85 10h4v1h-4z"/></g><g class="pbl-ch pbl-ch-4"><path fill="#0E152B" d="M104 3h6v1h-6zM94 4h8v1h-8zM104 4h1v1h-1zM107 4h1v1h-1zM109 4h3v1h-3zM94 5h1v1h-1zM101 5h1v1h-1zM104 5h1v1h-1zM107 5h1v1h-1zM111 5h1v1h-1zM94 6h1v1h-1zM101 6h1v1h-1zM104 6h1v1h-1zM107 6h1v1h-1zM111 6h1v1h-1zM94 7h1v1h-1zM101 7h4v1h-4zM107 7h1v1h-1zM111 7h2v1h-2zM94 8h1v1h-1zM112 8h1v1h-1zM94 9h3v1h-3zM99 9h1v1h-1zM112 9h1v1h-1zM94 10h3v1h-3zM99 10h1v1h-1zM112 10h1v1h-1zM94 11h1v1h-1zM112 11h1v1h-1zM94 12h1v1h-1zM104 12h1v1h-1zM108 12h1v1h-1zM112 12h1v1h-1zM94 13h1v1h-1zM104 13h1v1h-1zM112 13h1v1h-1zM94 14h1v1h-1zM104 14h1v1h-1zM111 14h2v1h-2zM94 15h3v1h-3zM99 15h1v1h-1zM101 15h1v1h-1zM104 15h1v1h-1zM111 15h1v1h-1zM95 16h2v1h-2zM101 16h1v1h-1zM104 16h1v1h-1zM110 16h2v1h-2zM94 17h2v1h-2zM101 17h1v1h-1zM111 17h2v1h-2zM94 18h1v1h-1zM107 18h1v1h-1zM112 18h1v1h-1zM94 19h1v1h-1zM107 19h1v1h-1zM112 19h1v1h-1zM94 20h1v1h-1zM104 20h1v1h-1zM107 20h2v1h-2zM112 20h1v1h-1zM94 21h1v1h-1zM97 21h2v1h-2zM107 21h2v1h-2zM112 21h1v1h-1zM94 22h1v1h-1zM96 22h4v1h-4zM101 22h1v1h-1zM107 22h3v1h-3zM112 22h1v1h-1zM94 23h3v1h-3zM99 23h3v1h-3zM107 23h1v1h-1zM109 23h4v1h-4zM101 24h2v1h-2zM107 24h1v1h-1zM102 25h6v1h-6z"/><path fill="#B2520C" d="M108 6h1v1h-1zM95 7h2v1h-2zM99 7h2v1h-2zM108 7h3v1h-3zM95 8h2v1h-2zM99 8h1v1h-1zM100 9h1v1h-1zM100 10h5v1h-5zM107 10h3v1h-3zM111 10h1v1h-1zM103 11h2v1h-2zM107 11h3v1h-3zM111 12h1v1h-1zM95 13h2v1h-2zM99 13h3v1h-3zM111 13h1v1h-1zM95 14h2v1h-2zM99 14h3v1h-3zM110 14h1v1h-1zM102 15h2v1h-2zM109 15h2v1h-2zM102 16h1v1h-1zM107 16h1v1h-1zM107 17h1v1h-1zM99 18h1v1h-1zM104 18h1v1h-1zM108 18h1v1h-1zM97 19h2v1h-2zM103 19h2v1h-2zM108 19h1v1h-1zM96 20h4v1h-4zM101 20h3v1h-3zM109 20h1v1h-1zM95 21h2v1h-2zM99 21h3v1h-3zM109 21h3v1h-3zM95 22h1v1h-1zM100 22h1v1h-1zM102 22h1v1h-1zM110 22h2v1h-2zM102 23h5v1h-5zM103 24h4v1h-4z"/><path fill="#F59E0B" d="M96 17h5v1h-5zM102 17h5v1h-5zM108 17h3v1h-3zM95 18h4v1h-4zM100 18h4v1h-4zM105 18h2v1h-2zM109 18h3v1h-3zM95 19h2v1h-2zM99 19h4v1h-4zM105 19h2v1h-2zM109 19h3v1h-3zM95 20h1v1h-1zM100 20h1v1h-1zM105 20h2v1h-2zM110 20h2v1h-2zM102 21h5v1h-5zM103 22h4v1h-4z"/><path fill="#FFD426" d="M105 5h2v1h-2zM108 5h1v1h-1zM95 6h6v1h-6zM105 6h2v1h-2zM109 6h2v1h-2zM97 7h2v1h-2zM105 7h2v1h-2zM97 8h2v1h-2zM105 8h2v1h-2zM97 9h2v1h-2zM101 9h11v1h-11zM97 10h2v1h-2zM105 10h2v1h-2zM110 10h1v1h-1zM97 11h2v1h-2zM105 11h2v1h-2zM110 11h1v1h-1zM95 12h8v1h-8zM105 12h2v1h-2zM110 12h1v1h-1zM97 13h2v1h-2zM102 13h2v1h-2zM105 13h3v1h-3zM109 13h2v1h-2zM97 14h2v1h-2zM102 14h2v1h-2zM105 14h5v1h-5zM97 15h2v1h-2zM100 15h1v1h-1zM105 15h4v1h-4zM97 16h4v1h-4zM103 16h1v1h-1zM105 16h2v1h-2zM108 16h2v1h-2z"/><path fill="#FFFCE0" d="M105 4h2v1h-2zM108 4h1v1h-1zM95 5h6v1h-6zM109 5h2v1h-2zM100 8h5v1h-5zM107 8h5v1h-5zM95 11h2v1h-2zM99 11h4v1h-4zM111 11h1v1h-1zM103 12h1v1h-1zM107 12h1v1h-1zM109 12h1v1h-1zM108 13h1v1h-1z"/></g><g class="pbl-twinkle-a"><path fill="#7DD3FC" d="M2 3h1v1h1v1H3v1H2V5H1V4h1zM117 5h1v1h1v1h-1v1h-1V7h-1V6h1z"/></g><g class="pbl-twinkle-b"><path fill="#FFFCE0" d="M3 24h1v1h1v1H4v1H3v-1H2v-1h1zM116 25h1v1h1v1h-1v1h-1v-1h-1v-1h1z"/></g></svg>
+        </div>
+      </div>
+
+      <div class="pbl-bottom-dock">
+        <div class="pbl-status-row">
+          <span id="pbl-status-txt">正在唤醒星球...</span>
+          <span class="pbl-status-pct" id="pbl-status-pct">16%</span>
+        </div>
+        <div class="pbl-bar-frame" id="pbl-bar-frame" aria-hidden="true">
+          <i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg"></i><i class="pbl-seg is-gold"></i><i class="pbl-seg is-gold"></i><i class="pbl-seg is-gold"></i><i class="pbl-seg is-gold"></i>
+        </div>
+        <button id="pbl-retry" type="button" hidden>重新加载</button>
+      </div>
+    </div>
+    <script>
+      (function () {
+        // Tell the Toy host that the splash can be shown before any blocking
+        // stylesheet or deferred bundle. A cached page skips this script on return.
+        var wasHidden = false;
+        var notifiedOnVisible = false;
+        function notifyHost() {
+          try {
+            if (window.parent && window.parent !== window) {
+              window.parent.postMessage({ ns: 'toy-sdk-rpc', type: 'ready' }, '*');
+            }
+          } catch (_) {}
+        }
+        notifyHost();
+        window.addEventListener('pagehide', function () {
+          wasHidden = true;
+          resumeId++;
+          if (!finished && !blocked && !exitedAt) {
+            exitedAt = stage;
+            report(stage, 'exit', bootAt);
+          }
+          notifiedOnVisible = false;
+        });
+        document.addEventListener('visibilitychange', function () {
+          if (!wasHidden || document.hidden) return;
+          wasHidden = false;
+          notifiedOnVisible = true;
+          notifyHost();
+          resumeFrame();
+        });
+        window.addEventListener('pageshow', function (event) {
+          if (wasHidden || (event.persisted && !notifiedOnVisible)) {
+            notifyHost();
+            resumeFrame();
+          }
+          wasHidden = false;
+          notifiedOnVisible = false;
+        });
+        var loaderEl = document.getElementById('pb-boot-loader');
+        var statusTxtEl = document.getElementById('pbl-status-txt');
+        var statusPctEl = document.getElementById('pbl-status-pct');
+        var segEls = loaderEl ? loaderEl.querySelectorAll('.pbl-seg') : [];
+        var finished = false;
+        var blocked = false;
+        var hasStyles = false;
+        var entry = null;
+        var started = false;
+        var retryEl = document.getElementById('pbl-retry');
+        // Report directly from the splash. The main bundle may never execute.
+        // One bounded record per exception plus recovery, 2% of clean starts.
+        var bootAt = Date.now();
+        var stage = 'style';
+        var slowAt = '';
+        var exitedAt = '';
+        var retried = 0;
+        var sdk = 'pending';
+        var sample = Math.random() < 0.02;
+        var budget = 4;
+        var resumeId = 0;
+        function report(phase, result, since) {
+          var build = document.body.getAttribute('data-pb-build');
+          if (!budget || !build || !/(^|\.)(bilibili\.com|bilibilitoy\.com|hdslb\.com|biligame\.com|bilibili\.co)$/i.test(location.hostname)) return;
+          budget--;
+          try {
+            fetch('https://api.mowulemm.com/api/battle-cloud/error-report', {
+              method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer',
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body: JSON.stringify({
+                source: 'boot/v1', version: build, stage: phase, result: result,
+                elapsedMs: Math.max(0, Math.min(3600000, Date.now() - since)),
+                sdk: sdk, retry: retried
+              }),
+              keepalive: true
+            }).catch(function () {});
+          } catch (_) {}
+        }
+        // The host can revive a cached document without loading a second bundle.
+        // Observe its first visible frame without interfering with game listeners.
+        function resumeFrame() {
+          if (!finished || !budget || document.hidden || typeof requestAnimationFrame !== 'function') return;
+          var id = ++resumeId;
+          var since = Date.now();
+          var delayed = false;
+          var guard = setTimeout(function () {
+            if (resumeId !== id || document.hidden) return;
+            delayed = true;
+            report('resume', 'slow', since);
+          }, 8000);
+          requestAnimationFrame(function () {
+            clearTimeout(guard);
+            if (resumeId !== id || document.hidden) return;
+            if (delayed || Date.now() - since >= 8000) report('resume', 'recovered', since);
+            else if (sample) report('resume', 'sample', since);
+          });
+        }
+        retryEl.onclick = function () {
+          if (!finished) window.location.reload();
+        };
+        function stop(source, label) {
+          if (finished || blocked) return;
+          blocked = true;
+          document.body.classList.add('pb-style-error');
+          clearInterval(trickleTimer);
+          clearTimeout(slowTimer);
+          paintBootBar(curPct, source === 'style' ? '界面加载失败，请重试' : label + '，请重试');
+          retryEl.hidden = false;
+          report(source === 'startup' ? 'init' : source, 'failed', bootAt);
+        }
+        function startIfReady() {
+          if (blocked || started || !entry || !hasStyles) return;
+          started = true;
+          stage = 'init';
+          retryEl.hidden = true;
+          try { entry(); }
+          catch (error) {
+            stop('startup', '游戏初始化异常');
+            throw error;
+          } finally { entry = null; }
+        }
+        function stylesReady() {
+          return !!getComputedStyle(document.documentElement).getPropertyValue('--z-boot-loader');
+        }
+        // DOMContentLoaded waits for the deferred main script, including its
+        // dependencies. No registration means even a 200 response may be empty.
+        document.addEventListener('DOMContentLoaded', function () {
+          var main = document.getElementById('pb-main');
+          if (!main || started || entry || blocked || finished) return;
+          var replacement = document.createElement('script');
+          retried |= 2;
+          replacement.src = main.src;
+          replacement.onload = replacement.onerror = function () {
+            if (!entry && !started) stop('main', '启动脚本加载失败');
+          };
+          main.parentNode.replaceChild(replacement, main);
+        });
+        var curPct = 16;
+        function paintBootBar(pct, label) {
+          var p = Math.max(curPct, Math.min(100, Math.round(Number(pct) || 0)));
+          curPct = p;
+          if (statusPctEl) statusPctEl.textContent = p + '%';
+          if (label && statusTxtEl) statusTxtEl.textContent = label;
+          var lit = Math.max(1, Math.round((p / 100) * segEls.length));
+          for (var i = 0; i < segEls.length; i++) {
+            if (i < lit) segEls[i].classList.add('is-lit');
+            else segEls[i].classList.remove('is-lit');
+          }
+        }
+        paintBootBar(16, '正在唤醒星球...');
+        var trickleTimer = setInterval(function () {
+          if (finished || curPct >= 48) {
+            clearInterval(trickleTimer);
+            return;
+          }
+          paintBootBar(curPct + 6);
+        }, 160);
+        try { localStorage.removeItem('maowu_pb_loader_balls_v1'); } catch (_) {}
+        window.__pbBoot = {
+          hydrateHopper() {},
+          setHopperHtml() {},
+          run(start) {
+            if (started || entry || blocked) return;
+            entry = start;
+            startIfReady();
+          },
+          checkStyle() {
+            if (stylesReady()) {
+              hasStyles = true;
+              stage = 'main';
+              startIfReady();
+              return;
+            }
+            var link = document.getElementById('pb-game-style');
+            retried |= 1;
+            var replacement = link.cloneNode(false);
+            replacement.onload = replacement.onerror = function () {
+              if (!stylesReady()) return window.__pbBoot.styleError();
+              stage = 'main';
+              hasStyles = true;
+              startIfReady();
+            };
+            link.parentNode.replaceChild(replacement, link);
+          },
+          styleError() { stop('style', '启动样式加载失败'); },
+          sdkSettled(script) {
+            if (script.src.indexOf('?pb_retry=') >= 0) retried |= 4;
+            sdk = window.toy && typeof window.toy.getIdentityToken === 'function' ? 'ready' : 'failed';
+            if (window.toy) window.dispatchEvent(new Event('pb-toy-sdk-ready'));
+            else {
+              script.dataset.failed = '1';
+              window.dispatchEvent(new Event('pb-toy-sdk-failed'));
+            }
+          },
+          markCanvasLive() {
+            if (blocked) return;
+            stage = 'canvas';
+            paintBootBar(54, '波兰球入轨中...');
+            if (loaderEl) loaderEl.classList.add('is-canvas-live');
+          },
+          step(pct, label) {
+            if (!finished && !blocked) paintBootBar(pct, label);
+          },
+          done() {
+            if (finished || blocked) return;
+            finished = true;
+            if (slowAt || exitedAt || (retried & 3)) {
+              report(slowAt || exitedAt || (retried & 1 ? 'style' : 'main'), 'recovered', bootAt);
+            } else if (sample) report('ready', 'sample', bootAt);
+            clearTimeout(slowTimer);
+            clearInterval(trickleTimer);
+            paintBootBar(100, '准备就绪');
+            if (loaderEl) {
+              loaderEl.classList.add('is-canvas-live');
+              loaderEl.classList.add('is-done');
+              setTimeout(function () { loaderEl.remove(); }, 520);
+            }
+            document.body.classList.remove('is-boot-splash');
+            window.__pbBootDone = true;
+            try {
+              window.dispatchEvent(new Event('pb-boot-done'));
+            } catch (_) {}
+          },
+        };
+        var slowTimer = setTimeout(function () {
+          if (finished || blocked) return;
+          paintBootBar(curPct, '加载较慢，可继续等待或重试');
+          retryEl.hidden = false;
+          if (!document.hidden && !wasHidden) {
+            slowAt = stage;
+            report(stage, 'slow', bootAt);
+          }
+        }, 8000);
+      })();
+    </script>
+    <script id="pb-toy-sdk" async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" onload="window.__pbBoot.sdkSettled(this)" onerror="window.__pbBoot.sdkSettled(this)"></script>
+    <link id="pb-game-style" rel="stylesheet" href="./src/styles.3dfc421a.css" />
+    <main class="app-shell on-plaza" id="app-shell">
+      <!-- Animated Pixel Planetball Stage on Cosmic Starry Sky -->
+      <canvas id="orb-canvas" aria-label="点击星球抽取波兰球"></canvas>
+
+      <!-- Static town art, with the current player's ball and equipment layered separately. -->
+      <div id="plaza-scene" aria-hidden="true">
+        <div id="plaza-land"><div id="plaza-crowd"></div></div>
+      </div>
+      <header class="harbor" id="top-bar">
+        <div class="harbor-head">
+          <div class="harbor-account">
+            <button type="button" class="harbor-chip" id="boxob-brand" title="查看我的球长名片与账号ID">
+              <span class="harbor-portrait" id="hub-player-ava-wrap">
+                <span class="harbor-face" id="hub-player-ava" data-studio-self></span>
+                <span class="harbor-crown hidden px-slot" id="hub-player-crown" data-px="crown"></span>
+              </span>
+              <span class="harbor-name" id="hub-player-nick">B站球长</span>
+              <span class="harbor-member hidden" id="hub-player-senate-badge" title="星球元老院成员">元老</span>
+            </button>
+            <button type="button" class="harbor-chip" id="btn-top-clay" title="黏土余额 · 点击领取免费黏土补给">
+              <span class="px-slot" data-px="clay"></span>
+              <b class="num-font" id="top-clay-val">0</b>
+              <span class="harbor-add">+</span>
+              <span class="notif-dot hidden" id="supply-dot"></span>
+            </button>
+          </div>
+
+          <div class="harbor-tools">
+            <button class="harbor-key" id="btn-checkin" type="button" title="签到 & 成长之路" aria-label="签到 & 成长之路">
+              <svg class="px-ico" viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 2h10v9H1z" fill="#0E1018"/><path d="M2 3h8v7H2z" fill="#F8FAFC"/><path d="M2 3h8v2H2z" fill="#E3353B"/><path d="M3 1h1v3H3zM8 1h1v3H8z" fill="#0E1018"/><path d="M3 6h2v1H3zM6 6h2v1H6zM3 8h2v1H3zM6 8h2v1H6z" fill="#3B6FE0"/><path d="M8 8h1v1H8z" fill="#FFCB05"/></svg>
+              <span class="notif-dot hidden" id="checkin-dot"></span>
+            </button>
+            <button class="harbor-key" id="btn-shop" type="button" title="装饰商店" aria-label="装饰商店">
+              <span class="px-slot" data-px="shop"></span>
+              <span class="notif-dot hidden" id="shop-dot"></span>
+            </button>
+            <button class="harbor-key" id="btn-messages" type="button" title="消息中心" aria-label="消息中心">
+              <span class="px-slot" data-px="mail"></span>
+              <span class="fr-invite-badge is-top-msg-badge num-font hidden" id="msg-unread-badge">1</span>
+            </button>
+            <div class="top-more-wrap">
+              <button class="harbor-key" id="btn-top-more" type="button" title="更多" aria-label="更多" aria-controls="top-more-menu" aria-expanded="false">
+                <span class="harbor-menu" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="notif-dot hidden" id="more-dot"></span>
+              </button>
+              <div class="top-more-dismiss" aria-hidden="true"></div>
+              <div class="top-more-menu hidden" id="top-more-menu" role="group" aria-label="更多功能">
+                <button type="button" class="tmm-item" id="btn-more-guide"><span class="px-slot" data-px="help"></span><span>新手指南</span></button>
+                <button type="button" class="tmm-item" id="btn-more-manor"><span class="px-slot" data-px="ferry"></span><span>我的岛</span></button>
+                <button type="button" class="tmm-item" id="btn-hub-ann"><span class="px-slot" data-px="megaphone"></span><span>官方公告</span><span class="notif-dot hidden" id="announcement-dot"></span></button>
+                <button type="button" class="tmm-item" id="btn-pokedex"><span class="px-slot" data-px="book"></span><span>波兰球图鉴</span></button>
+                <button type="button" class="tmm-item" id="btn-ach"><span class="px-slot" data-px="trophy"></span><span>成就奖励</span><span class="notif-dot hidden" id="ach-dot"></span></button>
+                <button type="button" class="tmm-item" id="btn-resources"><span class="px-slot" data-px="plus"></span><span>黏土补给</span></button>
+                <button type="button" class="tmm-item" id="btn-settings"><span class="px-slot" data-px="gear"></span><span>设置 / 账号</span><span class="notif-dot hidden" id="settings-dot"></span></button>
+                <button type="button" class="tmm-item" id="btn-add-desktop"><span class="px-slot" data-px="download"></span><span>添加到桌面</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pure Polandball Horizontal Collection Strip (collapsed in Zen Home Preview for uncluttered sky) -->
+        <div class="top-ball-strip" id="top-ball-strip" aria-label="已收集波兰球横栏">
+          <div class="top-ball-track" id="top-ball-track"></div>
+        </div>
+      </header>
+
+      <!-- The top row shows one prompt at a time, in this priority order. -->
+      <div class="global-top-mm-banner hidden" id="global-top-mm-banner" role="region" aria-label="全服匹配召集"></div>
+      <div class="war-mm-bubble-pop hidden" id="sys-mm-call-banner" role="region" aria-label="匹配邀请"></div>
+      <div class="pc-toast hidden" id="evo-banner"></div>
+
+      <!-- First-Time Planet Tap Draw Callout Pill -->
+      <button type="button" class="planet-draw-guide-pill hidden" id="planet-draw-guide-pill">
+        <span class="pdg-ring-dot"></span>
+        <span>点击中央星球抽卡（10 黏土/次 · 长按十连）</span>
+      </button>
+
+      <!-- Clean Centered Planet Evolution Stage Header (zero competing floating chips) -->
+      <div class="harbor-perks" id="hub-top-plaque-row">
+        <div class="harbor-ribbon">
+          <button type="button" class="harbor-pass hidden" id="btn-top-pass-badge" title="充电月卡 · 特权中心">
+            <span class="px-slot" data-px="crown"></span>
+            <span class="tpb-lbl">月卡</span>
+            <i class="tpb-dot-host"><span class="notif-dot hidden" id="pass-badge-dot"></span></i>
+          </button>
+          <button type="button" class="harbor-stage" id="btn-world-stage" title="查看星球演化图谱与环绕设置">
+            <b class="hwsp-lv num-font" id="ws-lv">Lv.0</b>
+            <span class="hwsp-name" id="ws-name">初始黏土</span>
+            <span class="hwsp-bar"><i id="ws-bar-fill" style="width: 0%"></i></span>
+            <small class="hwsp-pct num-font" id="ws-pct-txt">0%</small>
+          </button>
+          <button type="button" class="harbor-senate" id="btn-senate" title="星球元老院">
+            <svg class="px-ico" viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 3L6 1l5 2v1H1z" fill="#FFCB05"/><path d="M1 3h10v1H1z" fill="#B45309"/><path d="M2 4h2v5H2zM5 4h2v5H5zM8 4h2v5H8z" fill="#F8FAFC"/><path d="M1 9h10v2H1z" fill="#D97706"/><path d="M1 10h10v1H1z" fill="#1E2638"/></svg>
+            <span>元老院</span>
+            <span class="notif-dot hidden" id="senate-dot"></span>
+          </button>
+        </div>
+        <button type="button" class="harbor-quest hidden" id="hub-quest-tracker" title="成长之路">
+          <span class="hqt-ico px-slot" data-px="sparkle"></span>
+          <span class="hqt-txt" id="hub-quest-txt">成长</span>
+          <b class="hqt-prog num-font" id="hub-quest-prog"></b>
+          <span class="hqt-arrow">›</span>
+        </button>
+      </div>
+
+      <div class="harbor-sign" aria-hidden="true">
+        <strong>黏土小镇</strong><span>选择靠岸码头</span>
+      </div>
+      <!-- Keep all entry IDs stable for the existing game controllers. -->
+      <section class="harbor-dock" id="hub-bottom-zone">
+        <!-- Bare Cosmic Whisper (zero box clutter) -->
+        <div class="hub-draw-whisper hidden" id="hub-draw-whisper">
+          <span>点星球 <b class="num-font">-10</b> · 长按 <b class="num-font">10连</b></span>
+        </div>
+
+        <!-- Single-Layer Sleek Cosmic Inject Capsule -->
+        <div class="plaza-orb-tools">
+          <button type="button" id="plaza-return"><span class="px-slot" data-px="town"></span>回广场</button>
+          <button type="button" class="stardust-reactor-btn" id="btn-stardust-inject">
+            <span class="sr-core-ico px-slot" data-px="clay"></span>
+            <span class="sr-text-group">
+              <span class="sr-lbl">黏土</span>
+              <b class="sr-pts num-font" id="stardust-pool-val">320</b>
+            </span>
+            <span class="sr-action-pill" id="stardust-action-pill">注入星球</span>
+          </button>
+        </div>
+
+        <div class="harbor-deck" id="hub-command-deck">
+          <div class="harbor-trips">
+            <button type="button" class="harbor-friends" id="btn-hub-manor" title="去广场码头，乘船前往我的岛">
+              <span class="px-slot" data-px="ferry"></span>我的岛
+            </button>
+            <button type="button" class="harbor-friends" id="btn-hub-studio" title="打开画室，创作和管理自绘球">
+              <span class="px-slot" data-px="easel"></span>画室
+            </button>
+            <button type="button" class="harbor-friends" id="plaza-people" title="打开好友列表">
+              <span class="px-slot" data-px="friends"></span><span id="plaza-friends-text">好友列表</span>
+            </button>
+          </div>
+          <div class="harbor-pair">
+            <button id="btn-hub-town" type="button" title="黏土小镇">进入小镇 <i aria-hidden="true"></i></button>
+            <button id="btn-cricket" type="button" title="选择玩法">
+              <span class="px-slot" data-px="gamepad"></span>派对游戏
+              <span class="harbor-call hidden" id="hub-war-match-badge"><span id="hub-war-match-badge-txt">有人匹配</span></span>
+              <span class="harbor-streak hidden" id="hub-win-streak-tag"></span>
+              <span class="harbor-stats"><span id="hub-battle-mode-tag"></span> 战力 <b id="hub-squad-power-val"></b></span>
+              <span hidden id="hub-war-squad-trio"></span>
+            </button>
+          </div>
+          <div class="star-dock">
+            <button type="button" id="plaza-draw" aria-label="星球抽卡，轻点单抽，长按十连">
+              <span id="plaza-planet"></span>
+              <span class="star-label">
+                <span class="star-title">星球抽卡 <small id="plaza-level" class="num-font"></small></span>
+                <span class="star-price">轻点单抽<span class="px-slot" data-px="clay"></span><b id="plaza-single"></b><i></i>长按十连<span class="px-slot" data-px="clay"></span><b id="plaza-ten"></b></span>
+              </span>
+              <span class="star-progress"></span>
+            </button>
+            <button type="button" id="plaza-expand" title="展开我的星球"><span class="px-slot" data-px="fullscreenEnter"></span>展开</button>
+          </div>
+          <nav class="harbor-nav" aria-label="主页功能导航">
+            <div class="harbor-tab" id="btn-homestead" role="button" tabindex="0" title="沙盒">
+              <span class="harbor-icon"><span class="px-slot" data-px="homestead"></span></span>
+              <span class="harbor-label">沙盒</span>
+              <span hidden id="hub-homestead-sub">派球挖矿</span>
+              <button type="button" class="harbor-mine num-font" id="hub-homestead-badge" title="收取沙盒黏土">
+                <span id="hub-homestead-val">0/200</span>
+              </button>
+              <span class="notif-dot hidden" id="homestead-dot"></span>
+            </div>
+
+            <button type="button" class="harbor-tab" id="btn-body-ball" title="本体球与装扮">
+              <span class="harbor-icon"><span class="px-slot" data-px="palette"></span></span>
+              <span class="harbor-label">装扮</span>
+            </button>
+            <button type="button" class="harbor-tab" id="btn-hub-showcase" title="波兰球展台与环绕">
+              <span class="harbor-icon">
+                <span class="px-slot" data-px="pedestal"></span>
+              </span>
+              <span class="harbor-label">展台</span>
+            </button>
+
+            <button type="button" class="harbor-tab" id="btn-friends" title="好友">
+              <span class="harbor-icon">
+                <span class="px-slot" data-px="friends"></span>
+                <span class="notif-dot hidden" id="friends-dot"></span>
+                <span class="fr-invite-badge num-font hidden" id="friends-invite-badge">1</span>
+              </span>
+              <span class="harbor-label">好友</span>
+            </button>
+
+            <button type="button" class="harbor-tab" id="btn-leaderboard" title="排行榜">
+              <span class="harbor-icon">
+                <span class="px-slot" data-px="crown"></span>
+              </span>
+              <span class="harbor-label">排行</span>
+            </button>
+
+            <button type="button" class="harbor-tab" id="btn-backpack" title="球球背包">
+              <span class="harbor-icon">
+                <span class="px-slot" data-px="bag"></span>
+                <small class="harbor-count num-font" id="bag-slot-count">0/36</small>
+              </span>
+              <span class="harbor-label">背包</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- 3-CARD PICK-ONE + KEEP / RECYCLE -->
+      <div class="modal-backdrop draw-backdrop hidden" id="draw-overlay">
+        <div class="pc-modal draw-sheet">
+          <div class="pc-section-head is-blue">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="planetBall"></span>
+              <span id="draw-title">抽卡</span>
+            </div>
+            <button
+              type="button"
+              class="pc-head-meta draw-bag-open-btn num-font"
+              id="draw-bag-meta-btn"
+              title="点击打开背包整理或腾出空位"
+            >
+              <span class="px-slot" data-px="bag"></span>
+              <span id="draw-bag-meta">0 / 36</span>
+              <i class="draw-bag-open-lbl">整理</i>
+            </button>
+            <button type="button" class="pc-close-btn draw-cancel-btn hidden" id="btn-draw-cancel" title="取消本次抽卡（退还黏土）" aria-label="取消抽卡">✕</button>
+          </div>
+          <div class="pc-modal-body">
+            <div class="trio-grid" id="trio-grid"></div>
+            <div class="decision-dock" id="decision-dock"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 36-SLOT PC BOX + SEPARATE SKILL CARD BAG MODAL -->
+      <div class="modal-backdrop hidden" id="backpack-modal">
+        <div class="pc-modal backpack-sheet">
+          <div class="pc-section-head is-blue">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="bag"></span>
+              <span>背包</span>
+              <b class="pc-count-pill num-font" id="bp-modal-count">0/36</b>
+            </div>
+            <div class="bp-head-right">
+              <button type="button" class="pc-btn is-gold is-xs bp-done-edit-btn hidden" id="btn-done-bp-edit">完成</button>
+              <button type="button" class="pc-filter-btn bp-orbit-head-btn" id="btn-bp-open-orbit" title="环绕展示">
+                <span>环绕</span>
+              </button>
+              <button type="button" class="pc-filter-btn bp-showcase-head-btn" id="btn-bp-open-showcase" title="装扮展台">
+                <span>展台</span>
+              </button>
+              <button class="pc-close-btn" id="btn-close-backpack" type="button">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="pc-modal-body">
+            <div class="bp-tabs-bar" id="bp-tabs-bar">
+              <button type="button" class="bp-tab-btn active" id="bp-tab-balls" data-bp-tab="balls">
+                <span class="px-slot" data-px="planetBall"></span>
+                <span>球仓</span>
+                <b class="num-font" id="bp-tab-balls-cnt">0/36</b>
+              </button>
+              <button type="button" class="bp-tab-btn" id="bp-tab-studio" data-bp-tab="studio">
+                <span class="px-slot" data-px="palette"></span>
+                <span>自绘球</span>
+              </button>
+              <button type="button" class="bp-tab-btn" id="bp-tab-skills" data-bp-tab="skills">
+                <span class="px-slot" data-px="bolt"></span>
+                <span>技能卡</span>
+                <b class="num-font" id="bp-tab-skills-cnt">0</b>
+              </button>
+              <button type="button" class="bp-tab-btn" id="bp-tab-decors" data-bp-tab="decors">
+                <span class="px-slot" data-px="shop"></span>
+                <span>装饰</span>
+                <b class="num-font" id="bp-tab-decors-cnt">0</b>
+              </button>
+            </div>
+
+            <div class="bp-sort-strip">
+              <div class="bp-swap-banner hidden" id="bp-swap-banner"></div>
+              <div class="bp-sort-pills">
+                <button type="button" class="pc-filter-btn is-xs" id="btn-sort-power">战力</button>
+                <button type="button" class="pc-filter-btn is-xs" id="btn-sort-rarity">稀有</button>
+              </div>
+            </div>
+            <div class="pc-box-surface" id="bp-balls-surface">
+              <div class="bp-grid-36" id="bp-grid-36"></div>
+            </div>
+            <div class="bp-studio-surface hidden" id="bp-studio-surface"></div>
+            <div class="bp-skill-surface hidden" id="bp-skills-surface">
+              <div class="sk-alchemy-bar" id="bp-skill-alchemy"></div>
+              <div class="bp-skill-deck" id="bp-skill-deck"></div>
+            </div>
+            <div class="bp-decor-surface hidden" id="bp-decors-surface">
+              <div class="bp-decor-deck" id="bp-decor-deck"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- BALL DETAIL MODAL -->
+      <div class="modal-backdrop detail-backdrop hidden" id="ball-detail-modal">
+        <div class="pc-modal detail-sheet" id="ball-detail-sheet"></div>
+      </div>
+
+      <!-- 5v5 / 10v10 POLANDBALL WAR PREP ("备战") & FULLSCREEN BATTLEFIELD ("战场") MODAL -->
+      <div class="modal-backdrop hidden" id="cricket-modal">
+        <div class="pc-modal cricket-sheet is-pokemon-prep-card">
+          <div class="pc-section-head is-red" id="cricket-head-bar">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="swords"></span>
+              <span id="cricket-head-title">备战</span>
+            </div>
+            <div class="ck-head-right-group">
+              <div class="ck-live-online-pill hidden" id="cricket-head-online-pill" title="当前真实在线球长人数">
+                <i class="clop-dot"></i>
+                <span id="cricket-head-online-txt">在线 -- 人</span>
+              </div>
+              <button class="pc-close-btn" id="btn-close-cricket" type="button">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+          <div class="pc-modal-body cricket-body" id="cricket-body"></div>
+          <div class="cricket-footer-dock hidden" id="cricket-footer"></div>
+        </div>
+      </div>
+
+      <!-- FRIENDS & SQUAD CODE DUEL MODAL -->
+      <div class="modal-backdrop hidden" id="friends-modal">
+        <div class="pc-modal friends-sheet">
+          <div class="pc-section-head is-teal">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="friends"></span>
+              <span>好友</span>
+            </div>
+            <div class="bp-head-right">
+              <button type="button" class="pc-filter-btn fr-head-inbox-btn" id="btn-fr-head-inbox">
+                <span class="px-slot" data-px="mail"></span>
+                <span>申请信箱</span>
+                <b class="fr-head-inbox-cnt num-font hidden" id="fr-head-inbox-cnt">0</b>
+              </button>
+              <button class="pc-close-btn" id="btn-close-friends" type="button">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+          <div class="pc-modal-body" id="friends-body"></div>
+        </div>
+      </div>
+
+      <!-- INCOMING FRIEND DUEL INVITE POPUP MODAL -->
+      <div class="modal-backdrop duel-invite-backdrop hidden" id="duel-invite-modal">
+        <div class="pc-modal duel-invite-sheet">
+          <div class="pc-section-head is-red">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="swords"></span>
+              <span id="duel-inv-head-title">好友切磋邀请</span>
+            </div>
+          </div>
+          <div class="pc-modal-body" id="duel-invite-body"></div>
+        </div>
+      </div>
+
+      <!-- MESSAGE INBOX MODAL (FRIEND REQUESTS, DUEL INVITES & SYSTEM NOTICES) -->
+      <div class="modal-backdrop hidden" id="messages-modal">
+        <div class="pc-modal messages-sheet">
+          <div class="pc-section-head is-teal">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="mail"></span>
+              <span>消息</span>
+              <span class="pc-count-pill">待处理 <b class="num-font" id="msg-head-count">0</b></span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-messages" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body" id="messages-body"></div>
+        </div>
+      </div>
+
+      <!-- CLOUD ACCOUNT & PASSWORD MODAL (SHARED ACROSS TOY & WEB) -->
+      <div class="modal-backdrop cloud-account-backdrop hidden" id="cloud-account-modal">
+        <div class="pc-modal cloud-account-sheet">
+          <div class="pc-section-head is-slate">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="cloud"></span>
+              <span id="cloud-account-title">云存档</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-cloud-account" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body" id="cloud-account-body"></div>
+        </div>
+      </div>
+
+      <!-- SETTINGS MODAL -->
+      <div class="modal-backdrop hidden" id="settings-modal">
+        <div class="pc-modal settings-sheet">
+          <div class="pc-section-head is-slate">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="gear"></span>
+              <span>设置</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-settings" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body" id="settings-body"></div>
+        </div>
+      </div>
+
+      <!-- 197-COUNTRY + 50-SKILL POKEDEX MODAL -->
+      <div class="modal-backdrop hidden" id="pokedex-modal">
+        <div class="pc-modal">
+          <div class="pc-section-head is-red">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="book"></span>
+              <span>图鉴</span>
+              <b class="pc-count-pill num-font" id="dex-head-count">0 / 197</b>
+            </div>
+            <button class="pc-close-btn" id="btn-close-pokedex" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body">
+            <div class="bp-tabs-bar" id="dex-tabs-bar">
+              <button type="button" class="bp-tab-btn active" data-dex-tab="balls">
+                <span>波兰球 (197)</span>
+              </button>
+              <button type="button" class="bp-tab-btn" data-dex-tab="skills">
+                <span>技能卡 (70)</span>
+              </button>
+            </div>
+            <div id="dex-goal"></div>
+            <div class="dex-filter-bar" id="dex-filter-bar">
+              <button type="button" class="dex-f-btn active" data-rf="ALL">全部</button>
+              <button type="button" class="dex-f-btn" data-rf="MISSING" id="dex-filter-missing">未收集</button>
+              <button type="button" class="dex-f-btn" data-rf="UR">UR</button>
+              <button type="button" class="dex-f-btn" data-rf="SSR">SSR</button>
+              <button type="button" class="dex-f-btn" data-rf="SR">SR</button>
+              <button type="button" class="dex-f-btn" data-rf="R">R</button>
+              <button type="button" class="dex-f-btn" data-rf="N">N</button>
+            </div>
+            <div class="dex-search">
+              <input type="search" class="pc-input" id="dex-search-input" maxlength="24" placeholder="🔍 搜索国家名 / 地区 / 技能名快速定位..." autocomplete="off" />
+            </div>
+            <div class="dex-grid" id="dex-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PLANET 12-STAGE MODAL -->
+      <div class="modal-backdrop hidden" id="world-modal">
+        <div class="pc-modal">
+          <div class="pc-section-head is-blue">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="planetBall"></span>
+              <span>星球演化</span>
+            </div>
+            <div class="bp-head-right">
+              <button type="button" class="pc-filter-btn is-xs bp-orbit-head-btn" id="btn-world-open-orbit" title="自选围绕星球旋转展示的波兰球">
+                <span>环绕设置</span>
+              </button>
+              <button class="pc-close-btn" id="btn-close-world" type="button">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+          <div class="pc-modal-body">
+            <div class="stage-list" id="world-stage-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ACHIEVEMENTS MODAL -->
+      <div class="modal-backdrop hidden" id="ach-modal">
+        <div class="pc-modal">
+          <div class="pc-section-head is-gold">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="trophy"></span>
+              <span>每日委托与成就</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-ach" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body">
+            <div class="stage-list" id="ach-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- DECORATION SHOP & MONTHLY PASS MODAL -->
+      <div class="modal-backdrop hidden" id="shop-modal">
+        <div class="pc-modal shop-sheet">
+          <div class="pc-section-head is-blue shop-head-bar">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="shop"></span>
+              <span>商店</span>
+              <b class="pc-count-pill shop-wallet-pill num-font" id="shop-clay-pill">0 黏土</b>
+            </div>
+            <div class="shop-head-right">
+              <button class="pc-filter-btn is-xs shop-head-bag-btn" id="btn-shop-head-bag" type="button" title="查看已购入的装饰包库存">
+                <span class="px-slot" data-px="bag"></span>
+                <span>装饰包</span>
+              </button>
+              <button class="pc-close-btn" id="btn-close-shop" type="button">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+          <div class="pc-modal-body" id="shop-body"></div>
+        </div>
+      </div>
+
+      <!-- SHOP TARGET PICKER POPUP MODAL -->
+      <div class="modal-backdrop hidden is-top-submodal" id="shop-ball-picker-modal">
+        <div class="pc-modal shop-ball-picker-sheet">
+          <div class="pc-section-head is-gold">
+            <div class="pc-head-title">
+              <span>选择装扮对象</span>
+              <b class="pc-count-pill num-font" id="shop-picker-count">0</b>
+            </div>
+            <button class="pc-close-btn" id="btn-close-shop-ball-picker" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body" id="shop-ball-picker-body"></div>
+        </div>
+      </div>
+
+      <!-- GRAND DECORATION SHOWCASE STAGE MODAL (波兰球展台) -->
+      <div class="modal-backdrop hidden is-top-submodal" id="showcase-modal">
+        <div class="pc-modal showcase-sheet" id="showcase-sheet">
+          <div class="pc-section-head is-blue showcase-head-bar">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="pedestal"></span>
+              <span>波兰球展台</span>
+              <b class="pc-count-pill num-font" id="showcase-count-pill">1/1</b>
+            </div>
+            <div class="bp-head-right">
+              <button type="button" class="pc-filter-btn is-xs bp-orbit-head-btn" id="btn-showcase-open-orbit" title="自选围绕主页星球旋转展示哪些球球">
+                环绕 <b class="num-font" id="hub-orbit-cnt"></b>
+              </button>
+              <button type="button" class="pc-filter-btn is-xs" id="btn-showcase-clean" title="隐藏按钮纯净截屏欣赏">
+                纯净
+              </button>
+              <button class="pc-close-btn" id="btn-close-showcase" type="button">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+          <div class="pc-modal-body showcase-body" id="showcase-body"></div>
+        </div>
+      </div>
+
+      <!-- PLANET ORBIT SATELLITE DISPLAY SELECTOR MODAL (自选星球环绕展示) -->
+      <div class="modal-backdrop hidden is-top-submodal" id="orbit-picker-modal">
+        <div class="pc-modal orbit-picker-sheet">
+          <div class="pc-section-head is-blue">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="planetBall"></span>
+              <span>环绕展示</span>
+              <b class="pc-count-pill num-font" id="orbit-picker-count-pill">0 / 0</b>
+            </div>
+            <button class="pc-close-btn" id="btn-close-orbit-picker" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body orbit-picker-body" id="orbit-picker-body"></div>
+        </div>
+      </div>
+
+      <!-- PLAYER PROFILE CARD MODAL (左上角球长个人名片) -->
+      <div class="modal-backdrop hidden is-top-submodal" id="player-card-modal">
+        <div class="pc-modal player-card-sheet">
+          <div class="pc-section-head is-gold">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="friends"></span>
+              <span>球长名片</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-player-card" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body player-card-body" id="player-card-body"></div>
+        </div>
+      </div>
+
+      <!-- PUBLIC PLAYER HOMEPAGE MODAL (球长个人主页：好友 / 排行榜 / 自己的主页展示) -->
+      <div class="modal-backdrop hidden is-top-submodal" id="profile-home-modal" role="dialog" aria-modal="true" aria-label="球长个人主页">
+        <div class="pc-modal profile-home-sheet">
+          <div class="pc-section-head is-teal">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="planetBall"></span>
+              <span id="profile-home-title">球长主页</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-profile-home" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body profile-home-body" id="profile-home-body"></div>
+        </div>
+      </div>
+
+      <div class="modal-backdrop hidden is-top-submodal" id="body-ball-modal" role="dialog" aria-modal="true" aria-labelledby="bb-title">
+        <div class="pc-modal bb-sheet">
+          <div class="pc-section-head">
+            <div class="pc-head-title"><span class="px-slot" data-px="palette"></span><span id="bb-title">本体球装扮</span></div>
+            <span id="bb-quota" aria-live="polite"></span>
+            <button type="button" class="pc-close-btn" id="bb-close" aria-label="关闭"><span class="px-slot" data-px="close"></span></button>
+          </div>
+          <div class="bb-content">
+            <section id="bb-preview" aria-label="试穿预览" aria-live="polite"></section>
+            <section class="bb-wardrobe" aria-label="选择本体球">
+              <div class="bb-find"><button type="button" id="bb-studio"><span class="px-slot" data-px="palette"></span>画室</button><input id="bb-search" type="search" placeholder="搜索球名" aria-label="搜索球名" maxlength="28" autocomplete="off"></div>
+              <div id="bb-grid"></div>
+            </section>
+          </div>
+          <div class="bb-rules">每日可换 3 次，元老 7 次 · 北京时间零点重置 · 换装不限次</div>
+        </div>
+      </div>
+
+      <!-- PIXEL PROFILE SHARE CARD PREVIEW MODAL (一键分享像素名片) -->
+      <div class="modal-backdrop hidden is-top-submodal is-share-card-modal" id="share-card-modal" role="dialog" aria-modal="true" aria-label="球长像素名片分享">
+        <div class="pc-modal share-card-sheet">
+          <div class="pc-section-head is-gold">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="sparkle"></span>
+              <span>球长像素名片</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-share-card" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body share-card-body" id="share-card-body"></div>
+        </div>
+      </div>
+
+      <!-- SUPPLY MODAL -->
+      <div class="modal-backdrop hidden" id="supply-modal">
+        <div class="pc-modal supply-sheet">
+          <div class="pc-section-head is-gold">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="clay"></span>
+              <span>黏土补给</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-supply" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body" id="supply-body"></div>
+        </div>
+      </div>
+
+      <!-- GUIDE MODAL -->
+      <div class="modal-backdrop hidden" id="help-modal">
+        <div class="pc-modal help-modal-layer">
+          <div class="pc-section-head is-blue">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="help"></span>
+              <span>玩法指南</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-help" type="button">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body help-steps">
+            <button type="button" class="pc-btn is-blue is-fullw" id="btn-replay-tour">
+              跟猫巫逛首页
+            </button>
+            <div class="help-item">
+              <b>到小镇找朋友</b>
+              <p>点首页「进入小镇」出发。拖动摇杆走动，找猫巫聊天、到水边钓鱼，或点「球友 → 邀请好友」约到同一条线。</p>
+            </div>
+            <div class="help-item">
+              <b>收集与装扮</b>
+              <p>在「背包」查看球球，去商店试戴装饰。点「装扮」换本体球，首次选择免费，之后每天有更换次数限制。星球最多可戴 5 件装饰。</p>
+            </div>
+            <div class="help-item">
+              <b>星球抽卡与升级</b>
+              <p>轻点「星球抽卡」单抽，长按十连，按按钮标价扣黏土。单抽翻牌前可取消。点「展开」注入黏土，升级至最高 Lv.20 可扩容球仓、提高高阶爆率和签到奖励。</p>
+            </div>
+            <div class="help-item">
+              <b>沙盒里攒黏土</b>
+              <p>派球入驻沙盒，备战球也能派。离线时照常生产，粮仓满了记得收取。</p>
+            </div>
+            <div class="help-item">
+              <b>派对与竞技</b>
+              <p>从「派对游戏」进入打雪仗、烫手核弹或「竞技」里的免费 5V5 练习。斗球球里不同组合会触发羁绊或摩擦，对应球在场才能用它的技能卡。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FULL-SCREEN SINGLE-HEXAGON CLAY SANDBOX ("沙盒" - Immersive Tilt-Shift Watercolor Edition) -->
+      <section class="hs-poke-screen hidden" id="homestead-modal" role="region" aria-label="沙盒挖黏土">
+        <!-- Original Hexagon-Compass & Watercolor Loading Screen (deliberate ~1.7s) -->
+        <div class="hs-loading-overlay hidden" id="hs-loading-overlay" role="status" aria-live="polite">
+          <div class="hs-load-actions">
+            <button type="button" id="hs-load-exit">返回大厅</button>
+            <button type="button" id="hs-load-mode">切换轻量模式</button>
+            <button type="button" id="hs-load-retry">轻量重试</button>
+          </div>
+          <div class="hs-loader-center">
+            <div class="hs-ld-biome-badge" id="hs-loader-biome-pill">🌿 翠林故土 · 六边形浮岛领地</div>
+
+            <!-- Miniature Floating 3D Hexagon Clay-Island Expedition Diorama -->
+            <div class="hs-ld-diorama" aria-hidden="true">
+              <span class="hs-ld-cloud is-c1"></span>
+              <span class="hs-ld-cloud is-c2"></span>
+              <span class="hs-ld-mote is-m1"></span>
+              <span class="hs-ld-mote is-m2"></span>
+              <span class="hs-ld-mote is-m3"></span>
+
+              <div class="hs-ld-water-ring is-r1"></div>
+              <div class="hs-ld-water-ring is-r2"></div>
+
+              <div class="hs-ld-island-float">
+                <div class="hs-ld-bubble" id="hs-loader-bubble">⛏️ 嘿咻！前往矿脉挖黏土咯~</div>
+
+                <!-- 3D Sculpted Isometric Hex Island + Cottage + Swaying Trees + Golden Clay Vein SVG -->
+                <svg class="hs-ld-island-svg" viewBox="0 0 280 150">
+                  <!-- Frothy Sea Rim -->
+                  <ellipse cx="140" cy="116" rx="118" ry="26" fill="rgba(235, 253, 255, 0.28)" />
+                  <!-- 3D Terracotta & Stone Cliff Bluff -->
+                  <polygon points="34,94 88,120 192,120 246,94 240,122 190,140 90,140 40,122" fill="#8b5a3c" stroke="#241911" stroke-width="3" stroke-linejoin="round" />
+                  <polygon points="88,120 140,126 140,143 90,140" fill="#73482f" />
+                  <polygon points="140,126 192,120 190,140 140,143" fill="#9c6644" />
+                  <!-- Hex Island Lush Top -->
+                  <polygon class="hs-ld-top-poly" points="34,94 88,68 192,68 246,94 192,120 88,120" fill="#84b856" stroke="#241911" stroke-width="3" stroke-linejoin="round" />
+                  <!-- Winding Clay Trail -->
+                  <path d="M74,98 Q118,86 154,97 T212,92" fill="none" stroke="#d8b989" stroke-width="11" stroke-linecap="round" opacity="0.88" />
+                  <!-- Cozy Timber Cottage & Smoking Chimney (Left) -->
+                  <g transform="translate(56, 48)">
+                    <rect x="22" y="2" width="7" height="14" rx="1.5" fill="#7c5338" stroke="#241911" stroke-width="2" />
+                    <rect x="4" y="18" width="30" height="20" rx="2" fill="#ebd9b7" stroke="#241911" stroke-width="2.4" />
+                    <polygon points="0,20 19,5 38,20" fill="#c95b3c" stroke="#241911" stroke-width="2.4" stroke-linejoin="round" />
+                    <rect x="15" y="25" width="8" height="13" rx="1.5" fill="#7c4d2b" stroke="#241911" stroke-width="1.8" />
+                    <rect x="7" y="23" width="5" height="5" fill="#fde047" stroke="#241911" stroke-width="1.4" />
+                  </g>
+                  <!-- Swaying Watercolor Tree -->
+                  <g class="hs-ld-tree" transform="translate(104, 46)">
+                    <rect x="10" y="20" width="5" height="13" rx="1.5" fill="#784b2a" stroke="#241911" stroke-width="2" />
+                    <circle cx="12.5" cy="15" r="12" fill="#5c9e3c" stroke="#241911" stroke-width="2.3" />
+                    <circle cx="9" cy="11" r="6.5" fill="#89c958" />
+                  </g>
+                  <!-- Sparkling Golden Clay Crystal Vein (Right) -->
+                  <g class="hs-ld-vein" transform="translate(202, 56)">
+                    <ellipse cx="16" cy="36" rx="18" ry="6" fill="rgba(36, 25, 17, 0.25)" />
+                    <polygon points="2,35 9,16 20,22 25,35" fill="#d97706" stroke="#241911" stroke-width="2.4" stroke-linejoin="round" />
+                    <polygon points="12,36 19,8 30,18 33,36" fill="#fbbf24" stroke="#241911" stroke-width="2.4" stroke-linejoin="round" />
+                    <polygon points="18,13 23,19 19,30" fill="#fef08a" />
+                  </g>
+                </svg>
+
+                <!-- Chimney Smoke Puffs -->
+                <span class="hs-ld-smoke is-s1"></span>
+                <span class="hs-ld-smoke is-s2"></span>
+
+                <!-- Hopping Stationed Polandball Expedition Parade + Swinging Pickaxe & Flying Clay Sparks -->
+                <div class="hs-ld-parade" id="hs-loader-ball"></div>
+                <div class="hs-ld-pickaxe" aria-hidden="true">⛏️</div>
+                <span class="hs-ld-chip is-ch1"></span>
+                <span class="hs-ld-chip is-ch2"></span>
+                <span class="hs-ld-plus num-font">+1</span>
+              </div>
+            </div>
+
+            <div class="hs-loader-brand">
+              <span class="hs-lb-white" id="hs-loader-title">沙盒世界</span>
+            </div>
+
+            <div class="hs-loader-card">
+              <div class="hs-loader-top-row">
+                <span class="hs-loader-status" id="hs-loader-status">正在展开水彩六边形地形…</span>
+                <span class="hs-loader-pct num-font" id="hs-loader-pct">18%</span>
+              </div>
+              <div class="hs-loader-track">
+                <div class="hs-loader-fill" id="hs-loader-fill" style="width: 18%">
+                  <span class="hs-loader-runner" aria-hidden="true"></span>
+                </div>
+              </div>
+              <div class="hs-loader-tip" id="hs-loader-tip">💡 点击沙盒里的驻守球即可进入手操模式砍树、挖渠、架木桥！</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Header Bar -->
+        <header class="hs-topbar" id="hs-topbar">
+          <div class="hs-topbar-left">
+            <button class="hs-pbtn is-slate hs-back-btn" id="btn-close-homestead" type="button" aria-label="返回主页">
+              <span class="hs-back-arr" aria-hidden="true">&larr;</span>
+              <span>返回主页</span>
+            </button>
+            <div class="hs-trainer-chip">
+              <div class="hs-tc-badge">
+                <span class="px-slot" data-px="homestead"></span>
+              </div>
+              <div class="hs-tc-meta">
+                <div class="hs-tc-title-row">
+                  <b id="hs-biome-title">沙盒世界</b>
+                  <span class="hs-gold-tag num-font" id="hs-top-worker-tag">0/5</span>
+                </div>
+                <span class="hs-tc-sub" id="hs-top-sub">1座仓库</span>
+              </div>
+            </div>
+            <button type="button" class="hs-pbtn is-blue hs-guide-open-btn" id="btn-hs-guide" title="查看沙盒世界核心用途与玩法指南">
+              <span class="px-slot" data-px="help"></span>
+              <span>用途指南</span>
+            </button>
+          </div>
+
+          <div class="hs-topbar-right">
+            <div class="hs-currency-pill" title="当前背包持有黏土">
+              <span class="px-slot" data-px="clay"></span>
+              <span class="hs-cp-lbl">持有</span>
+              <b class="num-font" id="hs-top-total-clay">0</b>
+            </div>
+            <div class="hs-currency-pill is-rate" title="当前沙盒每小时产出黏土速率">
+              <span class="hs-rate-dot"></span>
+              <b class="num-font" id="hs-top-rate-val">+0.0/h</b>
+            </div>
+            <button type="button" id="btn-hs-tools" class="hs-pbtn is-slate" aria-controls="hs-tools" aria-expanded="false">更多 ▾</button>
+            <div id="hs-tools">
+              <button type="button" class="hs-pbtn is-blue hs-town-btn" id="btn-hs-open-town" title="乘船前往黏土小镇（多人同屏、动作表情、泡温泉、码头乘船返航）">
+                <span>⛵ 黏土小镇</span>
+              </button>
+              <button type="button" class="hs-pbtn is-slate hs-backdrop-btn" id="btn-hs-backdrop-cycle" title="切换六边形浮岛底景">
+                底景:浅海
+              </button>
+              <button type="button" class="hs-pbtn is-gold hs-expand-plots-btn" id="btn-hs-relocate-toggle" title="花费 5000 黏土扩建紧邻主岛的新地块，每块多放 5 球，月卡多放 8 球">
+                <span id="hs-expand-btn-txt">扩建 0/6</span>
+              </button>
+              <button type="button" class="hs-pbtn is-slate hs-hide-ui-btn" id="btn-hs-toggle-immersive" title="隐藏外层控制栏，保留球球与建筑头顶状态">
+                隐藏界面
+              </button>
+              <button type="button" class="hs-pbtn is-slate hs-hide-all-ui-btn" id="btn-hs-toggle-hide-all" title="关闭全部界面及球球、建筑头顶的一切UI">
+                隐藏所有UI
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Full-Focus World Stage + External Top & Bottom Action Bars (Zero Canvas Obstruction!) -->
+        <div class="hs-poke-shell">
+          <div class="hs-main-col">
+            <!-- External Top Action & Camera Bar (Outside World Canvas!) -->
+            <div class="hs-stage-top-bar" id="hs-stage-top-bar">
+              <div class="hs-track-lock-pill hidden" id="hs-track-lock-pill">
+                <span class="hs-tlp-led"></span>
+                <span class="hs-tlp-avatar" id="hs-track-lock-avatar"></span>
+                <span class="hs-tlp-txt" id="hs-track-lock-txt">镜头锁定中</span>
+                <button type="button" class="hs-tlp-stop-btn" id="btn-hs-stop-track">取消跟踪</button>
+              </div>
+              <div class="hs-stage-hud-tr" id="hs-stage-hud-tr">
+                <button type="button" class="hs-pbtn is-slate hs-build-open-btn" id="btn-hs-build-open" title="消耗黏土扩建矿仓、精铸工坊、护仓箭塔与丰饶图腾">
+                  <span class="px-slot" data-px="towerBuild"></span>
+                  <span id="hs-build-btn-txt">领地建设</span>
+                </button>
+                <button type="button" class="hs-pbtn is-green hs-boost-open-btn" id="btn-hs-boost-open" title="使用月卡加速卡">
+                  <span id="hs-boost-btn-txt">加速卡</span>
+                </button>
+                <button type="button" class="hs-pbtn is-blue hs-bag-dex-btn" id="btn-hs-open-dex" title="打开背包图鉴派遣波兰球">
+                  <span class="px-slot" data-px="bag"></span>
+                  <span>背包图鉴</span>
+                </button>
+                <button type="button" class="hs-pbtn is-slate hs-care-all-btn" id="btn-hs-care-all" title="一键让全体沙盒波兰球开饭休息，补满生命、饱食与精力">
+                  <span class="px-slot" data-px="heart"></span>
+                  <span>集体补给</span>
+                </button>
+                <button type="button" class="hs-pbtn is-gold hs-quick-claim-btn" id="btn-hs-warehouse-claim" title="点击收走仓库里的黏土">
+                  <span class="px-slot" data-px="clay"></span>
+                  <span id="hs-claim-btn-txt">收走 0/200</span>
+                </button>
+              </div>
+                <!-- External Segmented Camera Zoom & Center Controls + 1-Tap Fullscreen Sandbox Button -->
+                <div class="hs-cam-controls" id="hs-cam-controls">
+                  <button type="button" class="hs-cam-btn num-font" id="btn-hs-zoom-out" aria-label="缩小">-</button>
+                  <button type="button" class="hs-cam-btn is-active" id="btn-hs-zoom-reset" aria-label="居中">居中</button>
+                  <button type="button" class="hs-cam-btn num-font" id="btn-hs-zoom-in" aria-label="放大">+</button>
+                </div>
+                <button type="button" class="hs-pbtn is-blue hs-fullscreen-btn" id="btn-hs-fullscreen" title="全屏进入沙盒世界">
+                  <span class="px-slot" data-px="fullscreenEnter"></span>
+                  <span>全屏</span>
+                </button>
+              </div>
+
+            <!-- Contextual Zero-Worker Purpose & One-Tap Dispatch Banner (Outside World Canvas!) -->
+            <div class="hs-empty-guide-banner hidden" id="hs-empty-guide-banner" role="region" aria-label="沙盒派遣引导">
+              <div class="hegb-text">
+                <b id="hs-egb-title">沙盒是你的 24 小时离线黏土矿场！</b>
+                <span id="hs-egb-desc">当前尚未派遣波兰球（产速 +0.0/h），派球入驻即可自动挖黏土供你抽卡与升星球（备战球也能同时放）！</span>
+              </div>
+              <div class="hegb-actions">
+                <button type="button" class="hs-pbtn is-gold" id="btn-hs-egb-dispatch">一键派遣开工</button>
+                <button type="button" class="hs-pbtn is-slate" id="btn-hs-egb-guide">了解玩法</button>
+              </div>
+            </div>
+
+            <!-- Pure Unobstructed Watercolor Hexagon World Stage -->
+            <div class="hs-canvas-stage" id="hs-canvas-stage">
+              <canvas id="hs-world-canvas"></canvas>
+              <div class="hs-tiltshift-blur" aria-hidden="true"></div>
+
+              <!-- Transition Wipe -->
+              <div class="hs-stage-wipe hidden" id="hs-stage-wipe" aria-hidden="true"></div>
+
+              <!-- Pokémon Handheld Ball / Nomad Selection & Command Action Card -->
+              <div class="hs-ball-cmd-pop hidden" id="hs-ball-cmd-pop" role="dialog" aria-label="球球操控菜单"></div>
+
+              <!-- Don't Starve Style Direct Ball Control Overlay (Vitals Status Card + Whistle Rally + Drop + Joystick + Charge Dash + Jump + F Action) -->
+              <div class="hs-ctrl-hud hidden" id="hs-ctrl-hud" aria-label="波兰球手操控制器">
+                <!-- Top-Left Dedicated Player Vitals, Carry Item / Drop [Q] & Squad Whistle [C] Card -->
+                <div class="hs-ctrl-status-card" id="hs-ctrl-status-card">
+                  <div class="hs-csc-bars">
+                    <div class="hs-csc-meter" title="生命值 (HP)">
+                      <span class="hs-csc-lbl">生命</span>
+                      <i class="hs-csc-track"><b class="is-hp" id="hs-csc-hp-fill" style="width:100%"></b></i>
+                    </div>
+                    <div class="hs-csc-meter" title="饱食度 (饿了可在食物工坊或篝火补满)">
+                      <span class="hs-csc-lbl">饱食</span>
+                      <i class="hs-csc-track"><b class="is-hg" id="hs-csc-hg-fill" style="width:85%"></b></i>
+                    </div>
+                    <div class="hs-csc-meter" title="精力值 (困了可在茅屋或篝火补满)">
+                      <span class="hs-csc-lbl">精力</span>
+                      <i class="hs-csc-track"><b class="is-sl" id="hs-csc-sl-fill" style="width:90%"></b></i>
+                    </div>
+                  </div>
+                  <div class="hs-csc-tools">
+                    <span class="hs-csc-carry-pill" id="hs-csc-carry-pill">空手轻装</span>
+                    <button type="button" class="hs-csc-tbtn is-drop hidden" id="btn-hs-ctrl-drop" title="丢弃手中物品到地面 (Q 键)">
+                      <span class="hs-csc-tico" id="hs-ctrl-drop-ico"></span>
+                      <span>丢弃</span>
+                      <kbd class="num-font">Q</kbd>
+                    </button>
+                    <button type="button" class="hs-csc-tbtn is-rally" id="btn-hs-ctrl-rally" title="吹哨召唤附近队友一起战斗或干活 (C 键)">
+                      <span class="hs-csc-tico" id="hs-ctrl-rally-ico"></span>
+                      <span id="hs-ctrl-rally-lbl">召唤队友</span>
+                      <kbd class="num-font">C</kbd>
+                    </button>
+                    <button type="button" class="hs-csc-tbtn is-emote" id="btn-hs-ctrl-emote" aria-expanded="false" title="头顶弹出像素表情，与驻守球互动 (E 键)">
+                      <span class="hs-csc-tico" id="hs-ctrl-emote-ico"></span>
+                      <span>表情</span>
+                      <kbd class="num-font">E</kbd>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Pixel Emoji Emote Picker Popup (16 crisp pixel emojis for Control Mode & Bridged Friends!) -->
+                <div class="hs-emote-picker hidden" id="hs-emote-picker" role="menu" aria-label="沙盒手操像素表情"></div>
+
+                <!-- Left Virtual Thumbstick Wheel -->
+                <div class="hs-joy-zone" id="hs-joy-zone" title="拖动摇杆、按 WASD 或点击地图自动寻路">
+                  <div class="hs-joy-ring">
+                    <span class="hs-joy-dir is-n">W</span>
+                    <span class="hs-joy-dir is-w">A</span>
+                    <span class="hs-joy-dir is-s">S</span>
+                    <span class="hs-joy-dir is-e">D</span>
+                    <div class="hs-joy-knob" id="hs-joy-knob"></div>
+                  </div>
+                </div>
+
+                <!-- Bottom-Center Controlled Ball Status & Hint Strip -->
+                <div class="hs-ctrl-tip-pill" id="hs-ctrl-tip-pill">
+                  <span class="hs-ctp-keys num-font">WASD / 点击寻路</span>
+                  <span class="hs-ctp-text" id="hs-ctrl-target-hint">自由漫游 · 点击地面自动寻路，靠近目标互动</span>
+                </div>
+
+                <!-- Right Action Cluster: Lift/Throw (R) + Charge Dash (Shift) + Jump (Space) + Dynamic Extra Context Actions + Primary Action (F) -->
+                <div class="hs-ctrl-btns">
+                  <button type="button" class="hs-cbtn is-carry hidden" id="btn-hs-ctrl-carry" title="举起附近波兰球 / 扔出头顶的球 (R 键)">
+                    <span class="hs-cbtn-key num-font">R</span>
+                    <span class="hs-cbtn-ico" id="hs-ctrl-carry-ico">🙌</span>
+                    <b class="hs-cbtn-lbl" id="hs-ctrl-carry-lbl">举起</b>
+                  </button>
+                  <button type="button" class="hs-cbtn is-dash" id="btn-hs-ctrl-dash" title="长按蓄力弹射冲刺 / 撞击击退 (Shift 键)">
+                    <span class="hs-cbtn-key num-font">SHIFT</span>
+                    <span class="hs-cbtn-ico" id="hs-ctrl-dash-ico"></span>
+                    <b class="hs-cbtn-lbl" id="hs-ctrl-dash-lbl">蓄力冲</b>
+                  </button>
+                  <button type="button" class="hs-cbtn is-jump" id="btn-hs-ctrl-jump" title="跳跃 (Space 空格键)">
+                    <span class="hs-cbtn-key num-font">SPACE</span>
+                    <span class="hs-cbtn-ico" id="hs-ctrl-jump-ico"></span>
+                    <b class="hs-cbtn-lbl">跳跃</b>
+                  </button>
+                  <div class="hs-ctrl-extra-acts" id="hs-ctrl-extra-acts"></div>
+                  <button type="button" class="hs-cbtn is-action" id="btn-hs-ctrl-act" title="交互 / 采集 / 瞄准射击 (F 键)">
+                    <span class="hs-cbtn-key num-font">F</span>
+                    <span class="hs-cbtn-ico" id="hs-ctrl-act-ico"></span>
+                    <b class="hs-cbtn-lbl" id="hs-ctrl-act-lbl">操作</b>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Minimalist Control-Mode-Only Mini Radar (Tap to A* Pathfind!) -->
+              <div class="hs-radar-widget" id="hs-radar-widget" aria-label="手操模式简版小地图" title="点击小地图自动寻路">
+                <canvas id="hs-minimap-canvas" width="116" height="76"></canvas>
+              </div>
+
+              <!-- Floating Return Home Pill (visible when camera/controlled ball visits a bridged friend) -->
+              <button type="button" class="hs-pbtn is-blue hs-fs-stop-ctrl-btn hidden" id="btn-hs-return-home" style="right:112px;" title="返回自家主岛">
+                回到主岛
+              </button>
+
+              <!-- Floating Exit Control Pill (visible when Fullscreen + Control Mode is active) -->
+              <button type="button" class="hs-pbtn is-red hs-fs-stop-ctrl-btn hidden" id="btn-hs-fs-stop-ctrl" title="退出球球手操控制 (Esc)">
+                退出控制
+              </button>
+
+              <!-- Floating Exit Fullscreen Pill (visible when Fullscreen Sandbox Mode is active) -->
+              <button type="button" class="hs-pbtn is-slate hs-exit-fullscreen-btn hidden" id="btn-hs-exit-fullscreen" title="退出全屏沙盒">
+                <span class="px-slot" data-px="fullscreenExit"></span>
+                <span>退出全屏</span>
+              </button>
+
+              <!-- Floating Expansion Mode Banner + Slim Bottom Confirm Bar (Zero Map Occlusion!) -->
+              <div class="hs-expand-banner hidden" id="hs-expand-banner" role="region" aria-label="拓荒扩建模式">
+                <span class="hs-eb-dot" aria-hidden="true"></span>
+                <span class="hs-eb-copy"><b>拓荒</b> · 轻点虚影地块<span>（5000 黏土 · 随机地貌 · 普通 +5 / 月卡 +8）</span></span>
+                <button type="button" class="hs-eb-exit" id="btn-hs-exit-expand">退出</button>
+              </div>
+              <div class="hs-expand-confirm hidden" id="hs-expand-confirm" role="dialog" aria-label="确认拓荒新地块"></div>
+
+              <!-- Floating Restore UI Pill (visible in 隐藏界面 or 隐藏所有UI mode) -->
+              <button type="button" class="hs-pbtn is-slate hs-restore-ui-btn hidden" id="btn-hs-restore-ui">
+                恢复UI
+              </button>
+            </div>
+
+            <!-- External Bottom Status Dialog & Live Village Event Dock (Outside World Canvas!) -->
+            <div class="hs-external-bottom-dock" id="hs-external-bottom-dock">
+              <div class="hs-bottom-top-row">
+                <div class="hs-poke-dialog" id="hs-poke-dialog" role="status">
+                  <span class="hs-pd-text" id="hs-dialog-text">欢迎来到沙盒！点击上方「背包图鉴」即可派遣闲置波兰球挖黏土。</span>
+                  <span class="hs-pd-cursor" aria-hidden="true"></span>
+                </div>
+                <button type="button" class="hs-log-expand-btn" id="btn-hs-toggle-log" aria-expanded="false" title="展开或收起沙盒编年史日志">
+                  <span id="hs-log-expand-txt">展开日志</span>
+                  <span class="hs-log-expand-cnt num-font" id="hs-log-expand-cnt">0</span>
+                </button>
+              </div>
+              <div class="hs-activity-feed" id="hs-activity-feed" aria-label="领地实时事件"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Backpack / Pokédex Dispatch Modal -->
+        <div class="hs-dex-backdrop hidden" id="hs-dex-modal" role="dialog" aria-modal="true" aria-label="背包图鉴派遣">
+          <div class="hs-dex-sheet">
+            <div class="hs-dex-head">
+              <div class="hs-dex-title">
+                <span class="px-slot" data-px="bag"></span>
+                <b>背包图鉴 · 派遣挖黏土</b>
+                <span class="hs-pc-count num-font" id="hs-pc-count-pill">可派 0</span>
+              </div>
+              <div class="hs-dex-head-actions">
+                <button type="button" class="hs-pbtn is-gold" id="btn-hs-auto-dispatch">一键派遣最高产球</button>
+                <button type="button" class="hs-pbtn is-slate" id="btn-hs-recall-all">全部撤回</button>
+                <button type="button" class="pc-close-btn" id="btn-hs-close-dex" aria-label="关闭背包图鉴">
+                  <span class="px-slot" data-px="close"></span>
+                </button>
+              </div>
+            </div>
+            <p class="hs-dex-sub" id="hs-dock-summary">点击任意存活波兰球（含备战中）即可派遣入驻沙盒（已阵亡可花黏土复活或丢弃）</p>
+            <div class="hs-pc-blueprint hs-dex-grid-wrap">
+              <div class="hs-picker-grid" id="hs-picker-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dispatch Confirmation Dialog ("是否派遣？") -->
+        <div class="hs-confirm-backdrop hidden" id="hs-confirm-modal" role="dialog" aria-modal="true" aria-label="确认派遣">
+          <div class="hs-confirm-sheet">
+            <div class="hs-confirm-ball" id="hs-confirm-ball"></div>
+            <b class="hs-confirm-title" id="hs-confirm-title">是否派遣该波兰球？</b>
+            <p class="hs-confirm-desc" id="hs-confirm-desc">派遣后将在沙盒自动生活与挖掘黏土，离线也会持续累计。</p>
+            <div class="hs-confirm-actions">
+              <button type="button" class="hs-pbtn is-slate" id="btn-hs-confirm-cancel">取消</button>
+              <button type="button" class="hs-pbtn is-gold" id="btn-hs-confirm-ok">确定派遣</button>
+            </div>
+          </div>
+        </div>
+        <!-- Speed-Up Card Modal (2x & 4x, 24h each, pause = void) -->
+        <div class="hs-dex-backdrop hidden" id="hs-boost-modal" role="dialog" aria-modal="true" aria-label="沙盒加速卡">
+          <div class="hs-dex-sheet hs-boost-sheet">
+            <div class="hs-dex-head">
+              <div class="hs-dex-title">
+                <b>沙盒 · 采矿加速卡</b>
+              </div>
+              <button type="button" class="pc-close-btn" id="btn-hs-close-boost" aria-label="关闭加速卡">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+            <p class="hs-dex-sub">月卡用户每月获赠 3 张二倍加速卡 + 1 张四倍加速卡。每张持续 24 小时，暂停使用后直接作废且不可回收。</p>
+            <div class="hs-boost-body" id="hs-boost-body"></div>
+          </div>
+        </div>
+
+        <!-- Village Infrastructure Clay-Sink Upgrade Modal ("领地建设") -->
+        <div class="hs-dex-backdrop hidden" id="hs-build-modal" role="dialog" aria-modal="true" aria-label="领地基建升级">
+          <div class="hs-dex-sheet hs-build-sheet">
+            <div class="hs-dex-head">
+              <div class="hs-dex-title">
+                <span class="px-slot" data-px="towerBuild"></span>
+                <b>领地建设</b>
+                <span class="hs-pc-count num-font" id="hs-build-clay-pill">0</span>
+              </div>
+              <button type="button" class="pc-close-btn" id="btn-hs-close-build" aria-label="关闭领地建设">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+            <div class="hs-build-body" id="hs-build-body"></div>
+          </div>
+        </div>
+
+        <!-- Sandbox Purpose & Gameplay Onboarding Guide Modal -->
+        <div class="hs-dex-backdrop hidden" id="hs-guide-modal" role="dialog" aria-modal="true" aria-label="沙盒世界用途与玩法指南">
+          <div class="hs-dex-sheet hs-guide-sheet">
+            <div class="hs-dex-head">
+              <div class="hs-dex-title">
+                <span class="px-slot" data-px="homestead"></span>
+                <b>沙盒玩法指南</b>
+              </div>
+              <button type="button" class="pc-close-btn" id="btn-hs-close-guide" aria-label="关闭沙盒指南">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+            <div class="hs-guide-hero-banner">
+              <b>球球会全天挖黏土，离线也有收益</b>
+              <p>派球种麦、盖房、挖黏土。收来的黏土能抽卡、升级星球、买装饰。</p>
+            </div>
+            <div class="hs-guide-cards-grid">
+              <div class="hs-guide-card">
+                <div class="hgc-head">
+                  <span class="hgc-step num-font">01</span>
+                  <span class="px-slot" data-px="bag"></span>
+                  <b>派球入驻 · 离线躺赚黏土</b>
+                </div>
+                <p>点<b>【背包图鉴】</b>派遣球球入驻。主岛和每块拓荒地各可放 5 球，月卡期间每块各可放 8 球。<b>备战队伍里的球也能同时放进来！</b>球球稀有度与等级越高，每小时产出的黏土越多。</p>
+                <button type="button" class="hs-pbtn is-blue is-xs" data-hs-guide-jump="dex">去派遣波兰球</button>
+              </div>
+              <div class="hs-guide-card">
+                <div class="hgc-head">
+                  <span class="hgc-step num-font">02</span>
+                  <span class="px-slot" data-px="clay"></span>
+                  <b>仓库 <span id="hs-guide-stock"></span></b>
+                </div>
+                <p>仓库装满就会暂停挖矿。攒满 1 黏土后，点<b>【收走】</b>或村中央的粮仓就能领取。</p>
+                <button type="button" class="hs-pbtn is-gold is-xs" data-hs-guide-jump="claim">刷新仓库</button>
+              </div>
+              <div class="hs-guide-card">
+                <div class="hgc-head">
+                  <span class="hgc-step num-font">03</span>
+                  <span class="px-slot" data-px="towerBuild"></span>
+                  <b>领地基建 · 容量产速翻倍</b>
+                </div>
+                <p>在<b>【领地建设】</b>升级粮仓（最高扩容至 1000）、铁匠工坊（全村产速与武器增伤）、护仓箭塔（自动射退偷黏土的劫匪）与丰饶图腾！</p>
+                <button type="button" class="hs-pbtn is-slate is-xs" data-hs-guide-jump="build">打开领地建设</button>
+              </div>
+              <div class="hs-guide-card">
+                <div class="hgc-head">
+                  <span class="hgc-step num-font">04</span>
+                  <span class="px-slot" data-px="hexLink"></span>
+                  <b>手操冒险 · 击退劫匪</b>
+                </div>
+                <p>点击场上任意球球可<b>【手操控制】</b>砍树盖屋、打猎种田；击退入侵<b>【游猎劫匪】</b>还能获得额外黏土！</p>
+              </div>
+            </div>
+            <div class="hs-guide-foot">
+              <button type="button" class="pc-btn is-gold is-fullw" id="btn-hs-guide-primary-cta">我知道啦 · 开始探索沙盒世界</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- MANDATORY NEW-PLAYER BILIBILI IDENTITY & PASSWORD ACTIVATION GATE -->
+      <!-- Polandball Town (Pony Town Edition) 16-bit Pixel Social Hub -->
+      <section class="ct-screen hidden" id="clay-town-modal" role="region" aria-label="黏土小镇">
+        <div class="ct-stage">
+          <canvas id="ct-world-canvas"></canvas>
+
+          <div class="ct-hud-tl">
+            <div class="ct-card">
+              <span class="ct-dot"></span>
+              <span id="ct-zone-lbl">黏土小镇 · 南岸返航码头</span>
+              <span class="ct-clay-tag">黏土 <b id="ct-clay-val">0</b></span>
+            </div>
+            <div class="ct-actions-row">
+              <button type="button" class="ct-px-btn" id="btn-ct-channel" title="查看当前频道球友名单并一键寻路过去">
+                <span id="ct-channel-txt">1号宇宙·1人</span>
+              </button>
+              <button type="button" class="ct-px-btn is-gold" id="btn-ct-invite-friends" title="邀请好友来当前宇宙一起玩"><span class="px-slot" data-px="send"></span> 喊友</button>
+              <button type="button" class="ct-px-btn" id="btn-ct-daymode" title="各宇宙昼夜同步 / 手动预览光影"><span class="px-slot" data-px="sunMoon"></span> 昼夜</button>
+              <button type="button" class="ct-px-btn" id="btn-ct-ambient" title="开关海浪/篝火/温泉/林间环境音效"><span class="px-slot" data-px="soundOn"></span> 音效</button>
+            </div>
+          </div>
+
+          <!-- Instant Incoming Town Friend Invite Banner -->
+          <div class="ct-player-card hidden" id="ct-invite-banner" role="region" aria-label="好友宇宙邀请">
+            <div class="ct-pc-info">
+              <div class="ct-pc-name" id="ct-invite-banner-text">好友邀你来同一宇宙游玩！</div>
+            </div>
+            <div class="ct-pc-btns">
+              <button type="button" class="ct-px-btn is-gold" id="ct-invite-banner-accept">立即前往</button>
+              <button type="button" class="ct-px-btn" id="ct-invite-banner-dismiss">✕</button>
+            </div>
+          </div>
+
+          <!-- Pony Town Style Top Clicked-Player Social Card -->
+          <div class="ct-player-card hidden" id="ct-player-card" role="region" aria-label="球友名片">
+            <div class="ct-pc-ball" id="ct-peer-avatar"></div>
+            <div class="ct-pc-info">
+              <div class="ct-pc-name" id="ct-peer-name">波兰球友</div>
+              <div class="ct-pc-sub" id="ct-peer-sub">1号宇宙在线</div>
+            </div>
+            <div class="ct-pc-btns">
+              <button type="button" class="ct-px-btn is-gold" id="ct-peer-boop" title="和TA贴贴互动"><span class="px-slot" data-px="heart"></span> 贴贴</button>
+              <button type="button" class="ct-px-btn is-gold" id="ct-peer-stack" title="跳到TA头顶叠球球"><span class="px-slot" data-px="stackTower"></span> 叠球</button>
+              <button type="button" class="ct-px-btn" id="ct-peer-train" title="跟在TA后面开小火车"><span class="px-slot" data-px="trainWalk"></span> 跟走</button>
+              <button type="button" class="ct-px-btn" id="ct-peer-home">主页</button>
+              <button type="button" class="ct-px-btn" id="ct-peer-friend">加友</button>
+              <button type="button" class="ct-px-btn is-red" id="ct-peer-duel"><span class="px-slot" data-px="swords"></span> 切磋</button>
+              <button type="button" class="ct-px-btn" id="ct-peer-close"><span class="px-slot" data-px="close"></span></button>
+            </div>
+          </div>
+
+          <div class="ct-hud-tr">
+            <button type="button" class="ct-px-btn" id="btn-ct-zoom-out" aria-label="缩小">－</button>
+            <span class="ct-zoom-lbl" id="ct-zoom-lbl">1.15x</span>
+            <button type="button" class="ct-px-btn" id="btn-ct-zoom-in" aria-label="放大">＋</button>
+            <button type="button" class="ct-px-btn is-red" id="btn-ct-close" aria-label="退出小镇">退出</button>
+          </div>
+
+          <div class="ct-mini-radar" title="点击小地图快速前往各区域（最下方是返航码头）">
+            <canvas id="ct-radar-canvas" width="108" height="72"></canvas>
+          </div>
+
+          <div class="ct-emote-picker hidden" id="ct-emote-picker" role="menu" aria-label="表情、眼神与词块拼句"></div>
+
+          <div class="ct-joy-zone" id="ct-joy-zone" title="拖动摇杆、WASD 或点击地面寻路">
+            <div class="ct-joy-ring">
+              <span class="ct-joy-dir n">▲</span>
+              <span class="ct-joy-dir w">◄</span>
+              <span class="ct-joy-dir s">▼</span>
+              <span class="ct-joy-dir e">►</span>
+              <div class="ct-joy-knob" id="ct-joy-knob"></div>
+            </div>
+          </div>
+
+          <div class="ct-tip-pill" id="ct-tip-pill">
+            <b>点任意球友叠球/开火车/切磋</b> · 码头可钓鱼或点招牌选航线
+          </div>
+
+          <button type="button" class="ct-struggle-btn hidden" id="btn-ct-struggle" title="狂点挣扎跳下来！(Space / F / R)">
+            <span class="ct-struggle-fill" id="ct-struggle-fill"></span>
+            <span class="ct-struggle-txt" id="ct-struggle-txt">💢 狂点挣扎 (0/6)</span>
+          </button>
+
+          <div class="ct-ctrl-btns">
+            <button type="button" class="ct-cbtn is-carry" id="btn-ct-carry" title="举起附近球友 / 点一下放原地 · 长按蓄力扔远 (R)">
+              <span class="ct-cbtn-key">R</span>
+              <span class="ct-cbtn-ico" id="ct-carry-ico"><span class="px-slot" data-px="handsUp"></span></span>
+              <span class="ct-cbtn-lbl" id="ct-carry-lbl">举起</span>
+            </button>
+            <button type="button" class="ct-cbtn is-pose" id="btn-ct-pose" title="按住拖动，拉伸或压扁球球，松手回弹" aria-label="拖动形变轮盘">
+              <span class="ct-cbtn-key">↕</span>
+              <span class="ct-cbtn-ico" aria-hidden="true"></span>
+              <span class="ct-cbtn-lbl" id="ct-pose-lbl">形态</span>
+            </button>
+            <button type="button" class="ct-cbtn is-emote" id="btn-ct-emote" title="表情 / 常驻眼神 / 趣味词块拼句 (E)">
+              <span class="ct-cbtn-key">E</span>
+              <span class="ct-cbtn-ico"><span class="px-slot" data-px="smile"></span></span>
+              <span class="ct-cbtn-lbl">表情</span>
+            </button>
+            <button type="button" class="ct-cbtn is-jump" id="btn-ct-jump" title="跳跃 / 脱离叠球 (Space)">
+              <span class="ct-cbtn-key">SP</span>
+              <span class="ct-cbtn-ico"><span class="px-slot" data-px="jumpUp"></span></span>
+              <span class="ct-cbtn-lbl">跳跃</span>
+            </button>
+            <button type="button" class="ct-cbtn is-act" id="btn-ct-act" title="与地标、钓鱼点、切磋桌、施工牌或球友互动 (F)">
+              <span class="ct-cbtn-key">F</span>
+              <span class="ct-cbtn-ico" id="ct-act-ico">✨</span>
+              <span class="ct-cbtn-lbl" id="ct-act-lbl">互动</span>
+            </button>
+            <button type="button" class="ct-cbtn is-dash" id="btn-ct-dash" title="点一下短冲刺 · 长按蓄力冲更远 (Shift)">
+              <span class="ct-cbtn-key">SH</span>
+              <span class="ct-cbtn-ico" id="ct-dash-ico"><span class="px-slot" data-px="bolt"></span></span>
+              <span class="ct-cbtn-lbl" id="ct-dash-lbl">冲刺</span>
+            </button>
+          </div>
+
+          <!-- Interactive Town Notice Board / Construction Co-Build / Channel Roster Sub-Modal -->
+          <div class="ct-rep-modal hidden" id="ct-board-modal" role="dialog" aria-modal="true" aria-label="小镇详情面板">
+            <div class="ct-rep-panel">
+              <div class="ct-rep-head">
+                <div>
+                  <div class="ct-rep-title" id="ct-board-title">📋 黏土小镇 · 公告栏</div>
+                  <div class="ct-rep-sub" id="ct-board-sub">欢迎来到黏土小镇！</div>
+                </div>
+                <button type="button" class="ct-px-btn" id="btn-ct-board-close">✕</button>
+              </div>
+              <div id="ct-board-body" style="padding:12px;font-size:12px;line-height:1.7;color:#241911;overflow-y:auto;"></div>
+            </div>
+          </div>
+
+          <!-- Invite Friends to Same Town Channel Sub-Modal -->
+          <div class="ct-rep-modal hidden" id="ct-invite-modal" role="dialog" aria-modal="true" aria-label="邀请好友来同一宇宙游玩">
+            <div class="ct-rep-panel">
+              <div class="ct-rep-head">
+                <div>
+                  <div class="ct-rep-title">📨 喊好友来同一个小镇</div>
+                  <div class="ct-rep-sub" id="ct-invite-sub">当前位于 1号宇宙 · 可邀请好友或切换宇宙</div>
+                </div>
+                <button type="button" class="ct-px-btn" id="btn-ct-invite-close">✕</button>
+              </div>
+              <div id="ct-invite-body" style="padding:10px 12px;font-size:12px;color:#241911;overflow-y:auto;display:flex;flex-direction:column;gap:8px;"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLANET SENATE MODAL ("星球元老院") -->
+      <div class="modal-backdrop hidden" id="senate-modal" role="dialog" aria-modal="true" aria-label="星球元老院">
+        <div class="pc-modal senate-sheet">
+          <div class="pc-section-head is-gold senate-header">
+            <div class="pc-head-title senate-head-left">
+              <span class="senate-head-emblem" aria-hidden="true">🏛</span>
+              <span>星球元老院</span>
+              <span class="senate-seat-pill is-observer" id="senate-seat-pill">旁听公民</span>
+            </div>
+            <div class="senate-head-right">
+              <button type="button" class="pc-filter-btn is-xs senate-charter-btn" id="btn-senate-charter">公约</button>
+              <button class="pc-close-btn" id="btn-close-senate" type="button" aria-label="关闭元老院">
+                <span class="px-slot" data-px="close"></span>
+              </button>
+            </div>
+          </div>
+          <div class="senate-tabs" id="senate-tabs" role="tablist" aria-label="元老院分区">
+            <button type="button" role="tab" class="senate-tab-btn is-active" data-senate-tab="hall" aria-selected="true">议事大厅</button>
+            <button type="button" role="tab" class="senate-tab-btn" data-senate-tab="exam" aria-selected="false">人文科举</button>
+            <button type="button" role="tab" class="senate-tab-btn" data-senate-tab="archive" aria-selected="false">决议档案</button>
+            <button type="button" role="tab" class="senate-tab-btn" data-senate-tab="glory" aria-selected="false">元老荣光</button>
+          </div>
+          <div class="pc-modal-body senate-body" id="senate-body"></div>
+        </div>
+      </div>
+
+      <!-- DEDICATED MONTHLY PASS CENTER MODAL ("充电月卡 · 特权中心") -->
+      <div class="modal-backdrop hidden" id="monthly-pass-modal" role="dialog" aria-modal="true" aria-label="充电月卡 · 特权中心">
+        <div class="pc-modal mp-center-sheet">
+          <div class="pc-section-head is-gold mp-center-header">
+            <div class="pc-head-title mp-center-head-left">
+              <span class="px-slot" data-px="crown"></span>
+              <span>充电月卡 · 特权中心</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-monthly-pass" type="button" aria-label="关闭月卡中心">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body mp-center-body" id="monthly-pass-body"></div>
+        </div>
+      </div>
+
+      <div class="modal-backdrop hidden is-bili-gate" id="bili-register-modal" role="dialog" aria-modal="true" aria-label="B 站账号登录">
+        <div class="pc-modal bili-gate-sheet">
+          <div class="pc-section-head is-gold">
+            <div class="pc-head-title">
+              <span class="px-slot" data-px="shield"></span>
+              <span>B 站账号登录</span>
+            </div>
+            <button class="pc-close-btn" id="btn-close-bili-register" type="button" aria-label="稍后再说">
+              <span class="px-slot" data-px="close"></span>
+            </button>
+          </div>
+          <div class="pc-modal-body" id="bili-register-body"></div>
+        </div>
+      </div>
+
+      <!-- Reusable plaza tour. Only the card receives touches above the real controls. -->
+      <div class="pb-tour-layer hidden" id="pb-tour-layer">
+        <div class="pb-tour-ring" id="pb-tour-ring" aria-hidden="true"></div>
+        <section class="pb-tour-card" id="pb-tour-card" aria-labelledby="pb-tour-title">
+          <div class="pbt-head">
+            <span class="pbt-badge" id="pb-tour-step-badge"></span>
+            <button type="button" class="pbt-skip-btn" id="btn-tour-skip">跳过</button>
+          </div>
+          <div class="pbt-copy" aria-live="polite" aria-atomic="true">
+            <b class="pbt-title" id="pb-tour-title"></b>
+            <p class="pbt-desc" id="pb-tour-desc"></p>
+          </div>
+          <div class="pbt-foot">
+            <button type="button" id="btn-tour-prev">上一步</button>
+            <button type="button" id="btn-tour-next">下一步</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Runs after the blocking stylesheet. An empty 200 also needs recovery. -->
+    <script>window.__pbBoot.checkStyle();</script>
+    <script defer src="./src/assets/art.ca6a9717947b.js"></script>
+    <script defer src="./src/assets/costumes.js"></script>
+    <script defer src="./src/assets/areas.js"></script>
+    <script defer src="./src/main.fd110884.js" id="pb-main"></script>
+  </body>
+</html>
