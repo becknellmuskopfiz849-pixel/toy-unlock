@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/feidao-gudao/59685180804096-v174517/"><script>window.__TOY_META__={"toy_id":59685180804096,"author_mid":0,"room":false};window.__TOY_SLUG__="feidao-gudao";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=59685180804096;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/feidao-gudao/59685180804096-v174517/index.html");}</script><meta charset="utf-8">
+<script data-legacy-polyfill>(function(){
+var A=Array.prototype,S=String.prototype,W=window,D=function(o,k,f){if(!o||o[k])return;try{Object.defineProperty(o,k,{value:f,writable:true,configurable:true});}catch(e){o[k]=f;}};
+D(Object,'fromEntries',function(it){var r={};Array.from(it).forEach(function(p){r[p[0]]=p[1];});return r;});
+D(Object,'hasOwn',function(o,k){return Object.prototype.hasOwnProperty.call(o,k);});
+function fl(a,n,o){for(var i=0;i<a.length;i++){if(!(i in a))continue;var v=a[i];if(n>0&&Array.isArray(v))fl(v,n-1,o);else o.push(v);}return o;}
+D(A,'flat',function(n){return fl(this,n===undefined?1:Number(n)||0,[]);});
+D(A,'flatMap',function(f,t){return fl(A.map.call(this,f,t),1,[]);});
+var at=function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return n<0||n>=this.length?undefined:this[n];};
+D(A,'at',at);D(S,'at',function(n){return at.call(String(this),n);});
+D(A,'findLast',function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return this[i];});
+D(A,'findLastIndex',function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return i;return -1;});
+D(S,'trimStart',S.trimLeft||function(){return this.replace(/^\s+/,'');});
+D(S,'trimEnd',S.trimRight||function(){return this.replace(/\s+$/,'');});
+D(S,'replaceAll',function(a,b){if(a instanceof RegExp)return this.replace(a,b);return this.split(a).join(typeof b==='function'?b(a):b);});
+D(S,'matchAll',function(re){var o=[],m,r=new RegExp(re,re.flags||'g');while((m=r.exec(this))){o.push(m);if(!m[0])r.lastIndex++;}return o[Symbol.iterator]();});
+if(W.Promise){
+D(Promise,'allSettled',function(l){return Promise.all(Array.from(l).map(function(p){return Promise.resolve(p).then(function(v){return{status:'fulfilled',value:v};},function(e){return{status:'rejected',reason:e};});}));});
+D(Promise.prototype,'finally',function(f){var C=Promise;return this.then(function(v){return C.resolve(f()).then(function(){return v;});},function(e){return C.resolve(f()).then(function(){throw e;});});});
+D(W,'queueMicrotask',function(f){Promise.resolve().then(f);});
+}
+if(typeof globalThis==='undefined')W.globalThis=W;
+D(W,'structuredClone',function(v){return JSON.parse(JSON.stringify(v));});
+// Chromium 88 及更老：页面被旋转时，按键菜单这些 DOM 被压到 3D 画布下面，点得到看不见，小地图因为也是画布才露出来（2026-11-07 用老内核实测复现，隐藏画布后全部正常）。把最大画布的同级元素提成独立合成层就好；只对老内核生效，它会改变层叠上下文，新内核不碰
+(function(){var m=/Chrome\/(\d+)/.exec(navigator.userAgent);if(!m||+m[1]>=96)return;
+function lift(){var cs=document.getElementsByTagName('canvas'),c=null,a=0,i;for(i=0;i<cs.length;i++){var s=cs[i].width*cs[i].height;if(s>a){a=s;c=cs[i];}}
+if(!c)return;for(var n=c;n&&n!==document.documentElement;n=n.parentElement){var p=n.parentElement;if(!p)break;for(var e=p.firstElementChild;e;e=e.nextElementSibling){if(e!==n&&e.tagName!=='SCRIPT'&&e.tagName!=='STYLE'&&e.tagName!=='CANVAS'&&!e.style.willChange)e.style.willChange='transform';}}}
+setInterval(lift,1000);})();
+if(W.Element){var E=Element.prototype;
+D(E,'replaceChildren',function(){while(this.firstChild)this.removeChild(this.firstChild);for(var i=0;i<arguments.length;i++)this.appendChild(typeof arguments[i]==='string'?document.createTextNode(arguments[i]):arguments[i]);});
+D(E,'toggleAttribute',function(n,f){var on=f===undefined?!this.hasAttribute(n):!!f;if(on)this.setAttribute(n,'');else this.removeAttribute(n);return on;});
+}
+})();</script>
+<script data-capsule-guard>(function () {
+  var root = document.documentElement, pending = false, marked = [];
+  var targets = [
+    '#hud','#hud-layer','#cornerTools','#hud-top','#topBtns','#topbar',
+    '#menu','#modal','#panel','#pause','#dialog','#overlay','#menuStart','#menuPause',
+    '#menuOverlay','#pauseOverlay','#menuMain','#screen-menu','#settingsOverlay',
+    '.yj','.panelWrap','.screen-overlay','#ach-popup','#toast','.overlay','.screen','.modal','.menu-overlay','.menu-screen','.full-screen',
+    '[id$="-overlay"],[id$="Overlay"],[id^="screen-"],[role="dialog"]',
+    '#stage > nav,body > nav,body > header,body > button,#stage > button',
+    '#stage > .panel,body > .panel,#stage > .layer,body > .layer'
+  ].join(',');
+  var style = document.createElement('style');
+  style.textContent =
+    '[data-toy-edge="top"]{top:var(--toy-edge)!important;max-height:var(--toy-limit)!important}' +
+    '[data-toy-edge="left"]{left:var(--toy-edge)!important;max-width:var(--toy-limit)!important}' +
+    '[data-toy-edge="right"]{right:var(--toy-edge)!important;left:auto!important;max-width:var(--toy-limit)!important}';
+  style.textContent +=
+    '[data-toy-padded][data-toy-edge="top"]{padding-top:var(--toy-padding)!important}' +
+    '[data-toy-padded][data-toy-edge="left"]{padding-left:var(--toy-padding)!important}' +
+    '[data-toy-padded][data-toy-edge="right"]{padding-right:var(--toy-padding)!important}' +
+    '[data-toy-edge] > .panel,[data-toy-edge] > .menu-card,[data-toy-edge] > .modal-card,' +
+    '[data-toy-edge] > .card,[data-toy-edge] > .title-card{max-height:100%;overflow-y:auto}';
+  document.head.appendChild(style);
+
+  function clear() {
+    marked.forEach(function (el) {
+      el.removeAttribute('data-toy-edge');
+      el.style.removeProperty('--toy-edge');
+      el.style.removeProperty('--toy-limit');
+      el.style.removeProperty('--toy-padding');
+      el.removeAttribute('data-toy-padded');
+    });
+    marked = [];
+  }
+  function layout() {
+    pending = false;
+    var top = parseFloat(root.style.getPropertyValue('--toy-screen-top'));
+    if (!top || !document.body) return;
+    var stage = document.getElementById('stage');
+    var rotation = Number(root.getAttribute('data-toy-spin'));
+    var nodes = document.querySelectorAll(targets);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.hasAttribute('data-toy-native') || el.closest('[data-toy-edge]') || el.querySelector('canvas#gl,canvas#game-canvas,canvas#c3d')) continue;
+      var r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.bottom <= 0 || r.top >= top - 0.5) continue;
+      var s = getComputedStyle(el);
+      if (s.position !== 'absolute' && s.position !== 'fixed') continue;
+      // 只处理贴边层。居中弹窗由外层约束，保留自身的 transform 和动画。
+      if ((s.transform !== 'none' && el.id !== 'ach-popup' && el.id !== 'toast') || r.top < -2) continue;
+      var spin = stage && stage.contains(el) ? rotation : 0;
+      var edge = spin === 1 ? 'left' : spin === -1 ? 'right' : 'top';
+      var pos = parseFloat(s[edge]);
+      if (!isFinite(pos)) continue;
+      var scale = r.height / ((spin ? el.offsetWidth : el.offsetHeight) || r.height);
+      var offset = Math.ceil((top - r.top) / scale);
+      var limit = Math.max(1, Math.floor((innerHeight - top) / scale));
+      var cap = spin ? s.maxWidth : s.maxHeight;
+      var old = /px$/.test(cap) ? parseFloat(cap) : NaN;
+      if (isFinite(old)) limit = Math.min(limit, old);
+      // 已用安全区做内边距的滚动菜单，改为限制滚动视口，避免双倍留白。
+      var pad = parseFloat(s.getPropertyValue('padding-' + edge));
+      if (offset >= 32 && pad >= offset) {
+        el.style.setProperty('--toy-padding', (pad - offset) + 'px');
+        el.setAttribute('data-toy-padded', '');
+      }
+      el.style.setProperty('--toy-edge', (pos + offset) + 'px');
+      el.style.setProperty('--toy-limit', limit + 'px');
+      el.setAttribute('data-toy-edge', edge);
+      marked.push(el);
+    }
+    marked = marked.filter(function (el) { return root.contains(el); });
+  }
+  function schedule() {
+    if (!pending) { pending = true; requestAnimationFrame(layout); }
+  }
+  function reset() { clear(); schedule(); }
+  window.addEventListener('toy-safe-layout', reset);
+  window.addEventListener('resize', reset);
+  function start() {
+    schedule();
+    window.addEventListener('load', reset);
+    setTimeout(reset, 400);
+    // 不监听每帧的数字、粒子与坐标。仅在切换面板、菜单或控件时重新检查。
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var m = records[i];
+        if (m.type === 'attributes' ? m.target.matches(targets) :
+            m.addedNodes.length && m.addedNodes[0].nodeType === 1 &&
+            (m.target === document.body || m.target.id === 'stage' || m.addedNodes[0].matches(targets))) {
+          schedule(); return;
+        }
+      }
+    }).observe(document.body, { subtree:true, childList:true, attributes:true, attributeFilter:['hidden','class','open'] });
+    document.addEventListener('click', schedule, true);
+    document.addEventListener('keydown', schedule, true);
+  }
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start);
+})();</script>
+<script data-safe-area>(function () {
+  var doc = document.documentElement, stage = null, area = { top: 0, right: 0, bottom: 0, left: 0 }, hasSdk = false;
+  var N = ['--sat', '--sar', '--sab', '--sal'], P = ['--pt', '--pr', '--pb', '--pl'], V = ['top', 'right', 'bottom', 'left'];
+
+  function clamp(v) { v = Math.round(Number(v) || 0); return v > 0 ? (v > 160 ? 160 : v) : 0; }
+
+  // #stage 的旋转：读 matrix，b≈+1 是 rotate(90deg)，b≈-1 是 rotate(-90deg)
+  function spin() {
+    if (!stage) stage = document.getElementById('stage');
+    if (!stage) return 0;
+    var t = '';
+    try { t = getComputedStyle(stage).transform; } catch (e) { return 0; }
+    if (!t || t === 'none') return 0;
+    var m = t.match(/matrix\(([^)]+)\)/);
+    if (!m) return 0;
+    var p = m[1].split(','), b = parseFloat(p[1]) || 0;
+    if (b > 0.01) return 1;
+    if (b < -0.01) return -1;
+    return 0;
+  }
+
+  // 物理方向 -> 舞台方向
+  function map(a, r) {
+    if (r === 1) return { top: a.right, right: a.bottom, bottom: a.left, left: a.top };
+    if (r === -1) return { top: a.left, right: a.top, bottom: a.right, left: a.bottom };
+    return a;
+  }
+
+  function paint() {
+    var r = spin(), top = area.top;
+    // 横屏作者栏和展开胶囊、竖屏状态栏下的双胶囊。旧版仅返回状态栏，取下限而不重复叠加。
+    var portrait = matchMedia('(orientation: portrait)').matches;
+    var phone = /BiliApp|bilibili/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches;
+    if (immersive || phone) {
+      top = Math.max(top, portrait ? 100 : 56);
+    }
+    var s = map({top:top, right:area.right, bottom:area.bottom, left:area.left}, r);
+    doc.style.setProperty('--toy-screen-top', top + 'px');
+    doc.setAttribute('data-toy-spin', r);
+    for (var i = 0; i < 4; i++) {
+      var val = clamp(s[V[i]]);
+      doc.style.setProperty(N[i], val + 'px');
+      // 老页面用的是 --pt/--pr/--pb/--pl（部分来自 env()）。
+      // 2026-11-25 修：SDK 已返回 safeArea 或页面已旋转（r !== 0）时，四个方向必须全部写入映射值（含 0px），
+      // 否则 removeProperty 会回落到未旋转的竖屏 env(safe-area-inset-*)，把 #stage 里的 --sat/--sab 覆盖错位。
+      if (hasSdk || r !== 0 || val > 0) doc.style.setProperty(P[i], val + 'px');
+      else doc.style.removeProperty(P[i]);
+    }
+    window.dispatchEvent(new Event("toy-safe-layout"));
+  }
+
+  var immersive;
+  function set(s) {
+    if (!s) return;
+    if (typeof s.immersive === "boolean") immersive = s.immersive;
+    if (!s.safeArea) { paint(); return; }
+    var a = s && s.safeArea ? s.safeArea : {};
+    hasSdk = !!(s && s.safeArea);
+    area = { top: clamp(a.top), right: clamp(a.right), bottom: clamp(a.bottom), left: clamp(a.left) };
+    paint();
+  }
+
+  function refetch() {
+    var sdk = window.toy;
+    if (!sdk || typeof sdk.getContainerState !== 'function') return;
+    try {
+      var r = sdk.getContainerState();
+      if (r && typeof r.then === 'function') r.then(function (s) { set(s); }, function () { /* 网页端没有容器状态 */ });
+      else if (r) set(r);
+    } catch (e) { /* 同上，unsupported 时按普通浏览器布局 */ }
+  }
+
+  // 先把四个变量给成 0，页面 CSS 里写 calc(... + var(--sab)) 不会整条失效
+  paint();
+
+  function boot() {
+    stage = document.getElementById('stage');
+    paint();
+    if (!window.toy && /BiliApp|bilibili/i.test(navigator.userAgent) &&
+        !document.querySelector('script[src*="/toy/app/sdk/toy-sdk.js"]')) {
+      var script = document.createElement('script');
+      script.src = 'https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js';
+      document.head.appendChild(script);
+    }
+    var tries = 0;
+    (function wait() {
+      var sdk = window.toy;
+      if (!sdk || typeof sdk.getContainerState !== 'function') { if (++tries < 40) setTimeout(wait, 500); return; }
+      refetch();
+      try { if (typeof sdk.onContainerChange === 'function') sdk.onContainerChange(set); } catch (e) { }
+    })();
+  }
+
+  // 横竖屏切换、窗口尺寸变化后要重读：方向和尺寸都会变，且旋转方向可能跟着变
+  var t1 = 0, t2 = 0;
+  function again() {
+    paint();
+    clearTimeout(t1); clearTimeout(t2);
+    t1 = setTimeout(function () { paint(); }, 80);
+    t2 = setTimeout(function () { paint(); refetch(); }, 320);
+  }
+  window.addEventListener('resize', again);
+  window.addEventListener('orientationchange', again);
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();</script>
+
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0e4f78">
+<title>孤岛浮城</title>
+<link rel="stylesheet" href="style.css?v=0.9.33">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="stage">
+  <canvas id="gl" aria-label="游戏画面"></canvas>
+  <div id="hurt-flash"></div>
+  <div id="hud" hidden>
+    <div id="hud-tl" class="card">
+      <div id="hud-env">09:30 晴 · 初始竹筏</div>
+      <div class="bar bar-hp-row"><span>生命</span><i><b id="bar-hp"></b></i><em id="val-hp">100</em></div>
+      <div class="bar"><span>饱腹</span><i><b id="bar-food"></b></i></div>
+      <div class="bar"><span>水分</span><i><b id="bar-water"></b></i></div>
+      <div class="bar" id="row-o2" hidden><span>氧气</span><i><b id="bar-o2"></b></i></div>
+      <div class="bar" id="row-warm" hidden><span>体温</span><i><b id="bar-warm"></b></i></div>
+      <div id="inv"></div>
+      <div id="hud-coop" hidden></div>
+      <div id="hud-creative" hidden>✦ 创造模式 · 免费建造 / 无敌</div>
+      <div id="hud-demo" hidden>无敌模式</div>
+    </div>
+    <div id="hud-tr">
+      <button id="btn-bag" type="button">🎒 背包</button>
+      <button id="btn-craft" type="button">制作/浮城</button>
+      <button id="btn-view" type="button">视角：第三人称</button>
+      <button id="btn-buddy" type="button" hidden>队友：招募</button>
+      <button id="btn-pause" type="button" aria-label="菜单">菜单</button>
+      <button id="btn-full" type="button" aria-label="全屏">全屏</button>
+    </div>
+    <div id="guide" class="card">
+      <div id="guide-goal"></div>
+      <div id="guide-next"></div>
+      <canvas id="radar" width="116" height="116"></canvas>
+    </div>
+    <div id="cross"></div>
+    <div id="yuli-boss" hidden><div id="yuli-boss-name"></div><div class="yb-bar"><i id="yuli-boss-fill"></i></div></div>
+    <div id="yuli-banner" hidden></div>
+    <div id="egg-banner" hidden></div>
+    <div id="charge" hidden><i id="charge-fill"></i></div>
+    <div id="toasts"></div>
+    <div id="crosshair" hidden></div>
+    <div id="hint" hidden></div>
+    <div id="toolbar">
+      <button type="button" data-tool="hook">1 钩索</button>
+      <button type="button" data-tool="spear">2 长矛</button>
+      <button type="button" data-tool="build">3 建造</button>
+      <button type="button" data-tool="rod">4 钓竿</button>
+      <button type="button" data-tool="castnet">5 撒网</button>
+      <button type="button" data-tool="demolish">6 拆除</button>
+      <button type="button" data-tool="gun">7 火器</button>
+    </div>
+    <div id="keys" class="card"></div>
+    <div id="touch">
+      <div id="joy"><div id="joy-knob"></div></div>
+      <button type="button" class="tb big" id="b-use">使用</button>
+      <button type="button" class="tb" id="b-jump">跳</button>
+      <button type="button" class="tb" id="b-dive" hidden>下潜</button>
+      <button type="button" class="tb" id="b-act">互动</button>
+      <button type="button" class="tb" id="b-eat">进食</button>
+<button type="button" class="tb" id="b-med">用药</button>
+      <button type="button" class="tb" id="b-craft">制作</button>
+      <button type="button" class="tb" id="b-paddle">开船</button>
+      <button type="button" class="tb" id="b-piece" hidden>换建造</button>
+    </div>
+  </div>
+
+  <div id="menu" class="overlay">
+    <div class="menu-box">
+      <h1>孤岛浮城</h1>
+      <p class="sub">从一块竹筏，手搓八大文明到近现代海防与未来科技，从五层海景豪宅到移动度假城</p>
+      <p id="menu-info" class="best"></p>
+      <div class="menu-promo-card">
+        <p class="menu-promo-tip">关注免费解锁<b>「黄金木筏」</b>外观 · 原有玩法全免费</p>
+        <p class="menu-promo"><a class="fd-promo-btn fd-follow" data-author-home data-fd-label="关注飞刀班长" href="https://space.bilibili.com/16214353" target="_blank" rel="noopener noreferrer">关注飞刀班长</a><button type="button" class="fd-promo-btn fd-share" data-toy-share data-share-title="孤岛浮城">分享给朋友</button><button type="button" class="fd-promo-btn fd-perks" data-fd-perks>支持福利</button><button type="button" class="fd-promo-btn fd-more" data-toy-more>更多游戏</button></p>
+      </div>
+      <div class="btns col">
+        <div style="grid-column:1 / -1;display:flex;gap:6px;align-items:center;margin:2px 0 4px;padding:6px 8px;border-radius:10px;background:rgba(8,28,44,0.6);border:1px solid rgba(110,196,104,0.35)">
+          <span style="font-size:12px;color:#bde8c8;white-space:nowrap">🌍 种子</span>
+          <input id="world-seed-input" type="text" maxlength="24" placeholder="留空=经典12岛(含冰川岛)，输入启用无限岛屿" style="flex:1;min-width:0;padding:4px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.2);background:rgba(0,0,0,0.35);color:#fff;font-size:12px;outline:none" />
+          <button type="button" id="btn-seed-rand" style="width:auto;min-width:0;max-width:none;min-height:0;margin:0;flex:0 0 auto;padding:4px 10px;border-radius:6px;border:1px solid rgba(110,196,104,0.5);background:rgba(62,164,84,0.35);color:#eaffef;font-size:12px;cursor:pointer;white-space:nowrap">随机</button>
+        </div>
+        <div id="survival-slots" class="slot-strip" aria-label="生存模式存档槽位"></div>
+        <button class="primary" data-act="continue" type="button" id="btn-continue" hidden>继续漂流（生存模式）<small id="continue-info"></small></button>
+        <button class="primary" data-act="new" type="button" id="btn-new">生存模式 · 开始漂流<small>八大时代 · 近现代海防与未来科技 · 十二座大岛</small></button>
+        <button class="ark-btn" data-act="ark" type="button">诺亚方舟 · 洪水大救援<small>十岛四十四种动物 · 三层方舟 · 繁育与重建</small></button>
+        <button class="cmd-btn" data-act="commander" type="button" id="btn-commander">指挥模式 · 自动浮城<small id="commander-info">上帝视角自动经营 · 居民采集建城防卫 · 四大浮城时代</small></button>
+        <button class="creative-btn" data-act="creative" type="button" id="btn-creative">创造模式 · 自由建城<small id="creative-info">全配方解锁 · 免费建造 · 无敌免饥渴 · 独立存档</small></button>
+        <button class="coop-btn" data-act="coop" type="button" id="btn-coop">联机合作 · 多人建浮城<small id="coop-info">最多 4 人同舟共济 · 生存/创造联机 · 快捷聊天</small></button>
+        <button class="yuli-btn" data-act="yuli" type="button" id="btn-yuli">渔力全开 · 暴力钓鱼<small id="yuli-info">甩鱼上天 · 切枪空摘 · 核动力拳王 · 5岛海怪Boss</small></button>
+        <button class="dino-btn" data-act="dino" type="button" id="btn-dino">恐龙岛生存 · 史前拓荒<small id="dino-info">大型陆地四区生态 · 拒马哨塔防线 · 驯服骑乘 · 霸王龙Boss</small></button>
+        <button class="defend-btn" data-act="defend" type="button" id="btn-defend">夜守浮城 · 海怪夜袭守城<small id="defend-info">一波波海怪夜袭浮城 · 建塔升级修理 · 装甲鲨与深海乌贼Boss</small></button>
+      </div>
+      <div class="btns btns-sub">
+        <button data-act="help" type="button">玩法说明</button>
+        <button data-act="settings" type="button">设置</button>
+        <button type="button" data-game-updates>更新日志</button>
+      </div>
+      <p class="foot">原创海上生存文明游戏 · 人物、浮城、生态岛与水下生物均为原创</p>
+    </div>
+  </div>
+  <div id="panel" class="overlay dim" hidden></div>
+  <div id="loading"><div class="ld-title">孤岛浮城</div><div id="ld-text">木筏正在下水…</div><button id="ld-retry" type="button" hidden>重新加载</button></div>
+</div>
+<script>window.FeidaoPerkConfig={"target":"木筏","plays":[{"id":"arkboost","name":"顺风满帆","desc":"方舟航速提高50%，动物饱食消耗减半"},{"id":"fasthook","name":"快速收钩","desc":"单机时钩索收绳速度翻倍、一次多钩一件"},{"id":"dinotame","name":"驯龙亲和","desc":"恐龙岛模式驯服效率翻倍、骑乘冲刺免体力消耗"}],"videos":[]};</script>
+<script>
+// 脚本加载失败时给出提示，不白屏
+window.addEventListener('error', function (e) {
+  var t = document.getElementById('ld-text'), l = document.getElementById('loading'), b = document.getElementById('ld-retry');
+  if (!l || l.hidden) return;
+  if (t) t.textContent = '加载失败：' + ((e && e.message) || '资源读取出错') + '，请重试。';
+  if (b) { b.hidden = false; b.onclick = function () { location.reload(); }; }
+}, true);
+</script>
+<!-- 更新日志随游戏包发布；后续更新在此处向前追加记录。 -->
+<style>
+#game-updates{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.62);color:#edf3fa;font:16px/1.7 system-ui,sans-serif;touch-action:auto}
+#game-updates[hidden]{display:none!important}
+#game-updates .updates-card{box-sizing:border-box;width:100%;max-width:520px;max-height:74vh;overflow:auto;overscroll-behavior:contain;padding:16px 18px;border:1px solid #5a9ac0;border-radius:12px;background:#10324a;text-align:left}
+#game-updates h2{margin:0 0 10px;font-size:22px;color:#fff}#game-updates h3{margin:12px 0 4px;font-size:17px;color:#fff}#game-updates time{color:#a8d4ea}#game-updates p{margin:6px 0 14px}#game-updates button{display:block;width:100%;min-height:42px;padding:7px;border:1px solid #8ac0dc;border-radius:7px;background:#1f5a80;color:#fff;font:inherit;cursor:pointer}
+#game-updates #game-updates-close{position:sticky;top:-16px;z-index:2;margin:0 0 10px}
+#game-updates #game-updates-more{margin-top:4px}
+</style>
+<div id="game-updates" hidden role="dialog" aria-modal="true" aria-labelledby="game-updates-title"><section class="updates-card"><h2 id="game-updates-title">更新日志</h2><button type="button" id="game-updates-close">返回主菜单</button>
+<article><time datetime="2027-01-01">2027-01-01</time><h3>0.9.33 新增停船处 · 雷暴三叉戟 · 怪物随实力递增 · AI队友省电降频</h3><p>按玩家粤E06159D粤E09344D（328692873376）、一个野生b站用户（328655408928）与 zxl0914（324762009841 / 324760397633）反馈更新：<br>① <b>新增可建造「停船处」</b>：第二时代工作台制作（木板×4、原木×4、绳子×2），带青色泊位浮标与导航灯，可建在浮城旁、海岛岸边或人工岛边缘；靠近按 <b>E</b> 可召回并停泊小艇，驾艇靠近下艇时自动靠泊停稳，既有「海岛码头栈桥」同样支持停船与召回。<br>② <b>新增第八时代「雷暴三叉戟」</b>：铁匠砧锻造（量子芯片×1、雷暴龙鳞×1、绳子×3、钢筋混凝土×4、精炼钢板×2），每次攻击造成 <b>6 伤害</b> + <b>0.5 秒麻痹控制</b> + 持续 <b>2 秒雷电感电（每秒 1 伤）</b>，命中附带蓝白电弧特效。<br>③ <b>怪物随实力动态递增</b>：随章节、浮城等级与强力武器解锁，装甲鲨出现概率与血量提升、刷新间隔缩短，中后期海域还会额外刷出 1~2 只伴生巡游/装甲猎鲨。<br>④ <b>AI 队友省电降频（默认开启）</b>：不用让队友暂离待命！设置面板新增「AI 队友省电降频」开关，多人同时在队或远距时自动降低扫描频率并跳过超远距逐帧肢体动画，明显缓解卡顿。</p></article>
+<article><time datetime="2026-12-31">2026-12-31</time><h3>0.9.32 恐龙岛扩建至冰川岛同尺度 · 新增山峰、河流与沼泽地貌</h3><p>① <b>超大恐龙岛扩建</b>：主世界恐龙岛半径从 84m 扩至 <b>130m</b>（与极地冰川岛同尺度，坐标微调至东北外海 <b>310, -395</b> 并保持 128m 以上宽阔航道，老存档原恐龙岛建筑自动迁移贴地；无限岛屿种子池同步升级为超大「恐龙大岛」）。<br>② <b>山峰 · 河流 · 沼泽全地貌</b>：北麓新增双主峰与西侧岩峰（最高 26.5m，配巨岩尖崖与丰富铁煤矿脉）；一条蜿蜒大河从北麓山谷发源向南入海，小艇可直接开进河道深入腹地；东侧辟出广阔低洼沼泽湿地（泥炭浅滩、水洼睡莲与枯木），各区栖息恐龙（山脊首领、河口巨鳄、沼泽鳄龙/毒蛙、西岸食草龙群）与资源点同步按新地貌分布。</p></article>
+<article><time datetime="2026-12-31">2026-12-31</time><h3>0.9.31 统一经典 12 岛（含极地冰川岛）界面提示与坐标指引</h3><p>按玩家 zxl0914（324732503633）反馈核查：<br>① <b>极地冰川岛已在经典模式中</b>：自 0.9.25 起，固定经典海域已包含第 12 座超大「极地冰川岛」（正北偏西外海约 <b>-160, -575</b>，半径 130m），无需输入种子即可直接前往；岛上配有双冰峰、覆雪冷杉、冰晶草、冰晶矿脉、铜矿脉、科考补给箱及可驯服的 3D 极地企鹅与雪狐。<br>② <b>修正界面旧文案</b>：主菜单与设置面板的种子输入框占位符、说明与关闭无限岛屿提示原先仍残留「经典 11 岛」，现已统一更新为「经典 12 岛（含极地冰川岛）」并补充方位坐标提示（点击右上角雷达切到全海域缩放可直视北方的「冰川」标记）。</p></article>
+<article><time datetime="2026-12-31">2026-12-31</time><h3>0.9.30 还原经典海浪与程序化音效 · 修复手机端无声音</h3><p>按玩家「粤E06159D粤E09344D」（328602904048 / 328602855040 / 328603170800）反馈：<br>① <b>还原 0.9.15 之前的经典音效系统</b>：移除外部 MP3 采样方案与刺耳降级音，全面恢复原本的粉噪声海浪 + 海风双层环境声与 29 种定制程序化音效（敲击、锤子、水花、钩索、拾取、制作、吃喝、号角、火器、加特林、指挥模式音效等），包体更轻、零网络加载。<br>② <b>修复手机端无声音问题</b>：不再依赖异步 <code>fetch</code> + 解码音频，改为手势同步预合成与解锁（含 iOS/移动 WebView 静音缓冲唤醒与 <code>interrupted</code> 切后台恢复），任意触摸/点击即可稳定出声。</p></article>
+<article><time datetime="2026-12-30">2026-12-30</time><h3>0.9.29 修复无限岛屿海盗不刷新 · 野猪和忠诚犬驻守自动出击并回原位</h3><p>按玩家 zxl0914（324661402929 / 324661066769）反馈更新：<br>① <b>修复无限岛屿模式海盗不出现</b>：远航离开木筏探索无限岛屿时，海盗锚点现会跟随玩家所在海域或附近岛岸刷新，并逐圈扩大深水搜索半径兼容超大冰川岛/密集程序化岛群；水上轻型飞机高空飞行时顺延触发不吞抽签；同时修复睡觉过夜跳过黎明抽签与读档丢失抽签时间戳导致海盗停刷的问题，并加入调度器防死锁自愈。<br>② <b>野猪与忠诚犬驻守状态自动出击并回原位</b>：已驯服的<b>丛林野猪</b>与<b>海岛忠诚犬</b>切入「驻守」状态时记录原位（木筏相对坐标或海岛陆地坐标，随存档保存并兼容旧档）；当海盗、毒蛇/毒蛙、敌对恐龙或 Boss 进入警戒范围时主动出击迎击，击退目标、目标脱离追击半径或脱战后自动跑回原位继续驻守。</p></article>
+<article><time datetime="2026-12-30">2026-12-30</time><h3>0.9.28 修复音频加载失败反复请求与打包校验</h3><p>优化音频资源加载逻辑：对 404 等资源异常增加熔断与退避机制，避免弱网或资源异常时反复重复请求，并补充轻量合成音效降级；同时在打包构建流程中加入音频文件存在性与大小写硬校验，确保 <code>sound/effects.mp3</code>、<code>sound/theme.mp3</code>、<code>sound/action.mp3</code> 完整打入发布包。</p></article>
+<article><time datetime="2026-12-30">2026-12-30</time><h3>0.9.27 修复游戏无声音</h3><p>按玩家「粤E06159D粤E09344D」（328511834416）反馈，恢复此前清理时误删的配乐与音效采样文件（<code>sound/theme.mp3</code>、<code>action.mp3</code>、<code>effects.mp3</code>），背景音乐与交互音效恢复正常。</p></article>
+<article><time datetime="2026-12-29">2026-12-29</time><h3>0.9.26 优化水上轻型飞机驾驶状态提示条布局</h3><p>优化驾驶「水上轻型飞机」时的底部状态提示条排布：电脑端精简文案并限定宽度，与左下角键位说明框和底部快捷栏留足间距不再重叠；手机横屏触屏端改为紧凑药丸样式（显示高度与航速）并居中于底部快捷栏正上方安全区，彻底避开左侧摇杆与右侧上升/下降等触屏按键。</p></article>
+<article><time datetime="2026-12-29">2026-12-29</time><h3>0.9.25 新增水上轻型飞机 · 超大极地冰川岛与企鹅 · 海上三类海鸟 · 修复无限岛屿神秘商人</h3><p>按玩家梦阁超可耐（328461528624）、一个野生b站用户（328460934320 / 328460867488 / 328461207664）与 zxl0914（324578588689）反馈更新：<br>① <b>新增载具「水上轻型飞机」</b>：第七时代铁匠砧制作、在「🚤 小艇」页一键下水。双浮筒+上单翼+旋转三叶螺旋桨造型，自带 50 格货舱；水面滑跑加速后按住<b>空格（手机点「上升」）</b>爬升起飞（最高 68 米俯瞰群岛与冰川），按住<b>C（手机点「下降」）</b>安全降落水面，空中遇山自动拉升防穿模。<br>② <b>新增超大「极地冰川岛」生态</b>：海域正北外海新增超大尺度冰川大岛（半径 130m，无限岛屿种子池同步加入超大冰川大岛），拥有双冰峰、极地覆雪冷杉、冰晶草、冰晶矿脉与极地科考补给箱，栖息成群呆萌摇摆行走、受惊肚皮滑冰的 <b>3D 极地企鹅</b> 与灵动 <b>极地雪狐</b>（均可投喂驯服），雷达可清晰识别。<br>③ <b>新增海上 3D 鸟类生态</b>：海域天空与群岛周边新增 <b>信天翁</b>（大翼展白身黑翼尖高空滑翔）、<b>海鸥</b>（结群环岛伴航盘旋）、<b>军舰鸟</b>（黑羽红喉囊深叉燕尾高空盘旋），自带扇翅与滑翔动画并随远航自动跟进。<br>④ <b>修复无限岛屿神秘商人不出现 Bug</b>：原奇遇刷新与卸载点绑定在木筏原点且受漂流箱占坑影响，玩家驾艇远航探索无限岛屿时难以遇见；现改为跟随玩家当前海域刷新、扩大近岛开阔水面搜索、提高无限岛屿商人刷新权重并加入独立保底计时器与方位距离播报，确保稳定出现。</p></article>
+<article><time datetime="2026-12-29">2026-12-29</time><h3>0.9.24 修复背包装备槽卸下后不显示且无法重新装上的问题</h3><p>按玩家 zxl0914（324571420945）反馈修复：<br>此前背包默认的「全部」标签页只展示了顶部 5 个装备槽，未展示已拥有的装备列表，导致卸下装备后在当前页面看不到装备也无法点空槽重新装上。现已修复：① 「全部」与「🛡️ 装备」标签页均会直接展示<b>「🎒 背包中的装备」</b>（未装备的装备置顶高亮并带「点击装备」按钮），卸下后立即可见、点击即可装回；② 空装备槽在背包里已有对应部位装备时，直接显示可装装备名并支持<b>点击空槽一键装上</b>；③ 卸下时确保保留装备拥有记录并同步更新快捷栏与存档。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.9.23 新增「烧烤锡纸」合成配方与烤制翻倍加速</h3><p>按玩家 zxl0914（324506728545）建议：<br>新增物品 <b>「烧烤锡纸」</b>，合成配方为 <b>4 锡纸 + 1 铁钉 → 1 烧烤锡纸</b>（可在制作面板直接合成，无需工作台）。持有后即可让全部烤架、火坑、柴火灶与自动烤架的烤制速度翻倍（耗时减半：烤架/火坑 10→5 秒、自动烤架 8→4 秒、柴火灶 6→3 秒、金属烧烤架 4→2 秒），无需手动摆放，随存档保存并在烧烤面板显示生效状态。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.9.21 修复人口编入/收回按钮 · 老存档开放无限岛屿 · 击杀掉落金币</h3><p>按玩家 zxl0914（324498418593）与「一个野生b站用户」（328378197216 / 328377984560）反馈：<br>① <b>修复人口编入/收回</b>：设置面板中打捞队、采矿队、警戒岗原本只有一个合并按钮，队里有人时只能「收回一人」无法继续或再次「编入一人」；现拆分为独立的「收回一人」与「编入一人」按钮，并修复收回时未触发自动保存的问题。<br>② <b>老存档支持调整无限岛屿</b>：设置面板新增「无限岛屿（世界种子）」控制项，老存档无需重开新局，随时可输入种子「应用」、「随机」生成或「关闭」恢复经典 11 岛，外围程序化岛屿立即刷新并随存档保存。<br>③ <b>击杀掉落金币</b>：击杀海域/岛屿 Boss（深渊巨蟹王、雷暴海龙王、熔岩巨像）必掉 <b>50 金币</b>；击杀装甲鲨必掉 <b>10 金币</b>；击杀普通大白鲨必掉 <b>5 金币</b>，并有 25% 概率幸运暴击掉落 <b>20 金币</b>。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.9.20 新增 5 槽装备系统 · 静态/动态动画开关 · 金币存档加固</h3><p>按玩家「一个野生b站用户」（328377277184 / 328376377984）与 zxl0914（328371836880）反馈：<br>① <b>装备槽系统（5 槽）</b>：背包新增「🛡️ 装备」标签页与 5 槽展示（头盔 / 盔甲 / 鞋子 / 副手盾牌 / 主手长矛），工作台与铁匠砧新增木制头盔、铁盔、皮甲、铁甲、皮靴、疾行靴、木盾、铁盾 8 件装备配方，并兼容现有鲨皮潜水服/防弹背心/量子护盾甲/长矛/鱼叉，提供护甲减伤、格挡减伤、移速提升与近战攻击力加成，新做装备自动填入空槽并随存档保存（兼容旧档）。<br>② <b>设施动画「动态 / 静态」开关</b>：设置菜单新增「设施动画 / 物品动态」切换按键并自动记住选择；切到「静态」后停止风向标、摄像头、雷达、能量环、采油机/电机等设施动画、木筏摇摆与海面漂浮晃动，不影响生产、采集与战斗，显著降低多建筑玩家卡顿。<br>③ <b>金币与存档写入加固</b>：修复打开商人面板时买卖延迟存盘（paused 期间未立即落盘）的隐患，现每次买卖/兑换立即保存；离开页面/切后台时单人模式也会强制落盘一次；云存档进度计算与摘要纳入金币数量，防止高金币进度被旧档覆盖。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.9.19 建造物过多性能优化 · 补充木炭获取指引</h3><p>按玩家 zxl0914（324487535201）与 25864371（324486338065）反馈：<br>① <b>大量建造性能优化</b>：超过太阳阴影范围（46米）的地板与建筑自动关闭无效阴影投射；每帧设施更新与光源计算改为零分配直扫并按距离跳过远处纯视觉动画，光源按间隔刷新；「流畅」画质下额外隐藏远处小家具/摆件、将点光源上限压到 2 个、收缩搜索半径并进一步降低远处动画刷新，所有生产、采集、防御与存档逻辑完全不受影响。<br>② <b>补充木炭获取指引</b>：玩法说明新增「木炭在哪里获得」——第四章在工作台建炭窑（黏土×8、石头×8、原木×6），在炭窑旁「焖烧木炭」（原木×3 → 木炭×3）；搜刮失事补给筏得木炭×3，击败熔岩巨像掉木炭×8。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.9.18 生存模式支持 3 个独立存档槽位</h3><p>按玩家 zxl0914（324479394689）建议：生存模式新增 <b>3 个独立存档槽位（槽位 1 / 2 / 3）</b>，互不覆盖。① 旧版单槽存档自动保留在<b>槽位 1</b>，继续绑定原有云存档同步，老玩家进度零丢失；② 主菜单生存按钮上方可直观查看三个槽位摘要（浮城等级、地板数、章节/天数、生命、金币、保存时间），一键切换、新建或清空（带二次确认）；③ 游戏中暂停菜单与设置里新增「💾 存档槽位」，支持随时立即保存、读取切换其他槽位、另存副本到空槽位或清空。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.9.17 驻岛目标加入人工岛 · 扫描果园鱼塘 · 新增锡矿产业链</h3><p>按玩家 zxl0914（324414893473 / 324374504449 / 324415390017）反馈：<br>① <b>人工岛可进驻采收</b>：脑电波仪面板的「驻岛采集与收获」目标列表，除经典大岛外也会列出你在填海区建造的人工岛，可让 AI 队友留守人工岛采集资源、收获农田/采油机/鱼笼与驯服动物产出。<br>② <b>果园鱼塘上扫描</b>：海上私人庄园（第八级浮城）甲板上的果园鲜果、鱼塘海鱼，成熟与否、剩余倒计时都会显示在脑电波仪扫描列表里。<br>③ <b>锡矿产业链</b>：锡矿石只在火山铁矿岛、火山黑曜岛两座火山岛的顶端矿脉产出（带石镐/铁镐开采）；在土高炉旁用 1 锡矿 + 1 铁矿 + 2 木炭炼出 4 锡纸；再用 6 锡纸 + 6 塑料 + 2 铜管组装 1 电池；3 电池 + 4 铁钉 + 6 铜管合成<b>施肥无人机</b>（持有后农田种植箱库存上限 4→6）；3 电池 + 1 陶罐 + 3 铁钉 + 10 锡纸 + 6 精炼钢板 + 2 钢筋混凝土合成<b>施肥机械臂</b>（持有后农田种植箱生长周期缩短）。新物品进背包、合成面板与商人回收，旧存档兼容。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.9.16 修复神秘商人面板买卖提示 · 脑电波仪新增队友驻岛采集与收获</h3><p>① 按玩家 zxl0914（324397231777）反馈「金币 28629，点了没提示」：全屏面板打开时提示条 toast 原本在隐藏的 HUD 容器里，所以买火药铅弹/卖物资看不到任何反馈；现在购买成功、金币不足、背包已满、出售结果都会直接显示在神秘商人面板顶部。<br>② 按玩家 zxl0914（324397832321）建议：脑电波仪面板为每位贴了脑波仪的 AI 队友新增「驻岛采集与收获」岛屿选择，点某个岛即可让队友前往并留在该岛，持续采集岛上资源、收获岛上的农田/采油机/鱼笼与驯服动物产出，不再跟着船离开；面板和队友头顶会显示当前驻守的岛名。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.9.15 配乐与音效升级</h3><p>场景配乐换用原创电影配乐，操作和动作音效改用独立声音采样。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.9.14 神秘商人出售物资新增分类筛选 · 固定商店购买提示优化</h3><p>按玩家 zxl0914（324392772769 / 324392993153）反馈：神秘商人「出售背包物资」新增「全部 / 材料 / 食物 / 药品」分类按钮，方便在长列表里快速找到想卖的东西；固定商店「火药铅弹 ×12」等补给购买按钮在金币不足时明确提示还差多少金币。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.9.13 继续封堵配方倒卖刷金币 · 脑电波仪交互提示优化</h3><p>按玩家 zxl0914 反馈（324349056401、324348478017）继续复盘神秘商人经济：除固定商店单价倒挂外，进一步堵住「用金币买铁锭/黑火药→合成→卖出赚差价」的循环套利——下调精炼钢板、钢筋混凝土、量子芯片、高爆炮弹、重型铁炮弹、火箭弹的回收价，火药铅弹不再由商人回收（仍可直接购买），确保任何配方都不会把花金币买来的材料变成更多金币；同时脑电波仪靠近时的交互提示改为「脑波扫描」。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.9.12 修复商人倒买倒卖漏洞 · 小地图东南西北 · 传送锚点标岛名 · 队友传送采集与未来「脑电波仪」</h3><p>按玩家 zxl0914 反馈（324349056401、324348478017、324348010209、324348723089、324348778353、324348837505）全面更新：<br>① <b>全面修复神秘商人买卖倒挂漏洞</b>：逐项核验全部固定商店商品与合成链路，下调高爆炮弹、反物质核心、黑火药、铁炮弹、火箭弹、急救绷带、铁锭、铁钉、量子芯片等回收价，并微调铅弹购入价，确保所有物品卖出价严格低于买入价（约 60%~69%），彻底堵住刷金币漏洞。<br>② <b>小地图标注东南西北</b>：航海雷达外圈清晰标出北/南/西/东四向方位（上北下南左西右东，与世界坐标及望远镜一致）。<br>③ <b>传送锚点标注岛屿名称</b>：传送面板与 3D 锚点头顶悬浮牌均自动显示所属岛名（经典大岛直接显示岛名，建岛区/填海岛自动编号「人工岛1」「人工岛2」等，浮城显示「浮城传送锚点」）。<br>④ <b>AI 队友支持经传送锚点外出采集</b>：本地无目标且建有 ≥2 座传送锚点时，队友会自动走到锚点传送到有资源或成熟作物的岛屿继续采集/收获（可在脑电波仪/设置里开关）。<br>⑤ <b>第八时代新增「脑电波仪」</b>：放在地面或浮城可实时扫描周围 4×4 格范围的资源、农田、鱼笼、采油机、粒子加速器与驯服动物产出及剩余倒计时（头顶悬浮牌同步显示）；也可贴到任意 AI 队友身上开启详细指挥，指定优先收集原木/矿石/石油/食物/漂流物/设施收获。</p></article>
+<article><time datetime="2026-12-26">2026-12-26</time><h3>0.9.11 新增海上商人金币买卖 · 第八时代「未来时代」（粒子加速器 / 行星轨道炮 / 传送锚点）</h3><p>按玩家 zxl0914 的两个建议（324310096769、324248768945）更新：<br>① <b>金币与神秘商人买卖系统</b>：靠近海上紫篷神秘商人按 E 打开交易面板，新增「出售背包物资换金币」——材料、食物、战利品都有回收价，可单个卖或一键全卖；并新增固定价目表商店，不随机、直接用金币买火药铅弹、黑火药、铁炮弹、高爆炮弹、火箭弹、急救绷带、铁锭、量子芯片与反物质核心；原有随机以物换物保留。升级铁甲三层浮城、豪华海上住宅及以上别墅，以及合成未来设施与量子护盾甲都需要金币；左下物资栏和背包会显示金币数量；新开局自带 50 金币，旧存档读取时金币默认 0，完全兼容。<br>② <b>第八文明时代「未来时代」</b>：完成第七章目标后自动步入第八章，制作面板新增「8.未来」页与 5 项未来配方：在铁匠砧合成<b>量子芯片</b>；用钢板、混凝土、铜管、铜零件、量子芯片与金币建造<b>粒子加速器</b>（需火力发电站供电，环形超导磁体旋转、能量核心脉动，约每 18 秒产出 1 枚反物质核心，最多存 6 枚，按 E 收取）；架设<b>行星轨道炮</b>（需粒子加速器，按 E 发射天基轨道炮，自动锁定 130 米内最近 Boss/海怪/恐龙/毒虫/海盗并大范围爆破，每发耗 1 枚反物质核心、10 秒冷却）；建造<b>传送锚点</b>（浮城与海岛都能造，靠近按 E 打开折跃面板，可瞬间传送到其他锚点或浮城甲板安全落点）；同时新增装备<b>量子护盾甲</b>（全类型外伤减免 70%、严寒保暖提升）。三项未来设施都有独立多部件 3D 精细建模、程序化全息屏与能量环动画，并支持自动存档读档与联机结构同步。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.9.10 两栖坦克可开进海岛内部 · AI 队友扩至最多 5 人且干活更快</h3><p>按玩家反馈（328138509872）：两栖坦克不再被 2.6 米海拔限制卡在沙滩边，缓坡可以直接开上海岛内部，只有过陡的崖壁会挡住。按玩家「麟麟七游戏解说」反馈（324258113697）：AI 队友上限从 3 人扩到 5 人（新增「阿澄」「小帆」，第 2～5 位都可在海盗入侵时解救人质入队），并整体加快队友移动、采集、收获和战斗节奏，设置面板的队友管理会自动列出全部队员。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.9.9 AI 队友新增「收获」指令</h3><p>按玩家「zxl0914」建议：设置里 AI 队友分工增加「收获」。点了之后队友待在木筏附近，自动收取种植箱、捕鱼笼和采油机里已经攒好的产出（和你自己去收是同一份库存），收完继续跟着你。遣散队友仍用设置里的「暂离待命」。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.9.8 AI 队友扩编至最多 3 人 · 海盗来袭可解救人质入队</h3><p>按玩家 zxl0914 反馈（324218733233「可以多增加几个AI队友吗？总共可以找三个队友，第2和3个队友可以在海盗入侵时意外获得，相当于解救人质」）：① AI 队友从 1 人扩编为最多 <b>3 人</b>：第 1 位 PC 伙伴「阿航」获取方式不变，仍在单人生存/创造模式点击右上角队友按钮、按 T 或设置面板招募；② 第 2、3 位队友「小岚」「阿礁」会在<b>海盗入侵</b>时出现——海盗会在岛上（木筏靠岸时）或浮城甲板上留下被绑人质，人质头顶有醒目标记、小地图显示红白脉动点，靠近后按 <b>E 解救</b>即自动入队并跟随/协助采集战斗；每次入侵按未解锁名额依次给，集齐 3 人后不再刷人质；③ 设置面板新增<b>队员管理</b>：逐位查看未解锁 / 待命 / 在队状态，可单独给每位队友切换指令（自由 / 跟随 / 采集 / 警戒 / 停驻）或暂离待命；右上角队友按钮与小地图也会显示多位队友信息；④ 队友解锁与状态随单人生存/创造存档保存，旧存档自动兼容（老档有阿航的照旧保留 1 位，其余待解救）。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.9.7 AI 队友自动收获驯养动物产出</h3><p>按玩家反馈（324206294369「可以让队友自动采摘鹿和羊产出的东西吗」）：AI 队友「阿航」现在会自动走到已驯服的山羊、小鹿等动物身边，收走山羊奶、海岛羊毛、野果和嫩鹿肉并直接放进玩家背包；小鹿产出照旧恢复 15 点体力。自由、采集和跟随模式都会优先处理，不需要玩家再走近按 E。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.9.6 新增独立「🎒 背包」面板：分类查看所有物品，点选指定食物单独吃</h3><p>按玩家「麟麟七游戏解说」反馈（324203627217「背包在哪里点呢？能不能加个背包，材料和食物都在背包，每次吃吃的都是我不舍得吃的，工具依旧在下面快捷栏」）：① 屏幕右上角新增显眼的<b>「🎒 背包」</b>按钮（电脑端也可按 <b>I</b> 键随时打开/关闭，点击左上角物资摘要栏也能直达），桌面端与手机端都能一眼看到；② 打开背包可按<b>全部 / 食物 / 药品 / 材料</b>清晰分类查看当前持有的所有物品（带图标、名称、数量与恢复量/用途说明）；③ 在背包里<b>点击任意一种食物或药品</b>可直接吃掉/使用那一种，再也不用担心快捷进食把舍不得吃的稀有食物吃掉；④ 底部快捷栏（1~7）依然专注放置工具与武器，不与材料和食物混杂，完全兼容现有存档与恐龙岛/夜守浮城等模式。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.9.6 充电福利门槛下调至 6 元起 · 查询更稳</h3><p>按 B 站 Toy 最新包月充电规则，全站游戏内充电福利（单机爽玩开关与星辉外观）门槛由 12 元下调至 6 元及以上档位即可解锁，一次充电飞刀班长所有游戏通用；优化充电状态查询频率避免误触发限流，接口暂时不可用时不再误导重复付款；全部玩法与新章节继续全员免费。</p></article>
+<article><time datetime="2026-12-24">2026-12-24</time><h3>0.9.5 关闭工作台/制作面板后自动锁定鼠标转视角</h3><p>按玩家反馈「能不能在使用工作台后自动隐藏鼠标啊？不然无法转动视角」：在电脑端关闭工作台、制作与浮城升级等面板（或从暂停菜单点「继续」）返回游戏时，会自动重新锁定并隐藏鼠标光标，不用再手动点一下画面就能直接转视角；若浏览器拦截了自动锁定（例如刚按过 Esc），点一下画面仍可正常锁定。</p></article>
+<article><time datetime="2026-12-24">2026-12-24</time><h3>0.9.4 补全所有挪过位置旧岛的遗留建筑迁移与贴地</h3><p>按玩家反馈「其他岛还是一样、除了采油机其他的还是飘在天上」：之前只迁了铜矿岛一部分设施，这次把历史上所有挪过位置的岛（翡翠、密林、火山、环礁、黑曜、灯塔、沉船礁、恐龙岛、铜矿岛）的旧岛海域遗留建筑全部自动搬到新岛对应位置，木地板、房屋、墙、屋顶、种植箱、加工储能设施等全部类型一起搬，并按新岛地面或地板重新贴地，不再悬空也不埋地；已经在新岛或人工地基上的建筑不会被重复搬动，建筑里的物资和库存都保留。读到旧档时会自动完成，不用拆建。</p></article>
+<article><time datetime="2026-12-23">2026-12-23</time><h3>0.9.3 修复旧存档海岛建筑悬空</h3><p>按玩家反馈「旧版本放置的到了新版本就飘在天上」：0.8.3 铜矿岛外移后，旧存档里建在原铜矿岛上的采油机、木地板和房屋还留在旧坐标，更新后就会悬在海上。现在读档时会自动把原铜矿岛范围内的建筑整体迁到新铜矿岛，建筑和库存都保留，不用拆掉重建。</p></article>
+<article><time datetime="2026-12-22">2026-12-22</time><h3>0.9.2 联机合作进度可保存 · 重开房间接着建浮城</h3><p>按玩家反馈「联机玩到大别墅后睡了一觉，醒来存档没了」：联机合作新增<b>房主权威独立存档</b>（生存联机、创造联机各一份），与单人生存/创造/渔力/恐龙/守城存档完全隔离、互不覆盖。房主在睡觉休整、建造/拆除、制作升级、暂停菜单、每 15 秒周期以及退出房间/离开页面时自动把共享浮城（地板、建筑、浮城等级与我的家装修、背包、装备与道具、状态、船只、已驯服动物、时间天气与玩家位置等）写入独立联机存档并自动尝试云备份（复用分片 KV，不占单值 1KB 限制）。重新创建同模式联机房间时，联机大厅会显示「上次联机存档」并可选择「继续上次」或「全新开始」；继续后房主和队友看到的浮城、背包与进度都接着上次。加入别人房间的队友不会写入或覆盖房主存档，也不会改动自己的单人存档。</p></article>
+<article><time datetime="2026-12-22">2026-12-22</time><h3>0.9.1 新增「两栖坦克」与「055 型驱逐舰」：水陆两用 + 反舰导弹打动物</h3><p>按玩家反馈（rpid 327735988896，我是小学生DPCs）新增两种载具（七阶段铁匠砧制作，造好后在「🚤 小艇」页一键下水）：① <strong>两栖坦克</strong>：水陆两栖，水上 12m/s、冲上沙滩陆地也能开（陆上 9.5m/s，陡崖高山会挡住），炮塔主炮造型 + 车尾螺旋桨推进，自带 40 格货舱；② <strong>055 型驱逐舰</strong>：照《海陆空大作战》同款 055 建模（一体化桅杆四面相控阵、舰首 130mm 主炮、前 64 + 后 48 单元垂发、近防炮、直升机甲板），航速 21m/s，120 格大货舱。登舰后点鼠标左键 /「使用」键（可按住连发）发射反舰导弹：自动锁定 200 米内最近的动物/海怪（鲨鱼、章鱼、海域 Boss、海岛恐龙、毒虫）并大范围爆破，岸上野生动物会被气浪惊得四散逃跑，落水炸起的海鱼也会收进背包；每发消耗 1 枚火箭弹。</p></article>
+<article><time datetime="2026-12-22">2026-12-22</time><h3>0.9.0 从木筏到海上都市</h3><p>航海美术升级：木筏甲板、浮城上层、方舟、船员装备与海防机械细化，更新岛屿植被、矿脉、动物和海天光照。手机首次默认流畅画质，复用几何并简化远海波纹。</p></article>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.8.5 新增独立「用药」按键与按钮，不再和进食混在一起</h3><p>按玩家反馈（rpid 323857747633）：新增「用药」独立动作，默认键位 G（设置→键位设置里可自改），屏幕按钮也加了「用药」。生存/创造模式按用药键会优先用抗毒血清解毒，其次用急救绷带或海岛药草回血；进食键只负责吃东西喝水。恐龙岛生存模式同步新增「急救绷带」（工坊用植物纤维×4 + 恐龙兽皮×1 制作，每份回复 45 生命），按用药键单独使用，HUD 显示绷带数量，和吃龙排/野果互不干扰。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.8.4 每座岛都放少量铜矿，不用再满海找铜矿岛</h3><p>按玩家反馈（rpid 323856107761）：经典 11 座大岛里除铜矿岛外每座岛零星生成 4 条铜矿脉；种子模式的每座程序化小岛也生成 2 条铜矿脉（铜矿岛仍保留高密度 28 条）。登岛用石镐/铁镐敲铜色矿脉即可采铜矿石，老存档与种子兼容。</p></article>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.8.3 拓宽火山铁矿岛与铜矿岛之间的航道</h3><p>按玩家反馈（327710208448）：铜矿岛向东南外海挪开，火山铁矿岛与铜矿岛之间的海域从约 32 米拓宽到约 168 米，大船可以正常从两岛之间通过，不再卡在岛中间；雷达、航海图、采集和图鉴同步使用新位置，老存档兼容。</p></article>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.8.2 种子生成无限岛屿（程序化区块流式生成）</h3><p>按玩家「正义的云某君」（327631488912）建议新增<strong>世界种子无限岛屿系统</strong>：主菜单新增「🌍 种子」输入框与「随机」按钮。留空时保持经典 11 座固定生态大岛；输入任意文字或数字种子后，外围海域按 560m×560m 区块确定性生成无限生态岛屿（翠屿/密林屿/火山屿/珊瑚礁/黑曜屿/油页屿/赤铜屿/幽雾屿/古蕨屿），随木筏航行动态流式加载与卸载，保护出生点浅滩与经典 11 岛航道不重叠；每座新岛配备完整植被与矿脉可采集资源，种子随存档保存并兼容全部老存档。</p></article>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.8.1 更新日志面板整理：去重合并 · 顶部返回键</h3><p>按玩家反馈（327674553536）：更新日志不再重复堆叠，70 条历史版本合并去重为一套卡片并按版本从新到旧排列，顶部固定「返回主菜单」按钮；默认只展开最近 4 条，可一键展开全部历史更新。</p></article>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.8.0 新增独立大模式「指挥模式 · 自动浮城」</h3><p>按玩家反馈（323569368929）新增全新独立大模式「指挥模式 · 自动浮城」（独立存档槽位，不影响原有生存/创造/方舟等模式）：① 上帝/指挥官 360° 自由轨道视角（WASD/方向键平移、右键拖拽或 Q/E 旋转俯仰、滚轮/双指缩放，全程零震屏）；② 居民 AI 全自动经营循环：开局自带 3 名精细 3D 立体居民（支持招募扩编至 12~20 人并随时切换分工），自动勾捞海上漂流物、划小舟赴四座近海资源岛伐木挖矿捕鱼、自动搬料扩建甲板与建筑蓝图、在哨塔与岸边自动迎击来袭鲨鱼与黑帆海盗船；③ 简洁指挥面板：一键切换「均衡发展 / 全力采集 / 优先扩建 / 全员备战」四大方针，支持自动规划开关、点击海面/甲板下达蓝图、一键扩建甲板与招募居民，并经历「木筏营地 → 海上渔村 → 钢铁浮城 → 奇迹海港」四大时代晋升与 11 项里程碑成就，配齐专属程序化音效与全键盘菜单操控。</p></article>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.7.7 PC 队友新增「自由」模式：自己找活干</h3><p>按玩家反馈（323737517569）「能让 PC 队友自己做自己的事情，而不是操控的」：AI 队友「阿航」新增默认的「自由」指令——不用玩家下指令，会每隔几秒自己决定做什么：在玩家周边 24 米内自己找漂流物与海岛资源采集入包、在附近巡逻、歇脚；发现 17 米内的海盗/毒蛇/恐龙/鲨鱼/章鱼等威胁会主动迎击，离玩家超过 20 米自动归队；玩家倒地或低血量仍优先赶来守护包扎。原有的跟随、采集、警戒、停驻指令保留，按 T 或设置里随时切换。</p></article>
+<article><time datetime="2026-12-20">2026-12-20</time><h3>0.7.6 雷达加入全海域视野档位</h3><p>按玩家反馈扩充雷达缩放：除原有三档外新增更远的全海域档位，按 M 或直接点右上角雷达即可切换，出海后也能在雷达上看到远处青色「建岛区」位置；同时保留 0.7.4 的硫磺岛与黑曜石岛。</p></article>
+<article><time datetime="2026-12-20">2026-12-20</time><h3>0.7.4 诺亚方舟新增「硫磺岛」与「黑曜石岛」</h3><p>按玩家反馈（327566347824）在诺亚方舟海域新增两座独立地貌岛屿，航海图、图鉴、采集与生态全部同步（十岛四十四种动物）：① 硫磺岛（西北外海）：多级火山黄/赭石地热梯田、碧绿温泉池与矿盐结晶环、七座带动态上升蒸汽的喷口烟囱、结晶硫磺矿柱与耐热灌木，栖息硫磺岩蜥与温泉硫鹤，登岛采集额外获硫磺矿晶与药草；② 黑曜石岛（东侧外海）：玄黑六棱柱玄武岩陡台、斜贯岛身的赤橙/暗紫呼吸发光熔岩裂谷、高反光黑曜石峰林晶簇与炭化枯木，栖息玄曜灵狐（稀有）与玄岩山羊，登岛采集额外获高价值配合料、绳索、药草与木料。完全兼容旧存档，无震屏。</p></article>
+<article><time datetime="2026-12-20">2026-12-20</time><h3>0.7.3 求生模式新增 PC 队友 AI（阿航）</h3><p>普通生存/创造单人模式新增 AI 队友「阿航」（沿用 0.7.0 航海角色模型）。点击右上角「队友」按钮、按 T 键或在设置面板中均可招募/暂离并切换指令：跟随、采集、警戒、停驻。支持随船/上岛跟随防走丢、自动钩取漂流物与采集海岛资源入包、自动迎击海盗/鲨鱼/章鱼/毒蛇/恐龙与 Boss，玩家低血量或倒地时自动靠近协助包扎与守护，小地图同步显示青金队友圆点；完全兼容旧单人及联机存档。</p></article>
+<article><time datetime="2026-12-20">2026-12-20</time><h3>0.7.2 联机重连保留已制作道具</h3><p>联机断线重连或重新加入房间时，除背包物资外，已制作的装备与道具也一并保留，不再清零。</p></article>
+<article><time datetime="2026-12-20">2026-12-20</time><h3>0.7.1 手机界面适配</h3><p>手机横竖屏分别为左上作者栏和右上 Toy 按钮留出空间，调整菜单和状态面板。</p></article>
+<article><time datetime="2026-12-19">2026-12-19</time><h3>0.7.0 群岛与浮城画面重制</h3><p>浅滩随海底深度变色，浪花沿海岸翻涌。群岛新增林下植被、碎石与地表纹理。重做船板、船体、灯塔、人物装备，浮城添上遮阳篷与绿植，诺亚方舟同步更新。</p></article>
+<article><time datetime="2026-12-19">2026-12-19</time><h3>0.6.2 联机重进房间不再清空物资 · 联机同步减卡</h3><p>按玩家粤E06159D 反馈（327503098720「重新来到联机的其中一个房间的时候，物资就会被清零，而且联机还卡的要命」）：① 重新加入/断线重连同一个联机房间时，自动恢复你上次联机时的背包物资，不再一进来就清零（开始新的一局仍按正常规则开局）；② 联机主机同步完整地图结构时加了 1.5 秒重发节流，以前 0.1 秒没收到确认就重发整张结构图，现在最多 1.5 秒补发一次，减少联机时的卡顿。</p></article>
+<article><time datetime="2026-12-18">2026-12-18</time><h3>0.6.1 船用工业马达开启后自动航行 · 四/五层补上楼梯井</h3><p>按玩家反馈（327216273488）：船用工业马达开启后，不操作方向时会自动保持航向前进巡航，前方遇到岛屿或浅滩会自动绕开，按方向键可随时接管手动驾驶；同时三层甲板为通往四层的右舷楼梯留出梯井（323364210993），四层、五层的楼梯可以直接走上去，不用只靠电梯。</p></article>
+<article><time datetime="2026-12-18">2026-12-18</time><h3>0.6.0 群岛航标</h3><p>海上吊机、深水扇珊瑚、方舟金标、夜守警戒塔与恐龙岛石柱。水下氧气低于30时，出水恢复速度加快50%。</p></article>
+<article><time datetime="2026-12-18">2026-12-18</time><h3>0.5.11 孤岛浮城卡顿优化</h3><p>按玩家反馈「孤岛浮城好卡，用的时候一卡一卡的」：阴影贴图从 2048 降到 1024、高画质下渲染像素比上限从 2 降到 1.5，减少显卡压力；另外运行中如果帧率持续偏低（约低于 35 帧），会自动切到「流畅」画质（关闭阴影、雨量减半），并弹出提示，之后也能在设置里手动切回高画质。</p></article>
+<article><time datetime="2026-12-18">2026-12-18</time><h3>0.5.10 海盗刷新开关、浮城人口分工、恐龙岛分层生态</h3><p>① 设置新增「海盗刷新」开关与低/标准/高档，可完全关闭来袭海盗，也可调低或调高压来犯频率；② 新增浮城人口系统：撒网捕鱼时有机会捞起落难者加入人口，可在设置里把人分配到打捞队（出鱼/绳/珍珠）、采矿队（出石头/铁矿/煤炭）、警戒岗（减少登船海盗人数）；③ 恐龙岛按海湾停船码头、河口急流浅滩、东岸丛林、西岸沼泽、上游火山巢穴分层布置生态，新增副栉龙、瘴气毒蛙、沼泽鳄龙与火山巢穴首领，各区段栖息的龙种不同。</p></article>
+<article><time datetime="2026-12-18">2026-12-18</time><h3>0.5.9 联机修复</h3><p>修复点联机就提示断开的问题：服务端已登记孤岛浮城房间类型，联机可以正常建房、加入和双人同玩；客人断线后会自动尝试重连同一房间，断开提示会写清本地单人存档不受影响。</p></article>
+<article><time datetime="2026-12-15">2026-12-15</time><h3>0.5.8 铜料指引文案细化</h3><p>把铜料路线说明写得更直白：小地图能看到各岛屿标记，驾船朝雷达上的铜矿岛开过去即可；无线电台是后期设施，建成后按 E 才能扫出铜矿岛方位，避免新玩家误以为要先造电台才能找铜。</p></article>
+<article><time datetime="2026-12-15">2026-12-15</time><h3>0.5.7 补清铜料获取指引</h3><p>按玩家反馈「铜矿在哪里挖、铜到底从哪获得」补清路线：铜矿石只在雷达标「铜矿」的铜矿岛出产，登岛拿石镐或铁镐敲铜色矿脉采集，回土高炉用煤炭或木炭炼成铜锭；玩法说明新增一条铜料获取说明，两条炼铜配方描述也补上了矿石产地。</p></article>
+<article><time datetime="2026-12-15">2026-12-15</time><h3>0.5.6 修「章鱼打不死」</h3><p>近身刺、鱼叉打巨型章鱼没反应：原来鲨鱼不在场时攻击判定会提前返回，矛和鱼叉根本走不到章鱼那一段。现在鲨鱼不在也能刺中，命中按章鱼体表（约 1.6 米）计算，站在浮城边缘地板上就能打到；章鱼血量 30→24，长矛约 24 下、铁鱼叉 6 下、防鲨弩炮 8 箭即可击退，击退后照旧掉章鱼×3 与海珍珠。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.5.5 主世界新增可探索「恐龙岛」</h3><p>木筏求生主世界东北海域（205, -285）新增「恐龙岛」生态大岛，驾浮城木筏或探险小艇即可航行登岛。岛上拥有起伏密林丘陵与低洼沼泽，栖息三角龙、迅猛龙、史前巨鸟、远古巨鳄、重甲甲龙与长颈腕龙，可砍树挖矿、开启探险补给箱、调查远古恐龙蛋巢彩蛋，还能投喂温顺恐龙或与掠食恐龙战斗；旧存档可直接兼容航行前往。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.5.4 弩炮重箭去掉尖牙配方</h3><p>防鲨弩炮的重箭不再需要鲨鱼尖牙：配方改为原木 3 + 石头 1，一次出 6 支，靠近弩炮按 E 装填。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.5.3 外挑木板可摆设施</h3><p>外挑扩展的木板上可以放下设施；三层甲板的外挑按所在楼层计算可达高度，不再被竖向距离误判挡住。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.5.2 补全全部历史更新日志</h3><p>补全全部历史更新日志（共 49 条），后续版本同步完整记录。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.5.1 气象入口写进玩法说明</h3><p>按玩家反馈「面板在哪里？没找到」补清入口：浮城没有单独的气象面板按钮，玩法说明里新增一条说明——第七时代用铁匠砧解锁后，按 B 打开制作面板造「海岛气象站」，摆好后靠近点「查气象」（或按 E）即可播报当前天气与下一种天气的剩余时间；气象站播报的名字表也补上龙卷风、海啸。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.5.0 诺亚方舟 · 万物新生</h3><p>诺亚方舟开放末日救援与方舟经营两个独立航程。探索八座岛、救援四十种动物，扩建三层方舟，安排船员、生产饲料、照顾幼崽。三级船救回六对动物即可放飞白鸽，抵达新大陆后放归动物、重建家园。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.4.0 移动度假城与自由装修</h3><p>生存和创造模式打开制作 → 我的家，可搭电梯、摆放和使用家具。浮城从三层豪宅继续升级：四层影院游艇、五层云顶豪宅、带果园鱼塘的海上庄园，最后建成双栋别墅、水滑梯和海底玻璃卧室。旧档可继续扩建。</p></article>
+<article><time datetime="2026-12-12">2026-12-12</time><h3>0.3.39 二层三层甲板可外挑扩展楼顶木板</h3><p>升到双层以上后，站到上层甲板用「扩展楼顶木板」（2 木板 + 1 绳子）紧贴现有甲板向外铺一块平台，外挑板可继续摆设施，拆除全额退材料；解决二层、三层甲板太小摆不下东西的问题。</p></article>
+<article><time datetime="2026-12-12">2026-12-12</time><h3>0.3.38 夜守浮城补齐绳子来源</h3><p>此前夜守浮城除开局自带 6 根绳子外，海怪掉落、船舱补给和波次奖励都不出绳子，绳子用完就建不了防御塔。现在大白鲨、装甲鲨击退各掉 1 根绳子，船舱补给每次多领 4 根，守住一波奖励 2 根，甲板边缘挥矛捞漂流物也有机会捞到绳子，HUD 资源栏显示绳子数量。</p></article>
+<article><time datetime="2026-12-12">2026-12-12</time><h3>0.3.36 海盗来袭：黑帆船靠岸抢物资，全波赶走留奖励</h3><p>生存模式新增周期性海盗袭击：第1天安全学习期，之后每天黎明抽签（概率随天数成长，三天没来必来一次，两次至少隔30小时，约70%夜袭），黑帆海盗船驶来放跳板，海盗水手与海盗船长登浮城或停靠海岛抢夺食物与材料，背包空了还会拆地板；号角、任务栏「海盗船来了」与雷达红点预警。用墙体和地形挡路、防鲨尖木栅栏扎伤减速、长矛火器弩炮炮台击退他们，全波赶走后海盗船离开并留下物资，被赶走的海盗也会掉落食物与工具。帮助里新增海盗条目。</p></article>
+<article><time datetime="2026-12-11">2026-12-11</time><h3>0.3.35 海防大更新：防鲨栅栏、瞭望高台、装甲鲨与巨型章鱼，新增独立模式「夜守浮城」</h3><p>① 生存模式防御补强：新增「防鲨尖木栅栏」（鲨鱼啃到附近地板时伤害减半，鲨鱼还会被尖桩扎伤）和「瞭望高台」（小地图视野更远，海怪露头提前预警）；自动防鲨弩炮改为装填制（新建自带 12 支重箭，新增「弩炮重箭」配方，靠近按 E 装填），弩炮、甲板火炮、加特林炮台、防空机炮都有耐久，会被海怪打坏，靠近按 E 耗木板修理。<br>② 新海怪：五阶段后可能来钢甲背鳍的「装甲鲨」（长矛只打四成多伤害，弩炮、火炮、加特林才打得动）；三阶段后偶尔有「巨型章鱼」缠住浮城（航速和移速变慢并撕地板），弩炮也能集火它。<br>③ 新增独立无限模式「夜守浮城」：固定浮城停在开阔海面，海怪一波波来啃船（大白鲨 → 装甲鲨 → 巨型章鱼 → 每 5 波深海大王乌贼首领），波间在甲板建塔（防鲨栅栏、瞭望台、自动弩炮、甲板重炮）、升到 3 级、去船舱领补给、修船体和炮塔，独立存档，拼最高波次纪录。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.34 生存也能连放、加准心高亮可交互物、上船视角不再贴脸</h3><p>① 生存模式按住建造键也能像创造模式一样连放（每块照样扣材料，材料不够自动停）；② 屏幕中心新增准心，指向木箱、商人、工作台这类可交互物件时变成亮黄圈；③ 驾驶小艇不再贴脸第一人称，改成略微后拉抬高的近距追尾视角，船头和海面看得更清楚。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.33 制作面板做东西不再跳回顶部</h3><p>按玩家反馈修复「做东西时做一下就回到顶部，有点烦人」：连做材料时制作面板会停在原来的位置，不用每做一件就重新往下翻找配方。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.32 修复小艇 W/S 前进后退反向与随停随走</h3><p>① 修正驾驶小艇时 W/S 键位反向问题，恢复 W 前进、S 后退；② 小艇下水默认改为「原地停泊」（随停随走），下艇后不再自动往回开、卡在岛屿中间；若在 B 面板手动开启「系绳随行」，遇到岛屿也会自动切线绕行。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.31 恐龙岛出生朝向、雷达指针与第一人称视角修复</h3><p>① 修正恐龙岛模式雷达玩家朝向指针反向 180° 的问题，并与相机前/后/左/右移动方向（含键鼠与触屏摇杆）完全对齐；② 调整恐龙岛出生默认朝向为面朝岛内营地与火山方向，新增步行摆臂迈步动画，并修复第一人称视角下人物模型遮挡视线的问题。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.30 恐龙岛移动方向修复与全生态资源采集优化</h3><p>① 修复恐龙岛模式左右移动方向反向及灌木卡顿的问题，W/A/S/D 与摇杆现在严格顺应相机视角前/后/左/右平稳移动；② 补齐恐龙岛各类资源节点生成覆盖（提高岩石、铁矿、黑曜石与野果分布），支持按 E 键或工具键就近采集各类矿石与植物，不再出现部分物质采集不了。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.29 恐龙岛采资源更好够到、收集网扩大了拦截范围</h3><p>① 恐龙岛采资源改成前方扇形就近判定并带进度提示；② 收集网拦截半径扩大到 5.5 米并牵引附近漂流物。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.28 重磅新增独立大模式「恐龙岛生存 · 史前拓荒」</h3><p>新增独立完整模式「恐龙岛生存」，含四大生态区、营地建造防线与 3D 恐龙驯服骑乘作战。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.27 修复木船楼梯上不去二楼，梯口接上二层甲板</h3><p>校正 1→2 楼木楼梯坡度与梯口衔接，2→3 楼楼梯同步核对衔接。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.3.26 修正小艇驾驶方向：前进朝船头、后退朝船尾</h3><p>按玩家反馈「往前走船却往后走」修正小艇油门方向：<br>① <b>前进键</b>（W / 上推摇杆）现在朝<b>船头方向</b>行驶；<br>② <b>后退键</b>（S / 下拉摇杆）向船尾倒退；<br>转向、货舱存取、自动捞取漂流物与系绳随行等功能保持不变。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.3.25 海域首领改为一只一只遭遇，刷新间隔拉开</h3><p>按玩家反馈「降低首领生成率，一个一个 boss」调整首领遭遇节奏：<br>① <b>同屏最多 1 只首领</b>（原先最多 2 只同时在海上）；<br>② <b>击败后留出间隔</b>：打倒一只后 2.5 分钟内不再刷新任何首领，同一只首领 6 分钟后才可能再次遭遇；<br>③ 首领离你过远退场后，也会间隔一段时间再在别处出现，不会走远立刻又碰上第二只。首领的生命值、技能与掉落保持不变。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.3.24 新增高速「探险轻舟小艇」与「动力快艇」（支持建造/购买/载物/系绳随行）</h3><p>按玩家反馈新增<b>高速小艇系统</b>，方便快速登岛找物资：<br>① <b>两款独立 3D 小艇</b>：新增<b>探险轻舟小艇</b>（二阶段工作台制作，10.5m/s 免燃料，带 30 格货舱）与<b>动力快艇</b>（五阶段铁匠砧制作，16.5m/s 流线型外挂螺旋桨快艇，带 60 格大货舱与探照灯）；神秘商人处也可随机兑换小艇；<br>② <b>一键下水与上下艇驾驶</b>：制作后在背包/「🚤 小艇」标签一键下水，靠近按 <b>E</b> 登艇极速航行（自动捞取路过漂流物），靠岸或靠近浮城按 <b>E</b> 稳稳下艇，雷达实时显示亮青色小艇标记；<br>③ <b>大货舱载物与系绳随行</b>：在艇上或菜单按 <b>B</b> 打开小艇货舱，支持采集资源一键存舱/全部取回，开启「系绳随行」后开动浮城小艇会自动跟着走，也可随时收回进背包。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.3.23 「演示模式」统一改名为「无敌模式」</h3><p>设置里的「演示模式」统一改名为「无敌模式」，基础无敌继续永久免费开放。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.3.22 重磅工业时代大更新：石油/铜矿/毒雾密林岛、马达3倍速、人工建岛小镇、蒸汽柴油机、气象无线电监控与火箭筒</h3><p>按玩家长清单反馈全面实装<b>工业时代与新海域生态</b>：<br>① <b>海域扩距 + 三座全新大岛（共 10 岛）</b>：全面拉宽海岛间距不再紧凑，重磅新增<b>石油大岛</b>（原油井口、煤矿与工业补给箱）、<b>铜矿岛</b>（高密度铜矿与煤炭）与<b>毒雾密林岛</b>；<br>② <b>石油工业与船用马达 3 倍航速</b>：新增<b>采油机（石油生产机）</b>定时自动产油（石油大岛效率翻倍），新增<b>船用工业马达</b>安装后浮城航速直接提升至 <b>3 倍</b>（消耗石油驱动，按 E 开关/查油量）；<br>③ <b>指定区域自由填海建岛与海滨小镇</b>：海域划定 3 处青色浮标「建岛区」（雷达同步标注），支持自由铺设<b>填海岛屿地基</b>、建造<b>海岛码头栈桥</b>、<b>小镇海滨民居</b>、<b>小镇复古路灯</b>与<b>小镇广场钟塔</b>；<br>④ <b>密林毒蛇/毒青蛙与抗毒血清</b>：密林雨林岛与毒雾密林岛刷出可伤人的 3D <b>毒蛇与毒青蛙</b>，咬中附加中毒持续掉血状态，开启<b>密林抗毒宝箱</b>必得<b>抗毒血清</b>（中毒时按 F 优先注射解毒回血）；<br>⑤ <b>海岛功能设施</b>：新增<b>海岛气象站</b>（实时播报与未来天气预报）、<b>无线电台</b>（全海域扫描石油/铜矿/密林岛方位并呼叫海上空投补给）与<b>监控摄像头</b>（按 E 切入实时高空监控视角，Q 切机位、E/Esc 退出）；<br>⑥ <b>铜矿加工链与蒸汽/柴油机</b>：采集铜矿石与煤炭 → 冶炼<b>铜锭</b> → 加工<b>铜质零件</b>与<b>铜管</b> → 打造<b>工业蒸汽机</b>（铜锭5+铁锭5+钢板4+铁钉5+铜管1+煤炭）与<b>工业柴油机</b>，大幅提升全船/全岛工业效率并自动加工零件；<br>⑦ <b>全新枪械「便携火箭筒」</b>：新增独立 3D 建模<b>便携火箭筒</b>与<b>火箭弹</b>，发射尾焰火箭弹造成大范围高爆溅射伤害（全程零震屏稳定不晕眩）。</p></article>
+<article><time datetime="2026-12-07">2026-12-07</time><h3>0.3.21 重磅新增「联机合作 · 多人建浮城」（最多 4 人同舟共济）</h3><p>按玩家反馈重磅推出<b>多人合作联机模式</b>，告别独自漂流：<br>① <b>主菜单联机大厅</b>：主菜单新增「联机合作 · 多人建浮城」入口，最多支持 <b>4 人</b>联机；支持设置昵称、创建<b>公开/私密房间</b>、选择<b>生存联机 / 创造联机</b>模式、刷新公开房间列表一键加入或输入房间码加入，支持队友中途加入；<br>② <b>局内实时同步</b>：实时同步所有队友的 <b>3D 人物模型</b>（专属配色 + 头顶昵称标签）、位置、朝向与走跑/游泳/划桨/建造动画，并在航海雷达上标出队友方位；房主权威同步共享木筏扩建、海岛与甲板建筑放置/拆除、浮城升级与共享漂流物；<br>③ <b>快捷聊天与存档保护</b>：局内新增联机状态徽章与右上角「消息（Y）」快捷聊天面板（内置 8 条海上合作快捷语与安全文字聊天）；断线自动重连、房主退出清晰提示，联机房间独立运行，<b>绝不破坏本地单人生存/创造存档</b>。</p></article>
+<article><time datetime="2026-12-07">2026-12-07</time><h3>0.3.20 新增「创造模式 · 自由建城」独立存档玩法</h3><p>按玩家反馈重磅新增<b>创造模式</b>：<br>① <b>主菜单独立入口与独立存档槽</b>：主菜单可直接进入「创造模式 · 自由建城」，使用完全独立的创造存档槽，绝不覆盖生存模式进度；<br>② <b>全配方解锁与免费无限建造</b>：开局即解锁全套 1~7 阶段工具、装备、火器、建筑与 Lv.0~Lv.5 豪华浮城升级，建造、合成与升级完全免费且无需前置工作台/建筑；建造与拆除距离加大，支持无限连续摆放与长按快速拆除；<br>③ <b>无敌免饥渴与创造工具箱</b>：创造模式下玩家无敌、免饥饿/免口渴/免缺氧/免失温、无限弹药，默认开启「鲨鱼和平」不咬木筏（可在创造工具箱或设置中一键开关鲨鱼骚扰，开启后也可安全试炮）；按 <b>B</b> 打开「★ 创造工具箱」，支持一键补满全材料、一键领取任意物品、一键选建筑开造及一键切换昼夜与天气。</p></article>
+<article><time datetime="2026-12-07">2026-12-07</time><h3>0.3.19 新增第七阶段「近现代工业与海防」内容，优化加特林炮台手动操控</h3><p>按玩家反馈重磅更新两项内容：<br>① <b>全新第七阶段「近现代工业与海防」</b>：新增<b>精炼钢板</b>、<b>钢筋混凝土</b>与<b>高爆炮弹</b>三项近现代工业材料；新增四大军事工业风设施——<b>火力发电站</b>（全船通电，蒸馏与烧烤效率 ×1.8 并自带夜间探照照明）、<b>混凝土碉堡</b>（防暴风失温，进入休整回满生命体温）、<b>防空雷达站</b>（360°旋转天线，小地图解锁绿色扫描线与广域侦察，按 E 脉冲播报最近 Boss 与商人方位）、<b>双联装重型防空机炮</b>（射程 90m 高爆溅射，支持手动接管连射与 46m 自动防卫）；同步新增单兵装备<b>防弹战术背心</b>（外伤减免 50%）与全自动高精准<b>近现代突击步枪</b>；<br>② <b>加特林炮台/防空机炮手动操控升级</b>：靠近炮台按 E / 触屏按钮接管后，支持<b>鼠标/划屏 + 摇杆/WASD</b> 平滑瞄准（推摇杆不再意外退出炮台），按住左键或「扫射」键稳定连射且零震屏，按 E / Esc / 空格或点「离开炮台」退出并自动恢复无人防卫警戒。</p></article>
+<article><time datetime="2026-12-06">2026-12-06</time><h3>0.3.18 修复游近浅滩被坡面顶住、长时间上不了岛</h3><p>按玩家反馈修复：从海上游向岛屿、贴近水面接近岸边沙滩时，原先会被海底坡面持续往外推，卡在浅水处很久上不去；现在贴近水面的游动不再被坡面外顶，可以直接扒上浅滩岸边，深水区避开山体坡面的原有防护保留不变。</p></article>
+<article><time datetime="2026-12-06">2026-12-06</time><h3>0.3.17 新增三大特色探索岛、完善血量系统、海岛彩蛋与船载初代加特林炮台</h3><p>按玩家反馈重磅更新四项核心内容：<br>① <b>新增三大特色探索岛屿（全海域共十一座岛屿）</b>：<b>火山黑曜岛</b>（黑曜晶矿脉、三座炽热熔岩喷口与远古石碑）、<b>古老灯塔岛</b>（可攀登石砌旋转光束灯塔与灯塔补给箱）、<b>沉船秘境礁</b>（搁浅古代帆船残骸与秘境物资箱），全面接入雷达探索与浅滩浪花渲染；<br>② <b>完善独立血量系统</b>：左上角升级为带实时数值的「生命」血条，新增全屏受击红闪反馈、暴风恶劣天气与熔岩喷口扣血、饥渴失温缺氧持续掉血；一阶段新增<b>急救绷带</b>（+45 生命）与<b>海岛药草</b>（+25 生命，摘灌木亦可掉落），低血量按 F 优先疗伤，熟食回血全面加强；死亡后显示死因并可满血复活，老存档自动满血兼容；<br>③ <b>新增四大海岛与漂流彩蛋</b>：海上<b>漂流瓶中信</b>触发藏宝图海底金宝箱、古老灯塔岛<b>灯塔望远镜星空日记</b>、火山黑曜岛<b>远古石碑刻字祝福</b>、海上<b>罕见粉色发光海豚奇遇</b>，触发弹出金色惊喜彩蛋横幅并赠予丰厚奖励；<br>④ <b>新增「船载初代加特林炮台」设施</b>：保留手持初代加特林的同时，六阶段铁匠砧新增可直接架设在木筏/浮城甲板上的重型旋转六管黄铜加特林炮台！靠近按 E 亲自操纵 360° 旋转扫射鲨鱼与海怪，无人操作时也会自动警戒拦截靠近木筏的威胁。</p></article>
+<article><time datetime="2026-12-06">2026-12-06</time><h3>0.3.16 新增初代加特林机枪与烤架批量烤制自动入包</h3><p>按玩家反馈重磅更新两项体验：<br>① <b>新增「初代加特林机枪」</b>：第六阶段在铁匠砧锻造（铁锭×8、铁钉×8、原木×4、黑火药×4、海珍珠×1），还原 19 世纪末甲午时期风格——六根旋转黄铜枪管、顶部重力立式弹匣、右侧手摇曲柄与木铁护架/三脚架造型，按 7 装备（Q 切换）按住即可持续手摇连发，枪管与曲柄同步旋转并配有专属机械射击音效；神秘商人也新增「铅弹×24 + 黑火药×2」弹药箱补给；<br>② <b>烤架自选数量与烤熟自动进背包</b>：火坑、烤架、柴火灶、金属烧烤架按 E 打开批量烧烤面板，可自由选择食材并用 <b>- / + / +5 / 全部</b> 设定烤制数量排队连烤（随时可取消待烤队列退回原料），烤熟后自动收进背包（自动烤架同样自动入包；若背包堆叠已满则留在烤架上并提示）。</p></article>
+<article><time datetime="2026-12-06">2026-12-06</time><h3>0.3.15 流畅画质海面起伏再减半</h3><p>按玩家反馈：画质切到「流畅」后，海面波浪起伏幅度再压到原来的 55%，低配设备上水面更稳、帧数更稳；选「高」画质仍是完整海浪效果。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.3.14 鲨鱼很低档、低配流畅模式与自动烤架</h3><p>按玩家反馈三项调整：<br>① <b>鲨鱼刷新新增「很低」档</b>：除原有低/标准/高外，选「很低」时鲨鱼刷新间隔最长、靠近啃咬的间隔也进一步拉长，不想被频繁打扰可选这一档；<br>② <b>低配流畅模式减负</b>：画质切到「流畅」后关闭阴影、雨丝粒子减半、半数水下生物隐藏，弱设备不再因为更新后变卡；<br>③ <b>新增自动烤架</b>：四阶段可建造，摆好后自动从背包取鱼肉/鲨鱼肉/土豆上炉烤制，每炉消耗 1 木炭，烤好后按 E 取走熟食，不用一直守着手动翻烤。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.3.13 修复与神秘商人交易后卡住不动</h3><p>修复玩家反馈「跟神秘商人兑换完物品就卡住，除了全屏别的都点不动、只能重进游戏」：商人面板的「离开」按钮改为正常返回游戏并解除暂停，换完货物可以直接继续开船、潜水、建造和打鲨鱼，不用再退出重进。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.3.12 三大海域 Boss、陆地动物驯服、躺椅吧台新家具与墙体/灯笼光源修复</h3><p>按玩家反馈重磅更新三项核心内容：<br>① <b>新增三大海域/海岛 Boss</b>：探索四座生态大岛时将自然遭遇全新首领——<b>深渊巨蟹王</b>（双螯突进、砸地冲击波与坚甲护盾）、<b>雷暴海龙王</b>（水下潜行突袭与三向雷电吐息）、<b>熔岩巨像</b>（熔岩重锤砸击、火山弹幕与残血狂暴），独立 3D 建模与血条，击败掉落巨蟹王铁螯、雷暴龙鳞、熔岩核心与大量珍稀物资；<br>② <b>新增陆地动物与完整驯服系统</b>：四座海岛新增<b>海岛山羊、丛林野猪、海岛忠诚犬、热带小鹿</b>，具备漫步、吃草与受惊逃跑行为；靠近按 E 喂食野果/土豆/椰子/鱼肉提升亲密度至 100% 即可驯服，头顶显示爱心名牌并可切换「跟随 / 驻守」，可随玩家登船航行或上岛探索，忠诚犬与野猪会主动协助攻击 Boss，山羊与小鹿会定时产出山羊奶、羊毛与野果补给，完整支持存档保留；<br>③ <b>修复穿模与墙体不贴合、新增家具并校正灯笼光源</b>：补齐墙体贴地基座与海岛相邻墙体自动齐平，禁止同格交叉叠墙并加严家具 OBB 与人物/镜头防穿墙；新增<b>海景躺椅</b>（可躺下回血回暖）、<b>木质吧台</b>（调制热带特饮回水回血）、<b>吧台高脚凳</b>与<b>海景小圆桌</b>；重做营地灯笼镂空框架并将点光源精准校正回灯笼灯芯中心，不再飘在灯笼上方。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.3.11 雷达三档缩放、自定义键位、随机神秘商人</h3><p>按玩家反馈补充三项便利：<br>① <b>小地图可放大</b>：按 M 或直接点右上角雷达，可在近 / 中 / 远三档缩放间切换，右下角显示当前倍率；<br>② <b>键位可自定义</b>：设置里新增「自定义按键」，互动、吃东西、制作、划桨、切工具与视角都能改成自己顺手的键，保存在本机，可一键恢复默认；<br>③ <b>神秘商人</b>：海上会随机漂来挂着紫布篷的商人小船（雷达紫色标记），靠过去按 E 可用木板、绳子、塑料等常见资源换铁锭、铅弹、黑火药、火绒或海珍珠，每艘船货单随机、换完即走。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.3.10 墙体 90° 转角自动无缝衔接与木屋顶/海岛建造细节优化</h3><p>进一步打磨墙体衔接与海岛度假区建造体验：<br>① <b>90° 转角零缝隙</b>：当两面竖木墙或玻璃窗墙在相邻格呈 90° 转角拼接时，系统会自动补齐转角衔接墙段与实木角柱（同步碰撞判定），搭矩形房与 L 形海景墙彻底无缝；<br>② <b>木筏屋顶自由封顶</b>：木筏上支持在墙体与家具正上方直接铺设木屋顶，并修正屋顶拆除瞄准高度；<br>③ <b>海岛木地板防误拆</b>：在海岛木地板平台上使用拆除工具时，优先瞄准地板上摆放的家具与墙体，不再误拆脚下木地板。</p></article>
+<article><time datetime="2026-12-04">2026-12-04</time><h3>0.3.9 消除墙体接缝、全面修复岛屿穿模、支持在海岛建造度假区</h3><p>按玩家反馈集中优化建造与防穿模体验：<br>① <b>消除墙体接缝</b>：竖木墙与玻璃窗墙加宽拼缝重叠并补齐两端实木角柱（玻璃窗墙同步补全透明玻璃板），摆放时按玩家朝向自动正交对齐并随存档保留朝向，同时补齐 Lv.2～5 浮城船舱墙顶缝隙；<br>② <b>全面修复岛屿穿模</b>：强化船体四角与大船船头围边对岛屿浅滩的碰撞检测，优化人物在岛屿斜坡上的脚底高度贴合与潜水防钻岛阻挡，并给鱼群、海豚、海龟、蝠鲼、水母和大白鲨全部加上岛屿浅滩避障推离；<br>③ <b>支持海岛自由建度假区</b>：全面放开海岛建造限制，所有家具与设施均可直接放置在岛上，新增可贴合斜坡的「海岛木地板平台」（选木筏地板在岛上直接铺设，自带防悬空地桩）与「木屋顶」（自动吸附墙顶齐平封顶），支持 2m 网格对齐连墙盖房与完整存读档。</p></article>
+<article><time datetime="2026-12-04">2026-12-04</time><h3>0.3.8 新增鲨鱼刷新速度设置，采集砍树时不再被打断</h3><p>按玩家反馈在「设置」里新增「鲨鱼刷新」档位：低 / 标准 / 高。选「低」时鲨鱼刷新间隔明显拉长；在岛上砍树、敲石头、挖黏土、摘果子等采集动作期间，鲨鱼刷新频率会自动进一步压低，不会每次刚要砍木头就游过来。</p></article>
+<article><time datetime="2026-12-04">2026-12-04</time><h3>0.3.7 船体 2/3 层可自由放置设施、大白鲨可击杀掉落、海上漂流奇遇与新防御装备</h3><p>按玩家反馈重磅扩充可玩性：<br>① <b>船的 2 层与 3 层甲板可放置物件</b>：浮城升至 Lv.2 及以上走上二/三层甲板后，可直接放置工作台、桌椅、储物篮、火坑烤架、观星望远镜、甲板重型火炮、自动防鲨弩炮等各类设施（收集网与渔网鱼笼需贴海面仍放一层），完整支持多层射线吸附、同层碰撞/互动/拆除及存读档兼容；<br>② <b>大白鲨可被击杀与战利品掉落</b>：大白鲨现拥有完整血条（12 HP）与受击反馈，用长矛/鱼叉、火器、甲板重炮或自动防鲨弩炮均可将其击杀，触发翻肚皮下沉死亡动画并掉落「鲨鱼肉×3、鲨鱼皮×2、鲨鱼尖牙×2」，击杀后约 2 分钟刷新新鲨鱼；<br>③ <b>全新鲨鱼合成链与海上漂流奇遇</b>：新增「鲨齿猎鲨矛」「鲨皮防寒潜水服（防寒翻倍、鲨咬减半、泳速+25%）」「自动防鲨弩炮（28m 内自动索敌射杀鲨鱼）」「鲨首战利品架（威慑鲨鱼并查看战绩）」「观星望远镜（按 E 瞭望定位海上奇遇）」「炭烤鲨鱼排」「海皇鲨鱼汤」；海面还会定时刷出「沉船漂流宝箱」「失事漂流补给筏」「丰收鱼群漩涡」三种海上奇遇事件（雷达青金星标，靠近按 E 或钩索收获）。</p></article>
+<article><time datetime="2026-12-04">2026-12-04</time><h3>0.3.6 海怪冲撞更好躲了</h3><p>按玩家「粤E06159D」反馈「最后一个岛的 Boss 怎么躲都不行」调整：① 海怪冲撞前先原地蓄力 0.65 秒并亮红警告，这段时间只转向不移动，方便横向拉开；② 冲撞速度不再随岛数涨那么快，命中半径从 3.4 收到 2.5，斜着擦身而过不算被撞；③ 冲撞落空后的眩晕时间保持 2.4 秒，方便趁机输出。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.5 修复鲨鱼穿模（木筏与海岛避障优化）</h3><p>按玩家「87777y」反馈彻底修复鲨鱼穿模问题：① 鲨鱼按头、躯干、尾鳍整身尺寸做木筏外框碰撞，啃咬停靠位外移到木筏外沿，吻部贴边撕咬不再插进地板；② 绕圈、靠近啃咬和追击时若目标在木筏另一侧会自动沿外圈绕行，不再横穿木筏；③ 靠近海岛与浅滩时沿下坡深海方向避障并限制贴水/海底高度，击退时也不会把鲨鱼推进木筏或山体；同时优化了木长矛/鱼叉对鲨鱼头部的命中判定。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.4 海上漂浮物变多变快</h3><p>按玩家反馈把海面漂浮物加量：开局和重开时的漂流物 7 件加到 14 件，同时在漂的物件上限 26 件提到 48 件，新物件出现间隔也从 1.1～2 秒缩短到 0.55～1.1 秒，钩索随手一甩基本都能勾到东西。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.3 修复升级浮城后原地动不了（贴岸卡船）</h3><p>按玩家反馈「船升级了就没法动了」修复：浮城升级后底座会变大，原来停在岸边时新加的地板会压到浅滩，防撞检测每一帧都判定靠岸，船就永远原地不动。现在升级后会先把浮城整体挪到最近的干净水面，靠岸时也允许沿单一方向滑行，不再一撞就整船停死；玩家和视角会跟着浮城一起移动。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.2 制作面板支持一次连做 5 下</h3><p>按玩家「无话可说586」的建议，制作面板里所有产出材料的配方（木板、绳子、铁钉、火药、铅弹等）新增「一次做 5 下」按钮：点一下按现有材料连续制作，材料不够会自动停在能做出来的数量，并在提示里显示实际做了几次；装备与建筑仍然一件一件制作。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.1 老存档云档兼容找回保护、新增海盗火器与甲板重型火炮</h3><p>① 修复 0.1.x 老存档云同步格式不兼容导致大船读不出来的问题：云存档现同时兼容旧版 gdfc-save-1 与新版 gdfc-save-2，并新增大船防缩水覆盖保护、老存档坐标防卡大岛推出，以及设置面板「恢复本机备份」一键找回旧船功能；<br>② 新增六时代火器装备与弹药体系（按 7 装备、按 Q 换枪）：四阶段工作台可配制「黑火药」「火药铅弹 ×12」并打造「燧发手枪」；五阶段铁匠砧解锁「双管海盗火铳（6发扇形霰弹）」「重型铁炮弹 ×5」与可建在木筏或岸边的「甲板重型火炮」（按 E 轰出重炮弹，一炮轰飞鲨鱼或海面炸鱼）；六阶段解锁「航海连发步枪」，含枪口火光、弹道拖尾、后坐力与装填音效。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.0 新增独立大模式「渔力全开 · 暴力钓鱼」</h3><p>① 主菜单新增独立大模式「渔力全开 · 暴力钓鱼」（独立存档，不影响原版六大文明生存）：面向大海抛竿咬钩后，猛力一甩将活鱼抛到半空，立刻自动切枪凌空轰杀，触发「空摘绝杀 ×2」与最高 ×3 连击倍率！<br>② 6 种原创暴力渔具与军火：强力钓竿、核动力拳套、海盗手枪、轰海霰弹枪（7发扇形弹丸）、连发冲锋枪（按住扫射）、爆破炸药（扔进海里直接炸飞一片鱼上天刷钱）。<br>③ 邪道速通流「核动力拳王」：补给站购买「麦芽气泡饮」，按 F 畅饮进入 15 秒狂暴态（拳速×2.8、拳伤×2.2、移速×1.45、金色拳风冲击波），同步显示实时 DPS 与峰值 DPS 供竞速挑战！<br>④ 新增「海神幸运转轮」风险博弈（50%翻倍、15%四倍黄金大奖、35%被海鸥叼走）与 5 座递进海岛 + 5 只原创巨型海怪 Boss（巨螯蜘蛛蟹王、狂暴剑鱼统领、深海巨型章鱼王、熔岩装甲鲨王、远古变异弓头鲸霸主）。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.2.1 新增拆除功能（100% 退回物资）、木筏地板配方简化</h3><p>① 新增「6 拆除」工具（键鼠按 6 或点击底栏「6 拆除」）：可对准已建造的木筏地板、船上设施与海岛建筑拆除，按原建造配方 100% 退回全部物资，并自带防落水、防断开及浮城主底座保护；<br>② 「木筏地板」配方由「2 木板 + 1 塑料」简化为「2 木板 + 1 绳子」，前期扩建更轻松。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.2.0 六大文明时代、10倍生态大岛、多层豪华浮城与水下世界</h3><p>① 六大时代章节全部实装：漂流取火（钻木取火/火坑/太阳能蒸馏/草棚）→ 石器编织（石斧石镐石刀/钓竿/撒网/鱼笼/木桌碗筷）→ 制陶泥房（挖黏土/土窑/陶锅煮海水产海盐/泥房子/柴火灶/暖火炕）→ 石屋农耕烧炭（石头房/农田种植箱/淡水井/炭窑）→ 冶铁金属（采铁矿/沉船废铁/土高炉/铁匠砧/铁器与铁锚）→ 远航浮城（航海指南针/四岛探索）。<br>② 岛屿面积扩大 10 倍，新增翡翠大岛、密林雨林岛、火山铁矿岛、珊瑚沉船环礁四座大型生态岛，支持在岛上直接建房定居。<br>③ 浮城进化系统（Lv.0~Lv.5）：竹筏可逐步升级为护栏木船、双层草棚木船、陶瓦帆船阁楼、铁甲三层浮城，直至带海景泳池/落地窗客厅/全景露台/玻璃阳光房/灯塔的「豪华海上住宅」，每层均可走楼梯登顶！<br>④ 丰富水下世界与渔猎：新增骨钩垂钓、手抛撒网、鱼笼自动捕鱼及自由潜水捕鱼；水下遍布海底山脉与海沟、鹿角/桌形/脑珊瑚礁、巨藻海草林、5艘沉船残骸与珍珠巨蛤，8大类70+条可捕鱼群、海龟、蝠鲼、发光水母与跃出海面的海豚。<br>⑤ 新增动态昼夜星空、晴阴雨暴风天气、体温系统与全海域航海雷达小地图。</p></article>
+<article><time datetime="2026-12-02">2026-12-02</time><h3>0.1.3 新增竖木墙、玻璃窗墙与漂流物拦截网</h3><p>① 新增「竖木墙」与「玻璃窗墙」两类船上建房建材；② 新增「收集/拦截网」，自动拦截经过的漂流物。</p></article>
+<article><time datetime="2026-12-02">2026-12-02</time><h3>0.1.2 原木劈木板、钩索自动收</h3><p>新增「原木劈木板」配方（1 原木 = 2 木板）；钩索钩到漂流物或漂浮 3 秒后自动回拉。</p></article>
+<article><time datetime="2026-12-01">2026-12-01</time><h3>0.1.1 画面与建模精细化</h3><p>主角重做：草帽编织纹、敞怀短袖衬衫、卷边短裤、五官与手脚细节；鲨鱼背鳍、胸鳍、尾鳍改成实心鳍片，侧面也看得清；漂流木板和漂流桶加了钉子、桶板缝和绑绳；天空加了会慢慢飘动的云。</p></article>
+<article><time datetime="2026-11-27">2026-11-27</time><h3>0.1.0 第一章「漂流起点」试玩版</h3><p>2×2 木筏起家：用钩索捞木板、塑料、棕叶、椰子和漂流桶，扩建地板，做绳子、长矛、工作台、净水器、烤架和船帆；饥饿与口渴要自己照顾；鲨鱼会来啃木筏边缘，用长矛把它赶走；划桨去远处的小岛砍椰树、敲石头、摘野果。本章目标：木筏扩到 12 块地板并装上船帆。</p></article>
+</section></div>
+<script>
+(function(){
+ var panel=document.getElementById('game-updates'), close=document.getElementById('game-updates-close'), back;
+ window.showGameUpdates=function(){
+   var card=panel.querySelector(".updates-card");
+   if(card&&!card.dataset.init){
+    card.dataset.init='1';
+    var arts=Array.prototype.slice.call(card.querySelectorAll('article'));
+    var ver=function(a){var h=a.querySelector('h3'),m=h&&h.textContent.match(/\d+\.\d+\.\d+/);return m?parseFloat(m[0]):0;};
+    arts.sort(function(a,b){return ver(b)-ver(a);});
+    arts.forEach(function(a){card.appendChild(a);});
+    var more=document.createElement('button');more.type='button';more.id='game-updates-more';
+    var setOpen=function(open){arts.forEach(function(a,i){if(i>=4)a.style.display=open?'':'none';});more.textContent=open?'收起较旧更新':'展开全部历史更新（共 '+arts.length+' 条）';more.dataset.open=open?'1':'';};
+    setOpen(false);
+    more.onclick=function(){setOpen(more.dataset.open!=='1');};
+    card.appendChild(more);
+   }
+   back=document.activeElement;panel.hidden=false;close.focus({preventScroll:true});if(card)card.scrollTop=0;
+  };
+ function hide(){panel.hidden=true;if(back&&back.isConnected)back.focus();}
+ document.addEventListener('click',function(e){if(e.target.closest('[data-game-updates]')){e.preventDefault();e.stopPropagation();window.showGameUpdates();}},true);
+ close.onclick=hide;
+ panel.addEventListener('click',function(e){if(e.target===panel)hide();e.stopPropagation();});
+ ['keydown','keyup','keypress'].forEach(function(type){window.addEventListener(type,function(e){if(panel.hidden)return;e.stopImmediatePropagation();if(type==='keydown'&&e.key==='Escape'){e.preventDefault();hide();}else if(e.key==='Tab'){e.preventDefault();close.focus();}},true);});
+ ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','wheel'].forEach(function(type){panel.addEventListener(type,function(e){e.stopPropagation();},{passive:true});});
+})();
+</script>
+<script defer src="./shared/author-home.js?v=0.7.3"></script>
+<script defer src="game.min.js?v=0.9.33"></script>
+</body>
+</html>
+
