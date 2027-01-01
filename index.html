@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Toy 全解锁 · B站 Toy 一键解锁（静态版）</title>
+<title>Toy 全解锁 · B站 Toy 一键解锁</title>
 <style>
   :root{--bg:#0f1117;--card:#161a24;--line:#252a37;--txt:#e8ecf4;--dim:#8b94a7;--pink:#fb7299;--ok:#4bd48a}
   *{box-sizing:border-box}
@@ -23,18 +23,25 @@
   button:disabled{opacity:.5}
   #msg{margin-top:12px;font-size:13px;color:var(--dim);min-height:20px}
   #msg.err{color:#ff8a8a}
+  #msg a{color:#8ab4ff}
   code{background:#0d1017;border:1px solid var(--line);border-radius:6px;padding:2px 6px;color:#c9d2e3;word-break:break-all}
   .feat{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:18px}
   .feat div{background:#141824;border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center;font-size:12px;color:#aab4c7}
   .feat b{display:block;font-size:16px;color:var(--ok);margin-bottom:2px}
   @media(max-width:420px){.feat{grid-template-columns:repeat(2,1fr)}}
   .note{margin-top:18px;font-size:12px;color:var(--dim)}
+  .row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed #232838}
+  .row:last-child{border-bottom:0}
+  .row a{color:#9dc0ff;text-decoration:none;font-weight:600}
+  .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .del{color:#5a6274;cursor:pointer;font-size:12px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="logo">🧸 <b>Toy</b> 全解锁</div>
-  <div class="sub">粘贴 B站 Toy 链接 → 在解锁状态下直接游玩（静态版：作品资源直连 B站 CDN，无需代理）。</div>
+  <div class="sub">粘贴 B站 Toy 链接，直接进已解锁的作品（免登录 / 关注 / 三连 / 充电）。</div>
+
   <div class="box">
     <form id="f" onsubmit="go(event)">
       <input id="u" placeholder="https://www.bilibili.com/toy/xiaojingyu/index.html" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -42,88 +49,137 @@
     </form>
     <div id="msg"></div>
     <div class="feat"><div><b>✓</b>免登录</div><div><b>✓</b>免关注</div><div><b>✓</b>免三连</div><div><b>✓</b>免充电</div></div>
-    <div class="note">链接示例：<code>bilibili.com/toy/xiaojingyu/index.html</code> 或 <code>bilibilitoy.com/toy/xiaojingyu/35618071769088-v157330/index.html</code></div>
+    <div class="note" id="stat">正在加载全站作品表…</div>
   </div>
-  <div class="note" style="margin-top:20px">
-    原理：GitHub Pages 静态壳页模拟 B站 Toy 宿主的 RPC 通道（toy-sdk-rpc），
-    作品页 iframe 直连 bilibilitoy.com，所有「关注/三连/充电/登录/云存档」请求都由壳页直接放行。
+
+  <div class="box" style="margin-top:16px">
+    <div style="font-weight:700;margin-bottom:4px;font-size:14px">最近打开</div>
+    <div id="recent"><div class="note">还没有记录</div></div>
+  </div>
+
+  <div class="note" style="margin-top:18px">
+    GitHub Pages 静态版：作品资源直连 B站 CDN，本站只模拟 Toy 宿主的鉴权应答，不代理、不存数据。<br>
     仅供学习研究，作品版权归各自作者。
   </div>
 </div>
 <script>
+var MAP=null, MAP_AT=0;
+var K='toyweb_recent';
+
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+
+// 解析链接 → {slug, id(可选), ver(可选)}
 function parse(u){
   u=String(u||'').trim();
   if(!u) return null;
   var m=u.match(/https?:\/\/[^\s"'<>]+/); if(m) u=m[0];
+  if(/^[A-Za-z0-9_-]{2,64}$/.test(u)) return {slug:u};
   if(!/^https?:\/\//.test(u)) u='https://'+u;
   var a=document.createElement('a'); a.href=u;
   if(!/bilibili\.com$|bilibilitoy\.com$|bebox\.net$|b23\.tv$/.test(a.hostname.toLowerCase())) return null;
   var mm=a.pathname.match(/\/toy\/([A-Za-z0-9_\-]+)/);
   if(!mm) return null;
-  var rest=a.pathname.slice(mm.index).split('/').filter(Boolean);
-  var ver=rest[2]||'_';
-  if(/\.html?$/i.test(ver)) ver='_';
+  var rest=a.pathname.slice(mm.index).split('/').filter(Boolean); // [toy, slug, ver?, ...]
+  var ver=rest[2]||null;
+  if(ver && /\.html?$/i.test(ver)) ver=null;
   return {slug:mm[1], ver:ver};
 }
+
+// 载入全站表（slug -> [id,title]）
+function loadMap(){
+  if(MAP) return Promise.resolve(MAP);
+  return fetch('toymap.json',{cache:'force-cache'}).then(function(r){return r.json()}).then(function(j){
+    MAP=j||{}; MAP_AT=Date.now();
+    var n=Object.keys(MAP).length;
+    document.getElementById('stat').textContent='已收录 '+n+' 个 Toy 作品 · 点「解锁」即可';
+    return MAP;
+  }).catch(function(){ return {}; });
+}
+
+function setMsg(html,err){var m=document.getElementById('msg');m.innerHTML=html||'';m.className=err?'err':''}
+
 async function go(e){
   e.preventDefault();
-  var url=document.getElementById('u').value;
-  var b=document.getElementById('b'), msg=document.getElementById('msg');
-  var p=parse(url);
-  if(!p){ msg.textContent='看不懂这个链接，贴一个 B站 Toy 的地址'; msg.className='err'; return; }
-  b.disabled=true; msg.textContent='正在解析 '+p.slug+' …';
-  var toy='';
-  // 1) 查内置版本缓存（versions.json，随站点更新）
-  try{
-    var vr=await fetch('versions.json',{cache:'no-cache'});
-    if(vr.ok){
-      var vj=await vr.json();
-      var hit=vj.versions && vj.versions[p.slug];
-      if(hit){ p.ver=hit.ver; toy=hit.toy||''; if(hit.title) msg.textContent='找到：'+hit.title; }
-    }
-  }catch(err){}
-  // 2) 缓存没有 → 试公共 CORS 代理抠宿主壳（尽力而为）
-  if(!p.ver || p.ver==='_'){
-    var html='';
-    var target='https://www.bilibili.com/toy/'+encodeURIComponent(p.slug)+'/index.html';
-    var proxies=[
-      function(u){ return 'https://api.allorigins.win/raw?url='+encodeURIComponent(u); },
-      function(u){ return 'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u); },
-    ];
-    for(var i=0;i<proxies.length && !html;i++){
-      try{
-        var r=await fetch(proxies[i](target),{mode:'cors'});
-        if(r.ok){ var t=await r.text(); if(t && (t.indexOf('TOY_META')>=0||t.indexOf('<iframe')>=0)) html=t; }
-      }catch(err){}
-    }
-    if(html){
-      var t2=html.match(/__TOY_META__=\{[^}]*toy_id:(\d+)/);
-      if(t2) toy=t2[1];
-      var im=html.match(/<iframe[^>]+src="https:\/\/www\.bilibilitoy\.com\/toy\/[^/]+\/([^/]+)\/index\.html"/);
-      if(im && !/\.html?$/i.test(im[1])) p.ver=im[1];
-    }
+  var inp=document.getElementById('u').value;
+  var b=document.getElementById('b');
+  var p=parse(inp);
+  if(!p){ setMsg('看不懂这个链接，贴一个 B站 Toy 的地址',true); return; }
+  b.disabled=true;
+  setMsg('正在解析 <code>'+esc(p.slug)+'</code> …');
+
+  var map=await loadMap();
+  var hit=map[p.slug];              // [id, title]
+  var id = hit ? hit[0] : null;
+  var title = hit ? hit[1] : '';
+
+  // 链接里自带版本目录（bilibilitoy 那种）→ 直接用
+  if(p.ver && /^\d+-v\d+$/.test(p.ver)){
+    var parts=p.ver.split('-v');
+    id=parts[0];
+    setMsg('✓ '+(title||p.slug));
+    return jump(p.slug, id, p.ver, title);
   }
-  // 3) 实在拿不到版本目录 → 试 bilibilitoy 无版本页（部分作品真的没有）
-  if(!p.ver || p.ver==='_'){
-    var hasNoVer=false;
-    try{
-      var r2=await fetch('https://www.bilibilitoy.com/toy/'+encodeURIComponent(p.slug)+'/index.html',{mode:'cors'});
-      // 403 = 被 Origin 风控拦（正常作品页不会这样），opaque 拿不到码；只能靠状态判断
-      hasNoVer=(r2.status===200);
-    }catch(err){ hasNoVer=false; }
-    if(hasNoVer){ p.ver='_'; }
+
+  if(id){
+    setMsg('✓ '+(title||p.slug));
+    return jump(p.slug, id, '', title);   // id-v1 由 B站自动 302 到最新版
   }
-  if(!p.ver || p.ver==='_'){
-    b.disabled=false;
-    msg.innerHTML='没解析到「'+esc(p.slug)+'」的版本目录。<br>请从 B站 App 的分享里复制<b>完整链接</b>（含 bilibilitoy.com/toy/作品名/数字/index.html 的那种），或过几分钟再试。';
-    msg.className='err'; return;
-  }
-  msg.textContent='✓ 已解析，正在打开…';
-  var q='?slug='+encodeURIComponent(p.slug)+'&ver='+encodeURIComponent(p.ver)+(toy?'&toy='+toy:'');
+
+  // 表里没有：让它走「无版本目录」路径直连试试（lingxu/memorial 这类）
+  setMsg('✓ '+esc(p.slug)+'（未收录，尝试直连）');
+  return jump(p.slug, '', '', p.slug);
+}
+
+function jump(slug, id, ver, title){
+  var q='?slug='+encodeURIComponent(slug);
+  if(id) q+='&id='+encodeURIComponent(id);
+  if(ver) q+='&ver='+encodeURIComponent(ver);
+  if(title) q+='&t='+encodeURIComponent(title);
+  addRecent({slug:slug,id:id||'',ver:ver||'',title:title||slug});
   location.href='play.html'+q;
 }
-// 预填快捷链
+
+function loadRecent(){try{return JSON.parse(localStorage.getItem(K)||'[]')}catch(e){return []}}
+function saveRecent(a){try{localStorage.setItem(K,JSON.stringify(a.slice(0,15)))}catch(e){}}
+function addRecent(x){
+  var a=loadRecent().filter(function(y){return y.slug!==x.slug});
+  a.unshift(x); saveRecent(a);
+}
+function renderRecent(){
+  var a=loadRecent(), el=document.getElementById('recent');
+  if(!a.length){el.innerHTML='<div class="note">还没有记录</div>';return}
+  el.innerHTML=a.map(function(x,i){
+    var q='?slug='+encodeURIComponent(x.slug);
+    if(x.id) q+='&id='+encodeURIComponent(x.id);
+    if(x.ver) q+='&ver='+encodeURIComponent(x.ver);
+    if(x.title) q+='&t='+encodeURIComponent(x.title);
+    return '<div class="row"><span class="grow"><a href="play.html'+q+'">'+esc(x.title||x.slug)+'</a></span>'
+      +'<span class="del" onclick="del('+i+')">删</span></div>';
+  }).join('');
+}
+function del(i){var a=loadRecent();a.splice(i,1);saveRecent(a);renderRecent()}
+
+renderRecent();
+loadMap();
+
+// 剪贴板自动检测
+(function(){
+  try{ if(!navigator.clipboard || !navigator.clipboard.readText) return; }catch(e){ return; }
+  var last='';
+  setInterval(function(){
+    if(document.hidden) return;
+    try{
+      navigator.clipboard.readText().then(function(t){
+        if(!t || t===last) return; last=t;
+        if(/bilibili\.com\/toy\/|bilibilitoy\.com\/toy\//.test(t)){
+          var u=document.getElementById('u');
+          if(u && !u.value){ u.value=t; setMsg('已从剪贴板填入链接，点「解锁」'); }
+        }
+      }).catch(function(){});
+    }catch(e){}
+  },2500);
+})();
+
 var qs=new URLSearchParams(location.search);
 if(qs.get('url')) document.getElementById('u').value=qs.get('url');
 </script>
