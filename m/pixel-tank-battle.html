@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/pixel-tank-battle/69819135186944-v174234/"><script>window.__TOY_META__={"toy_id":69819135186944,"author_mid":0,"room":false};window.__TOY_SLUG__="pixel-tank-battle";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=69819135186944;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/pixel-tank-battle/69819135186944-v174234/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>像素坦克大战</title>
+<style>html,body{margin:0;background:#0b1016}#toyLd{position:fixed;inset:0;z-index:2147483000;background:#0b1016;color:#ffd95e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;transition:opacity .3s}#toyLd.out{opacity:0;pointer-events:none}#toyLd b{font-size:34px;font-weight:900;letter-spacing:3px}#toyLd u{display:block;width:220px;height:8px;background:#26303a;overflow:hidden}#toyLd i{display:block;height:100%;background:#ffb43a;transform:scaleX(.08);transform-origin:0 0;transition:transform .5s}#toyLd p{margin:0;font-size:14px;color:#a9b8c6}</style>
+<link rel="stylesheet" href="./assets/style.4aebbd60.css">
+<script async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" onerror="window.__sdkFail=1"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="toyLd"><b></b><u><i></i></u><p></p></div>
+<script>(function(){var q='';try{q=(new URLSearchParams(location.search).get('lang')||navigator.language||'zh').slice(0,2).toLowerCase();}catch(e){}var k=q==='en'?1:q==='ja'?2:0,d=document.getElementById('toyLd');d.children[0].textContent=['像素坦克大战','Pixel Tank Battle','ピクセル戦車大戦'][k];d.children[2].textContent=['正在载入…','Loading…','読み込み中…'][k];document.title=d.children[0].textContent;})();</script>
+
+<canvas id="c"></canvas>
+<div class="hud" id="hudL"><span>命 <b id="lives">3</b></span><span>装甲</span><div class="bar"><i id="hp"></i></div><span id="bLab">基地</span><div class="bar base" id="bBar"><i id="bhp"></i></div><span id="weap">滑膛炮</span><span id="skillTxt"></span></div>
+<div id="fps">FPS --</div><div id="streak"></div><div id="bossBar" class="hide"><span id="bossName"></span><i><u id="bossHp"></u></i></div><div id="perkHud"></div>
+<div id="tutBar" class="hide"><span id="tutN"></span><b id="tutT"></b><small id="tutS"></small></div><button id="tutSkip" class="hide">跳过教程</button><div id="tutHand" class="hide"></div>
+<div id="tutEnd" class="hide"><div id="tutEndB"><h2>教程完成</h2><div id="tutRows"></div><button id="tutGo">去科技树</button></div></div>
+<div id="brief" class="hide"><div id="briefB"><h2 id="briefT"></h2><div id="briefL"></div><button id="briefOk">开始战斗</button></div></div>
+<div id="perk" class="hide"><h2>战场强化 · 三选一</h2><p>只在本关有效，可以叠加</p><div id="perkList"></div></div>
+<div class="hud" id="hudR"><span>第 <b id="stage">1</b> 关</span><span>敌人 <b id="left">0</b></span><span>★ <b id="totStars">0</b></span></div>
+<div id="tip">W/S 前进后退 · A/D 转车身 · 鼠标瞄准 · 左键开火 · E 放技能</div>
+<div id="msg"></div><div id="vig"></div><div id="vigLow"></div>
+<div id="floats"></div>
+<div class="stick hide" id="stL"><div class="knob"></div><span>拖动开车</span></div>
+<canvas id="fx" class="hide"></canvas><div id="winBanner" class="hide"></div>
+<button class="hide" id="btnPause" aria-label="暂停">Ⅱ</button>
+<div id="pause" class="hide"><div class="pbox"><h2>暂停</h2>
+  <button class="bigbtn" id="pResume">继续战斗</button>
+  <div class="prow"><span>战斗速度</span><button class="ghost" id="pSpd">慢 ×0.75</button><small id="pSnd" style="margin-left:12px;color:#ffd9a0;font-size:13px"></small></div>
+  <div class="prow"><span>音乐</span><button class="ghost" id="pMus">开</button><input type="range" id="pMv" min="0" max="100" step="5"></div>
+  <div class="prow"><span>音效</span><button class="ghost" id="pSfx">开</button><input type="range" id="pSv" min="0" max="100" step="5"></div>
+  <button class="ghost" id="pQuit">撤退（本关算失败）</button><div style="display:flex;gap:8px"><button class="ghost" id="pExp" style="flex:1">导出存档</button><button class="ghost" id="pImp" style="flex:1">导入存档</button></div><div class="prow"><span>语言 Language</span><button class="ghost" id="lg0">中文</button><button class="ghost" id="lg1">English</button><button class="ghost" id="lg2">日本語</button></div><button class="ghost" id="pTut">重看教程</button><button class="ghost" id="pTest"></button><button class="ghost hide" id="pUntest">恢复测试前的存档</button><small id="pNote">键盘：Esc 或 P 暂停 / 继续</small></div></div>
+<button class="hide" id="btnAlly">队友：跟随我</button><button class="tb hide" id="btnFire" aria-label="开火"><i class="ring"></i><img class="pix" id="fireIco" alt=""><b class="badge" id="ammoB"></b></button>
+<button class="tb hide" id="btnFire2" aria-label="武器 2"><i class="ring"></i><img class="pix" id="fire2Ico" alt=""><b class="badge" id="ammo2B"></b></button><button class="tb hide" id="btnSkill2" aria-label="装备 2"><i class="ring"></i><img class="pix" id="sk2Ico" alt=""><b class="badge" id="sk2B"></b></button><button class="tb hide" id="btnSkill" aria-label="技能"><i class="ring"></i><img class="pix" id="skIco" alt=""><b class="badge" id="skB"></b></button>
+<div id="ilabels"></div>
+<button id="fs" class="hide">全屏</button>
+<div id="rot" class="hide"><div><b>点一下，横屏玩</b><small>没有转过来的话，打开手机的自动旋转，再把手机横过来</small></div></div>
+<div class="ov hide" id="camp2"><div class="labBox" style="max-width:820px"><div id="c2Top"><b>像素坦克大战</b><span id="c2Pts"></span><button id="c2Tech">科技树</button><button class="ghost" id="c2Lab">测试页面</button></div><div id="c2List"></div></div></div>
+<div class="ov hide" id="tech"><div id="techTop"><b>科技树</b><span id="techPts"></span><button id="techBack">返回</button><button class="ghost" id="techReset">重置</button><span id="techBuilds"></span><button class="ghost tst" id="techT1">测 +20点</button><button class="ghost tst" id="techT2">测 章+1</button></div>
+<div id="techScroll"><div id="techArea"><svg id="techSvg" width="1340" height="690"></svg><div id="techNodes"></div></div></div>
+<div id="techInfo"><span id="techIT">点一个方块看说明</span><button id="techBuy" class="hide">购买</button></div></div>
+<div class="ov hide" id="lab"><div class="labBox">
+<h2>测试页面 <small>2.0 · A 阶段</small></h2>
+<div class="labRow"><label>车辆</label><select id="labV"></select></div><div class="labInfo" id="labVI"></div>
+<div class="labRow"><label>武器 1</label><select id="labW0"></select></div><div class="labInfo" id="labW0I"></div>
+<div class="labRow" id="labW1R"><label>武器 2</label><select id="labW1"></select></div><div class="labInfo" id="labW1I"></div>
+<div class="labRow"><label>装备 1</label><select id="labE0"></select></div>
+<div class="labRow" id="labE1R"><label>装备 2</label><select id="labE1"></select></div><div class="labInfo" id="labEI"></div>
+<div class="labRow" id="labG0R"><label>僚车 1</label><select id="labG0"></select></div>
+<div class="labRow" id="labG1R"><label>僚车 2</label><select id="labG1"></select></div><div class="labRow" id="labGWR"><label>僚车副武器</label><select id="labGW"></select></div><div class="labInfo" id="labGI"></div>
+<div class="labRow"><label>难度</label><select id="labD"></select></div><div class="labInfo" id="labDI"></div>
+<div class="labRow"><label>关卡</label><select id="labS"></select></div>
+<div class="labRow"><label>限制</label><label style="width:auto;color:#fff;display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="labAll" style="width:22px;height:22px">测试：无视科技树，全部可选</label></div>
+<div class="labRow"><button id="labGo">开始战斗</button><button class="ghost" id="labTech">科技树</button><button class="ghost" id="labBack">返回战役</button></div>
+<small>科技树里买到的车辆、武器、装备才能选；勾上“测试”就全部可选。属性方块的效果一直生效。数值和价格都是暂定。电脑：左键 武器 1，右键 武器 2，E 装备 1，Q 装备 2。</small>
+</div></div>
+<div class="ov hide" id="menu"><button id="labOpen" class="ghost" style="position:fixed;right:12px;top:12px;z-index:9;min-height:44px;padding:0 14px">测试页面</button><button id="techOpen" class="ghost" style="position:fixed;right:118px;top:12px;z-index:9;min-height:44px;padding:0 14px">科技树</button>
+  <div class="mtop mw"><h1 id="mTitle">像素坦克大战</h1><span class="mstars">★ <b id="mStars">0</b></span></div>
+  <p class="msub mw" id="mSub">每关目标不同，看上面的标题。炮弹走直线，打在钢墙或斜着打到装甲上会跳弹。</p>
+  <div class="msec mw"><div class="mlab">① 坦克 <span id="tkDesc"></span><button class="tgl" id="tkInfo">看数据</button></div><div class="mrow tk" id="tankCards"></div></div>
+  <div class="msec mw"><div class="mlab">② 技能 <span id="skDesc"></span><button class="tgl" id="autoSk"></button></div><div class="mrow sk" id="skillCards"></div></div>
+  <div class="msec mw"><div class="mlab">③ 难度 <span id="dfDesc"></span></div><div class="seg" id="diffSeg"></div></div>
+  <div class="mbar mw"><button class="ghost" id="prepBack">战役地图</button><span id="mSum"></span><button class="bigbtn" id="start">开始</button></div>
+  <p class="mw" id="ctlTxt" style="color:#8f8a76;font-size:12px">W/S 前进后退，A/D 转车身，鼠标瞄准，左键开火，E 放技能。</p>
+</div>
+<div class="ov" id="camp">
+  <div class="mtop mw"><h1>像素坦克大战</h1><span style="flex:1"></span><span class="mstars">★ <b id="cStars">0</b> · <span class="gold">金 <b id="cGold">0</b></span></span><button class="ghost icoB" id="setBtn" aria-label="设置">⚙</button></div>
+  <div class="chp mw"><button class="ghost navB" id="chPrev" aria-label="上一章">◀</button><div class="chc" id="chs"></div><button class="ghost navB" id="chNext" aria-label="下一章">▶</button></div>
+  <div class="cinfo mw" id="cInfo"></div>
+  <div class="mbar mw"><button class="ghost" id="shopBtn">商店</button><button class="ghost" id="codexBtn2">图鉴</button><button class="ghost" id="moreBtn">更多模式</button><span style="flex:1"></span><button class="bigbtn" id="toPrep">出战准备</button></div>
+  <button class="hide" id="spdBtn"></button><button class="hide" id="musBtn"></button><button class="hide" id="sfxBtn"></button><button class="hide" id="endBtn"></button><button class="hide" id="dayBtn"></button>
+</div>
+<div id="sheet" class="hide"><div class="shbox"><h2 id="shT"></h2><div id="shBody"></div><div class="shbtns"><button class="ghost" id="shNo">关闭</button><button class="bigbtn" id="shYes">确认</button></div></div></div>
+<div class="ov hide" id="shop">
+  <div class="mtop mw" style="gap:10px"><h1>改装商店</h1><span class="mstars"><span class="gold">金币 <b id="sGold">0</b></span></span><span style="flex:1"></span><button class="ghost" id="shopBack">战役地图</button><button class="bigbtn" id="shopGo" style="padding:10px 22px;font-size:17px">出战</button></div>
+  <div class="tabs mw"><button class="tab" id="tabS">★ 星星 · 可用 <b id="sStar">0</b></button><button class="tab" id="tabG">金币 · <b id="sGold2">0</b></button></div>
+  <div id="pgS" class="mw"><div class="slab">用星星解锁坦克、技能、武器：点任意一项看数据，确认后才会花星星。坦克必须按顺序解锁。升级在「金币」页，全部用金币</div><div class="shopg" id="ownList"></div></div>
+  <div id="pgG" class="mw hide"><div class="slab">核心改装（对所有坦克生效）</div><div class="shopg" id="supList"></div><div class="slab">常规改装（对所有坦克生效）</div><div class="shopg" id="upList"></div>
+    <div class="slab">一次性道具（每关最多 1 个，下一关开局生效）</div><div class="shopg" id="oneList"></div></div>
+</div>
+<div class="ov hide" id="codex">
+  <div class="mtop mw"><h1>图鉴</h1><button class="ghost" id="codexClose">返回</button></div>
+  <div class="tabs mw" id="cxTabs"></div>
+  <div id="codexList" class="mw"></div>
+</div>
+<div class="ov hide" id="res"><div class="rpanel">
+  <div class="rleft"><h1 id="resT">第 1 关 完成</h1><div class="stars" id="resStars"></div><div class="rules" id="resRules"></div>
+    <div class="rbtns"><button class="ghost" id="toMenu">换配置</button><button class="bigbtn" id="next">下一关</button></div></div>
+  <div class="rright"><div class="rgrid" id="resTab"></div><div class="kills" id="resKills"></div><div id="resUnl"></div></div>
+</div></div>
+
+<script>window.__need=(function(){function one(u){return new Promise(function(r,j){var s=document.createElement('script');s.async=false;s.src=u;s.onload=r;s.onerror=function(){j(new Error(u));};document.body.appendChild(s);});}
+var p=Promise.all(['./assets/lib.77875204.js','./assets/save.d9f60bec.js','./assets/game.f992005c.js'].map(one));return p;})();</script>
+<script src="./assets/toy.623c91e2.js"></script>
+</body>
+</html>
