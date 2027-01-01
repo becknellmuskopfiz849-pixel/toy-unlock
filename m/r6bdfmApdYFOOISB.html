@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/r6bdfmApdYFOOISB/68796932961280-v164977/"><script>window.__TOY_META__={"toy_id":68796932961280,"author_mid":0,"room":false};window.__TOY_SLUG__="r6bdfmApdYFOOISB";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=68796932961280;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/r6bdfmApdYFOOISB/68796932961280-v164977/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <title>大航海时代 II · 航海互动攻略</title>
+  <link rel="stylesheet" href="css/app.css" />
+  <link rel="stylesheet" href="css/map.css" />
+  <script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" async></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="hero-header">
+      <img src="assets/hero_banner.webp" alt="" class="hero-bg" width="960" height="540" decoding="async" />
+      <div class="hero-scrim"></div>
+      <div class="hero-inner">
+        <div class="hero-meta-row">
+          <span class="badge-tag">PC-98 简体中文资料版</span>
+          <span id="syncStatus" class="sync-pill">本地缓存</span>
+        </div>
+        <h1 class="hero-title">大航海时代 II</h1>
+        <p class="hero-sub">真实海岸线世界海图 · 6主角名声门槛 · 发现物收集 · 辟谣与黑市</p>
+
+        <div class="meter-grid">
+          <div class="meter-card">
+            <div class="meter-top">
+              <span id="activeHeroMeterLabel" class="meter-label">当前主角主线</span>
+              <span id="activeHeroMeterCount" class="meter-num">0 / 6</span>
+            </div>
+            <div class="meter-track"><div id="activeHeroMeterFill" class="meter-fill"></div></div>
+          </div>
+          <div class="meter-card">
+            <div class="meter-top">
+              <span class="meter-label">全部 6 线总里程碑</span>
+              <span id="totalMeterCount" class="meter-num">0 / 36</span>
+            </div>
+            <div class="meter-track"><div id="totalMeterFill" class="meter-fill sage"></div></div>
+          </div>
+        </div>
+
+        <div id="nextAlertBar" class="next-alert-bar">
+          <div class="next-alert-text">
+            <span class="next-kicker">下一目标</span>
+            <span id="nextAlertTitle" class="next-title">完成开局筹资与首航</span>
+          </div>
+          <button id="jumpNextBtn" type="button" class="btn-amber-sm">定位</button>
+        </div>
+      </div>
+    </header>
+
+    <nav id="tabNav" class="tab-nav" aria-label="攻略导航">
+      <button type="button" class="tab-btn active" data-tab="mainline">主线</button>
+      <button type="button" class="tab-btn" data-tab="routes">航线</button>
+      <button type="button" class="tab-btn" data-tab="ships">人才</button>
+      <button type="button" class="tab-btn" data-tab="secrets">发现</button>
+      <button type="button" class="tab-btn" data-tab="guide">指南</button>
+    </nav>
+
+    <main class="main-content">
+      <!-- 1. 主线 -->
+      <section id="tab-mainline" class="tab-panel active">
+        <div class="section-head">
+          <h2>选择主角</h2>
+          <span class="section-hint">含真实名声触发门槛</span>
+        </div>
+        <div id="heroSelectorGrid" class="hero-grid"></div>
+
+        <div id="followPerkCard" class="follow-perk-card">
+          <div class="perk-row-top">
+            <div class="perk-ident">
+              <img id="perkAvatar" src="assets/heroes/joao.webp" alt="" width="40" height="40" class="perk-avatar" />
+              <div class="perk-status-wrap">
+                <span id="perkBadge" class="mini-pill">关注专享</span>
+                <span id="perkHeroName" class="perk-hero-name">约翰·法雷尔</span>
+              </div>
+            </div>
+            <div id="perkActionWrap" class="perk-action-wrap">
+              <button id="perkFollowBtn" type="button" class="btn-outline-sm">关注查看</button>
+            </div>
+          </div>
+          <div id="perkLockedNote" class="perk-locked-note">关注后解锁当前主角的开局配置与航海士推荐</div>
+          <div id="perkBody" class="perk-body" hidden></div>
+        </div>
+
+        <div class="list-toolbar">
+          <input id="milestoneSearch" type="search" class="toolbar-input" placeholder="筛选当前主角步骤、名声或关键词" aria-label="筛选主线步骤" />
+          <button id="filterPendingBtn" type="button" class="chip-btn">未完成</button>
+          <button id="filterKeyBtn" type="button" class="chip-btn">关键</button>
+        </div>
+
+        <div id="milestoneList" class="milestone-list"></div>
+      </section>
+
+      <!-- 2. 航线与真实经纬度海图 -->
+      <section id="tab-routes" class="tab-panel">
+        <div class="subtab-bar">
+          <button type="button" class="subtab-btn active" data-routes-sub="map">世界海图</button>
+          <button type="button" class="subtab-btn" data-routes-sub="golden">经典航线</button>
+          <button type="button" class="subtab-btn" data-routes-sub="ports">港口特产</button>
+        </div>
+
+        <div id="routes-map" class="routes-subpanel active">
+          <div class="map-controls">
+            <div class="map-control-row scroll-row">
+              <span class="map-control-label">航区</span>
+              <button type="button" class="chip-btn map-chip active" data-region-zoom="world">全球</button>
+              <button type="button" class="chip-btn map-chip" data-region-zoom="europe">欧洲与地中海</button>
+              <button type="button" class="chip-btn map-chip" data-region-zoom="africa">非洲</button>
+              <button type="button" class="chip-btn map-chip" data-region-zoom="asia">印度与东亚</button>
+              <button type="button" class="chip-btn map-chip" data-region-zoom="americas">美洲</button>
+            </div>
+            <div class="map-control-row map-control-split">
+              <div class="map-layer-group">
+                <span class="map-control-label">图层</span>
+                <button id="layerPortsBtn" type="button" class="chip-btn map-chip active">港口</button>
+                <button id="layerDiscBtn" type="button" class="chip-btn map-chip active">发现物</button>
+                <button id="layerEdgesBtn" type="button" class="chip-btn map-chip active">航线</button>
+              </div>
+              <button id="openMapModalBtn" type="button" class="btn-outline-sm map-expand-btn">放大全屏</button>
+            </div>
+          </div>
+
+          <div class="map-viewport">
+            <svg id="worldMapSvg" class="strategic-svg" viewBox="0 0 820 410" role="img" aria-label="大航海时代2真实海岸线SVG世界海图"></svg>
+            <div class="map-legend">
+              <span><i class="map-legend-dot" style="background:#d9a441;"></i>当前选中</span>
+              <span><i class="map-legend-dot" style="background:#172b44;border:1px solid #d9a441;"></i>首都/核心港</span>
+              <span><i class="map-legend-dot round" style="background:#214e42;border:1px solid #5bb391;"></i>发现物村落</span>
+              <span class="map-legend-hint">点下方名字条亦可快速定位</span>
+            </div>
+          </div>
+
+          <div id="mapQuickList" class="map-quick-list" aria-label="当前航区快捷点选"></div>
+          <div id="mapSelectedCard" class="detail-strip"></div>
+        </div>
+
+        <div id="routes-golden" class="routes-subpanel">
+          <div class="section-head">
+            <h2>经典贸易路线与老玩家经验</h2>
+            <span class="section-hint">含同类互倒与投资节奏</span>
+          </div>
+          <div id="goldenRoutesList" class="dense-list"></div>
+        </div>
+
+        <div id="routes-ports" class="routes-subpanel">
+          <div class="info-callout">原版共 <strong>100 个正式港口 + 30 个补给港</strong>，分属 <strong>13 个贸易区域</strong>。带「海图」按钮的港口可一键居中定位。</div>
+          <div class="list-toolbar">
+            <input id="portSearch" type="search" class="toolbar-input" placeholder="搜索港口、国家、特产或免税证" aria-label="搜索港口" />
+            <select id="portRegionFilter" class="toolbar-select" aria-label="筛选海域">
+              <option value="all">全部海域</option>
+              <option value="北欧">北欧</option>
+              <option value="伊比利亚">伊比利亚</option>
+              <option value="地中海">地中海</option>
+              <option value="土耳其/阿拉伯">土耳其/阿拉伯</option>
+              <option value="北非">北非</option>
+              <option value="西非">西非</option>
+              <option value="东非">东非</option>
+              <option value="中近东">中近东</option>
+              <option value="印度">印度</option>
+              <option value="东南亚">东南亚</option>
+              <option value="东亚">东亚</option>
+              <option value="中美洲">中美洲</option>
+              <option value="南美洲">南美洲</option>
+            </select>
+          </div>
+          <div id="portsList" class="dense-list"></div>
+        </div>
+      </section>
+
+      <!-- 3. 人才与舰船 -->
+      <section id="tab-ships" class="tab-panel">
+        <div class="subtab-bar">
+          <button type="button" class="subtab-btn active" data-ships-sub="officers">航海士名录</button>
+          <button type="button" class="subtab-btn" data-ships-sub="vessels">主力舰船</button>
+          <button type="button" class="subtab-btn" data-ships-sub="upgrades">改造要点</button>
+        </div>
+
+        <div id="ships-officers" class="ships-subpanel active">
+          <div class="info-callout"><strong>运气（隐藏属性 0–100）：</strong>占卜屋可看 5 档评价，影响灾害频率、炮击掉耐久与刷女神像。<strong>NPC 航海士运气固定</strong>，教堂捐款仅提升主角运气；避坑慎招低于 50 的人选（如潘佛·奥力德 <strong>10</strong>、法鲁南·品特 <strong>42</strong>），因常规菜单难以辞退。</div>
+          <div class="list-toolbar">
+            <input id="officerSearch" type="search" class="toolbar-input" placeholder="搜索姓名、港口、特技或运气（如 低运）" aria-label="搜索航海士" />
+            <select id="officerTierFilter" class="toolbar-select" aria-label="筛选类型">
+              <option value="all">全部阶层</option>
+              <option value="LV1">LV1 低薪培养</option>
+              <option value="LV2">LV2 中阶</option>
+              <option value="LV3">LV3 顶尖漂流</option>
+              <option value="海盗/船长">海盗与舰队长</option>
+            </select>
+          </div>
+          <div id="officersList" class="dense-list"></div>
+        </div>
+
+        <div id="ships-vessels" class="ships-subpanel">
+          <div class="chip-row">
+            <button type="button" class="chip-btn active" data-ship-role="all">全部</button>
+            <button type="button" class="chip-btn" data-ship-role="贸易">贸易</button>
+            <button type="button" class="chip-btn" data-ship-role="冒险">冒险</button>
+            <button type="button" class="chip-btn" data-ship-role="战斗">战斗</button>
+          </div>
+          <div id="shipsList" class="dense-list"></div>
+        </div>
+
+        <div id="ships-upgrades" class="ships-subpanel">
+          <div id="upgradesList" class="dense-list"></div>
+        </div>
+      </section>
+
+      <!-- 4. 发现与黑市 -->
+      <section id="tab-secrets" class="tab-panel">
+        <div class="subtab-bar">
+          <button type="button" class="subtab-btn active" data-secrets-sub="discoveries">发现物收集</button>
+          <button type="button" class="subtab-btn" data-secrets-sub="gear">黑市与秘技</button>
+          <button type="button" class="subtab-btn" data-secrets-sub="vip">包月专享</button>
+        </div>
+
+        <div id="secrets-discoveries" class="secrets-subpanel active">
+          <div class="info-callout">原版共 <strong>98 个发现物村落</strong>，单局随机激活 <strong>45—50 个</strong>。售卖比例：里斯本/波尔多 <strong>100%</strong>（约翰无法卖给里斯本）、亚历山大/哥本哈根 80%、比萨 60%。本清单支持勾选与海图定位。</div>
+          <div class="list-toolbar">
+            <input id="discSearch" type="search" class="toolbar-input" placeholder="搜索发现物名称、坐标或分类" aria-label="搜索发现物" />
+            <span id="discCounter" class="sync-pill">已收 0 / 0</span>
+          </div>
+          <div id="discoveriesList" class="milestone-list"></div>
+        </div>
+
+        <div id="secrets-gear" class="secrets-subpanel">
+          <div class="section-head">
+            <h2>实用秘技（免费开放）</h2>
+          </div>
+          <div id="freeSecretsList" class="dense-list"></div>
+
+          <div class="section-head" style="margin-top: 16px;">
+            <h2>传奇武器防具与黑市港</h2>
+            <span class="section-hint">凌晨 02:00–02:40</span>
+          </div>
+          <div id="gearList" class="dense-list"></div>
+        </div>
+
+        <div id="secrets-vip" class="secrets-subpanel">
+          <div class="vip-sanctuary" style="margin-top: 0;">
+            <img src="assets/vip_sanctuary.webp" alt="" class="vip-bg" width="800" height="450" loading="lazy" decoding="async" />
+            <div class="vip-scrim"></div>
+            <div class="vip-inner">
+              <div class="vip-head">
+                <div>
+                  <span class="vip-kicker">包月充电 · 全系列互通</span>
+                  <h3 class="vip-title">解锁全站汉化互动攻略</h3>
+                </div>
+                <span class="vip-price">¥6/月</span>
+              </div>
+              <p class="vip-desc">所有汉化补丁永久免费。开通包月充电即可解锁逍遥卡哥<strong>全部已发布与后续更新</strong>的汉化游戏互动攻略，以及本作隐藏触发、高阶改造与 PC-98 避坑细则。</p>
+              <div id="vipActionRow" class="lock-strip">
+                <span id="vipStatusText" class="lock-strip-text">含 PC-98 奥托结局提醒、女神像与臼炮刷新、王宫借船技巧等</span>
+                <button id="vipUnlockBtn" type="button" class="btn-amber-sm">包月解锁</button>
+              </div>
+            </div>
+          </div>
+          <div id="vipSecretsList" class="dense-list vip-content-list"></div>
+        </div>
+      </section>
+
+      <!-- 5. 指南与辟谣 -->
+      <section id="tab-guide" class="tab-panel">
+        <div class="subtab-bar">
+          <button type="button" class="subtab-btn active" data-guide-sub="myths">隐藏与辟谣</button>
+          <button type="button" class="subtab-btn" data-guide-sub="facilities">设施与酒吧女</button>
+          <button type="button" class="subtab-btn" data-guide-sub="system">声望与存档</button>
+        </div>
+
+        <div id="guide-myths" class="guide-subpanel active">
+          <div class="section-head">
+            <h2>硬核机制与旧攻略辟谣</h2>
+            <span class="section-hint">源自日/中文社区考据</span>
+          </div>
+          <div id="mythsList" class="dense-list"></div>
+        </div>
+
+        <div id="guide-facilities" class="guide-subpanel">
+          <div class="section-head">
+            <h2>港口设施营业时间</h2>
+            <span class="section-hint">旅馆选“不”可指定睡觉到目标时间</span>
+          </div>
+          <div id="facilitiesTableWrap" class="table-wrap"></div>
+
+          <div class="section-head" style="margin-top: 18px;">
+            <h2>酒吧女互动与 4 类喜好</h2>
+          </div>
+          <div id="tavernInfoList" class="dense-list"></div>
+        </div>
+
+        <div id="guide-system" class="guide-subpanel">
+          <div class="section-head">
+            <h2>三大声望升爵要点</h2>
+          </div>
+          <div id="fameList" class="dense-list"></div>
+
+          <div class="section-head" style="margin-top: 18px;">
+            <h2>进度管理</h2>
+          </div>
+          <div class="utility-row">
+            <span class="utility-desc">进度自动保存在本地，在 B站 App 内同步至云端存档。</span>
+            <button id="resetProgressBtn" type="button" class="btn-outline-sm danger">重置勾选</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p class="footer-note">本互动攻略仅为游戏资料与流程参考工具，不包含任何 ROM、ISO、BIOS 或游戏本体下载。逍遥卡哥制作的汉化补丁永久免费。</p>
+      <div id="previewToggles" class="preview-toggles" hidden>
+        <button id="mockFollowToggle" type="button" class="link-btn">预览：切换关注状态</button>
+        <button id="mockVipToggle" type="button" class="link-btn">预览：切换充电解锁</button>
+        <button id="recheckFollowBtn" type="button" class="link-btn">重新检测关注</button>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="confirmModal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <h3 id="confirmTitle" class="modal-title">确认操作</h3>
+      <p id="confirmBody" class="modal-body"></p>
+      <div class="modal-actions">
+        <button id="confirmCancelBtn" type="button" class="btn-outline-sm">取消</button>
+        <button id="confirmOkBtn" type="button" class="btn-amber-sm danger-bg">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="mapModal" class="map-modal-backdrop" hidden>
+    <div class="map-modal-card" role="dialog" aria-modal="true" aria-label="全屏缩放海图">
+      <div class="map-modal-header">
+        <div class="map-modal-title-wrap">
+          <span class="map-modal-title">全屏海图</span>
+          <span id="mapModalScaleLabel" class="map-modal-scale">100%</span>
+        </div>
+        <div class="map-modal-actions">
+          <button id="mapZoomOutBtn" type="button" class="btn-outline-sm map-zoom-btn" aria-label="缩小">－</button>
+          <button id="mapZoomInBtn" type="button" class="btn-outline-sm map-zoom-btn" aria-label="放大">＋</button>
+          <button id="mapZoomResetBtn" type="button" class="btn-outline-sm map-zoom-btn">重置</button>
+          <button id="closeMapModalBtn" type="button" class="btn-amber-sm">关闭</button>
+        </div>
+      </div>
+      <div id="modalMapViewport" class="modal-map-viewport">
+        <svg id="modalWorldMapSvg" class="strategic-svg modal-svg" viewBox="0 0 820 410" role="img" aria-label="全屏世界海图"></svg>
+      </div>
+      <div id="modalMapSelectedCard" class="detail-strip modal-detail-strip"></div>
+    </div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/world-land.js"></script>
+  <script src="js/sdk-bridge.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
