@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="zh-CN" data-profile="lite" data-batch="9e660fed5d9e9c4aa44d9aa0" data-v="eb58bbe787">
+<head><base href="https://www.bilibilitoy.com/toy/GzA3i88wQ7rEghxR/71480004077568-v168313/"><script>window.__TOY_META__={"toy_id":71480004077568,"author_mid":0,"room":false};window.__TOY_SLUG__="GzA3i88wQ7rEghxR";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=71480004077568;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/GzA3i88wQ7rEghxR/71480004077568-v168313/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0C0D10">
+<title>装机宅显示器天梯榜 · @野生的装机宅 实验室数据库</title>
+<meta name="description" content="装机宅显示器天梯榜 · @野生的装机宅 显示器实验室数据库 · V0.1 通用榜和 V0.2 独立榜、综合 / 竞技 FPS / 3A 观影 / 办公创作 4 个场景、24 张单项榜、六维评分雷达、1v1 斗蛐蛐（真 3D 机身可视角仿真、同速 UFOtest 实拍、连续面均匀性）。">
+<link rel="stylesheet" href="arena.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v2.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v25.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v3.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v31.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v31_lab.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v32.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v33.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v331.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v332.css?v=eb58bbe787">
+<link rel="stylesheet" href="arena_v3315.css?v=eb58bbe787">
+<script src="arena_toy.js?v=eb58bbe787"></script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 0h26v26l-6 6H0V6z' fill='%23FFD426'/%3E%3Ctext x='16' y='23' font-size='18' font-weight='900' text-anchor='middle' font-family='Arial' font-style='italic'%3EV%3C/text%3E%3C/svg%3E">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<header class="topbar">
+  <a class="brand" href="https://space.bilibili.com/941799" target="_blank" rel="noopener noreferrer" title="访问 @野生的装机宅 B 站主页">
+    <span class="brand-mark"><img class="brand-av" src="brand_avatar.webp" alt="@野生的装机宅" width="38" height="38"></span>
+    <div class="brand-txt"><b>装机宅显示器天梯榜</b><span>@野生的装机宅 实验室实测 · B站主页 ↗</span></div>
+  </a>
+  <nav class="nav" id="nav" aria-label="主导航">
+    <a href="#tier" data-v="tier"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 5h16M4 10h12M4 15h8M4 20h5"/></svg>天梯榜</a>
+    <a href="#arena" data-v="arena"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 20 15 9M9 4l11 11M14 3l7 7-3 3-7-7zM3 14l7 7"/></svg>1v1 斗蛐蛐</a>
+    <a href="#quiz" data-v="quiz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="3" width="8" height="14" rx="1.5" transform="rotate(8 17 10)"/></svg>避坑选机</a>
+    <a href="#spec" data-v="spec"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5 16.5 3.5l4 4-13 13z"/><path d="m8 12 1.8 1.8M11 9l2.6 2.6M14 6l1.8 1.8"/></svg>测试规范</a>
+  </nav>
+  <span class="data-chip" id="dataChip">数据加载中…</span>
+</header>
+
+<main>
+  <div id="warn"></div>
+
+  <!-- ===================== LADDER CENTER (v2.5 home) ===================== -->
+  <section class="view on" id="v-tier" aria-label="天梯榜">
+    <h1 class="sr">装机宅显示器天梯榜</h1>
+    <aside class="mpk" id="tierPick" aria-label="每月显示器推荐视频" hidden></aside>
+    <div id="tierBody"><div class="t3-sk" aria-hidden="true"><div class="sk-cmd"><i></i><i></i><i></i><i></i></div><div class="sk-row"></div><div class="sk-pod"><i></i><i></i><i></i></div></div><p class="sr" role="status">榜单加载中</p></div>
+  </section>
+
+  <!-- ===================== ARENA ===================== -->
+  <section class="view" id="v-arena" aria-label="斗蛐蛐 1v1 擂台">
+    <div class="sec-title">
+      <h1>1v1 斗蛐蛐</h1><span class="kicker">实测数据对线</span>
+      <p>全库任选两台，逐项实测对线 · 缺测显示「—」</p>
+    </div>
+    <div class="chips presets" id="presets"></div>
+    <div class="pk-scn" id="pkScn" role="group" aria-label="按哪个场景比"></div>
+
+    <div class="ring" id="ring">
+      <article class="fighter L bevel" id="fL"></article>
+      <div class="vs-col">
+        <div class="vs-top"><div class="vs-mark" aria-hidden="true">VS</div><div class="vs-lead" id="vsLead"></div></div>
+        <div class="sc-w"><span class="sc-l" id="vsRn">单项回合</span><div class="score" id="score"><span class="l num">0</span><span class="c">:</span><span class="r num">0</span></div>
+        <div class="vs-pips" id="vsPips" role="img"></div>
+        <button type="button" class="sc-go" id="scoreGo" data-jump="roundsSec">看明细 ↓</button></div>
+        <div class="vs-act"><button class="btn fight-btn" id="fightBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>开打！</button>
+        <button class="swap-btn" id="swapBtn" title="交换红蓝方"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>换边</button></div>
+      </div>
+      <article class="fighter R bevel" id="fR"></article>
+    </div>
+
+    <section class="vd-box bevel" id="verdict" aria-label="三句话客观结论"></section>
+
+    <nav class="pk-toc" id="pkToc" aria-label="1v1 分区导航">
+      <button type="button" data-jump="specpkSec">规格</button>
+      <button type="button" data-jump="objpkSec">六维</button>
+      <button type="button" data-jump="roundsSec">回合</button>
+      <button type="button" data-jump="hdrpk">HDR</button>
+      <button type="button" data-jump="vasim">侧看</button>
+      <button type="button" data-jump="odkit">响应</button>
+      <button type="button" data-jump="unicmp">均匀性</button>
+      <button type="button" data-jump="hwcmp">外观</button>
+      <button type="button" data-jump="tactics">曲线</button>
+    </nav>
+
+    <section class="specpk bevel" id="specpkSec" aria-label="规格对线">
+      <div class="battle-head"><h3>规格对线</h3>
+        <div class="bh-tools"><span class="mute bh-note">两边一样的标「=」 · 更好的一边加白框</span><button class="diff-toggle" data-diff="spec" aria-pressed="false"><i></i>只看差异</button></div></div>
+      <div id="specpk"></div>
+    </section>
+
+    <section class="objwrap bevel" id="objpkSec" aria-label="六维评分雷达">
+      <div class="battle-head"><h3>六维评分 · <em>红蓝叠加雷达</em></h3></div>
+      <div id="objpk"></div>
+    </section>
+
+    <section class="battle bevel" id="roundsSec">
+      <div class="battle-head">
+        <h3>回合战报</h3>
+        <div class="bh-tools"><span class="mute bh-note" id="roundsNote"></span><button class="diff-toggle" data-diff="rounds" aria-pressed="false"><i></i>只看差异</button><button class="chip" id="replayBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>重播</button></div>
+      </div>
+      <div class="rounds" id="rounds"></div>
+      <div class="ko" id="ko"><p class="mute">点击「开打！」开始对战</p></div>
+    </section>
+
+    <section class="hdrpk bevel" id="hdrpk" aria-label="HDR 效果实测对线"></section>
+
+    <section class="vasim-wrap" id="vasim" aria-label="可视角真 3D 仿真"></section>
+
+    <section class="odkit-wrap bevel no-tick" id="odkit" aria-label="响应时间与实拍 UFOtest"></section>
+
+    <section class="uni-wrap bevel no-tick" id="unicmp" aria-label="二维亮度计面均匀性"></section>
+
+    <section class="hw-wrap bevel no-tick" id="hwcmp" aria-label="外观与硬件对比"></section>
+
+    <section class="tactics" id="tactics">
+      <div class="panel sdr bevel" style="--tick:var(--yellow)">
+        <h4><span class="idx">01</span>SDR 亮度 · 各窗口面积</h4>
+        <div class="cond">日常 SDR 模式 · 100% = 全屏白 · 没测的窗口画虚框</div>
+        <div class="chart" id="sdrWin"></div>
+        <div class="legend" id="sdrLegend"></div>
+      </div>
+      <div class="panel apl bevel" style="--tick:var(--orange)">
+        <div class="panel-top">
+          <div><h4><span class="idx">02</span>HDR 亮场和层次</h4></div>
+          <div class="seg" id="hdrSeg"><button class="on" data-k="win">窗口柱</button><button data-k="apl">APL 曲线</button><button data-k="pqp">PQ 跟踪</button><button data-k="pqa">绝对 EOTF</button></div>
+        </div>
+        <div class="cond" id="aplCond">各自评分用的模式</div>
+        <div class="apl-sel" id="aplSel"></div>
+        <div class="chart" id="apl"></div>
+        <div class="legend" id="aplLegend"></div>
+      </div>
+      <div class="panel refl bevel" style="--tick:var(--magenta)">
+        <h4><span class="idx">03</span>反射率光谱 · 越低越抗反光</h4>
+        <div class="cond">400–700nm · 实线 = 全反射（SCI）· 虚线 = 漫反射（SCE）</div>
+        <div class="chart" id="refl"></div>
+        <div class="legend" id="reflLegend"></div>
+      </div>
+      <div class="panel lag bevel" style="--tick:var(--lime)">
+        <h4><span class="idx">04</span>输入延迟 · 越短越快</h4>
+        <div class="cond">从点下鼠标到画面变化的全部时间，条里分三段</div>
+        <div id="lagChart"></div>
+      </div>
+    </section>
+
+    <section class="share-cta bevel">
+      <div><b>生成 B 站战报卡片</b><p>一键生成 PK 战报海报，保存后直接发动态 / 评论区。</p></div>
+      <button class="btn" id="posterBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.6"/></svg>生成战报卡片</button>
+    </section>
+  </section>
+
+  <!-- ===================== QUIZ ===================== -->
+  <section class="view" id="v-quiz" aria-label="避坑选机">
+    <div class="sec-title">
+      <h1>避坑选机</h1><span class="kicker" id="quizKick"></span>
+      <p id="quizLead"></p>
+    </div>
+    <div id="quizBody"></div>
+  </section>
+
+  <!-- ===================== SPEC ===================== -->
+  <section class="view" id="v-spec" aria-label="测试规范">
+    <div class="sec-title">
+      <h1>测试规范</h1><span class="kicker">装机宅实验室</span>
+      <p>每台显示器怎么测、读数怎么变成分数、哪些还没测到，都写在这里。</p>
+    </div>
+    <div id="specBody"></div>
+  </section>
+
+  <footer class="footer">
+    <span>数据：<a class="brand-link" href="https://space.bilibili.com/941799" target="_blank" rel="noopener noreferrer">@野生的装机宅</a> 显示器实验室 · 策划制作：<a class="brand-link" href="https://space.bilibili.com/18518742" target="_blank" rel="noopener noreferrer">@机灵的兰尼</a> · <span id="footVer">—</span> · 空值显示「—」，不按 0 处理</span>
+    <a class="foot-how" href="#spec">测试规范</a>
+    <span>装机宅显示器天梯榜</span>
+  </footer>
+</main>
+
+<nav class="bnav" id="bnav" aria-label="主导航">
+  <a href="#tier" data-v="tier"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 5h16M4 10h12M4 15h8M4 20h5"/></svg>天梯榜</a>
+  <a href="#arena" data-v="arena"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20 15 9M9 4l11 11M14 3l7 7-3 3-7-7zM3 14l7 7"/></svg>1v1 斗蛐蛐</a>
+  <a href="#quiz" data-v="quiz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="3" width="8" height="14" rx="1.5" transform="rotate(8 17 10)"/></svg>避坑选机</a>
+  <a href="#spec" data-v="spec"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5 16.5 3.5l4 4-13 13z"/><path d="m8 12 1.8 1.8M11 9l2.6 2.6M14 6l1.8 1.8"/></svg>测试规范</a>
+</nav>
+
+<!-- picker -->
+<div class="modal picker" id="mPicker" role="dialog" aria-modal="true" aria-label="选择选手">
+  <div class="scrim" data-close></div>
+  <div class="sheet bevel" style="--tick:var(--cyan)">
+    <button class="x" data-close aria-label="关闭"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="pick-top">
+      <h3 id="pickTitle">选择选手</h3>
+      <label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="pickQ" placeholder="搜型号 / 品牌 / 面板…" autocomplete="off"><span class="sr">搜索</span></label>
+      <div class="pk-filters" id="pickFilter"></div>
+      <div class="pk-rec" id="pickRec" role="group" aria-label="最近浏览" hidden></div>
+    </div>
+    <div class="plist" id="pickList"></div>
+  </div>
+</div>
+
+<!-- dossier -->
+<div class="modal dossier" id="mDossier" role="dialog" aria-modal="true" aria-label="机型档案">
+  <div class="scrim" data-close></div>
+  <div class="sheet bevel no-tick" id="dossierSheet"></div>
+</div>
+
+<!-- method: 怎么算分 -->
+<div class="modal method-m" id="mMethod" role="dialog" aria-modal="true" aria-label="评分怎么算">
+  <div class="scrim" data-close></div>
+  <div class="sheet" id="methodSheet"></div>
+</div>
+
+<!-- poster -->
+<div class="modal poster" id="mPoster" role="dialog" aria-modal="true" aria-label="B站战报卡片">
+  <div class="scrim" data-close></div>
+  <div class="sheet bevel" style="--tick:var(--magenta)">
+    <button class="x" data-close aria-label="关闭"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="poster-wrap">
+      <canvas id="posterCanvas" width="1080" height="1440" aria-label="战报海报预览"></canvas>
+      <div class="poster-side">
+        <h3>B 站战报卡片</h3>
+        <p>外观图和数据都取自本站，生成后可直接保存 PNG。</p>
+        <div class="ratio-seg seg" id="posterRatio"><button class="on" data-k="34">3:4 动态</button><button data-k="169">16:9 封面</button></div>
+        <button class="btn" id="posterDl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16"/></svg>保存 PNG</button>
+        <p>配文（可复制）：</p>
+        <textarea id="posterCopy" readonly></textarea>
+        <button class="btn ghost sm" id="copyBtn">复制配文</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 对比篮：56px 单行 -->
+<aside class="dock" id="dock" aria-label="1v1 对比篮" aria-hidden="true" inert></aside>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- shared data (plain <script>, no fetch, no CDN) -->
+<script src="arena_vault.js?v=eb58bbe787"></script>
+<script src="data/monitors_all_summary.js?v=eb58bbe787"></script>
+<script src="data/monitors_sample_6.js?v=eb58bbe787"></script>
+<script src="data/media_manifest.js?v=eb58bbe787"></script>
+<script src="data/models_manifest.js?v=eb58bbe787"></script>
+<script src="data/objective_scores.js?v=eb58bbe787"></script>
+<script src="data/all_od_modes_full.js?v=eb58bbe787"></script>
+<script src="data/viewing_angle_sim.js?v=eb58bbe787"></script>
+<script src="data/va_optics_full.js?v=eb58bbe787"></script>
+<script src="data/ufotest_manifest.js?v=eb58bbe787"></script>
+<script src="data/surface_uniformity.js?v=eb58bbe787"></script>
+<!-- 424 台紧凑目录（含面板 / 刷新模式 / 样机别名）+ 评分 / 场景榜 / 评分配置 + 外观图清单 + 35 台真 3D GLB 索引；
+     单项榜、EOTF 曲线、反射率光谱 / SDR 窗口亮度三个数据包由 arena_single.js 按需加载 -->
+<script src="data/monitors_catalog_v33.js?v=eb58bbe787"></script>
+<script src="data/bilibili_videos_v38.js?v=eb58bbe787"></script>
+<script src="data/objective_scores_v33.js?v=eb58bbe787"></script>
+<script src="data/objective_ladders_v33.js?v=eb58bbe787"></script>
+<script src="data/scoring_config_v33.js?v=eb58bbe787"></script>
+<script src="data/scoring_explainer_v33.js?v=eb58bbe787"></script>
+<script src="data/exterior_media_v33.js?v=eb58bbe787"></script>
+<script src="data/models_3d_va_ready_v33.js?v=eb58bbe787"></script>
+<!-- local read-only derivations (fallbacks when the shared packs are absent) -->
+<script src="arena_supplement.js?v=eb58bbe787"></script>
+<script src="arena_rt_modes.js?v=eb58bbe787"></script>
+<!-- modules -->
+<script src="arena_terms.js?v=eb58bbe787"></script>
+<script src="arena_uniformity.js?v=eb58bbe787"></script>
+<script src="arena_odkit.js?v=eb58bbe787"></script>
+<script src="arena_tags.js?v=eb58bbe787"></script>
+<script src="arena_media.js?v=eb58bbe787"></script>
+<script src="arena_hdrmodes.js?v=eb58bbe787"></script>
+<script src="arena_hdr.js?v=eb58bbe787"></script>
+<script src="arena_explain.js?v=eb58bbe787"></script>
+<script src="arena_va_sim.js?v=eb58bbe787"></script>
+<script src="arena_v33.js?v=eb58bbe787"></script>
+<script src="arena_single.js?v=eb58bbe787"></script>
+<script src="arena.js?v=eb58bbe787"></script>
+</body>
+</html>
