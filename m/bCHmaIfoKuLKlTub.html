@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/bCHmaIfoKuLKlTub/57303550135296-v173961/"><script>window.__TOY_META__={"toy_id":57303550135296,"author_mid":0,"room":false};window.__TOY_SLUG__="bCHmaIfoKuLKlTub";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=57303550135296;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/bCHmaIfoKuLKlTub/57303550135296-v173961/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0d1a">
+  <title>魔法舞会｜HPMA 舞会纪念版</title>
+  <link rel="stylesheet" href="./style.ebef079a.css">
+  <link rel="stylesheet" href="./rank_scene.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body data-skin="yule-ball">
+
+  <!-- 待机音乐（单曲，开发者偏好；打开即尝试带声播放，详见 .scratch/dance-bg-music/spec.md） -->
+  <audio id="home-bgm" loop preload="auto" src="assets/ballroom-ambience.m4a"></audio>
+
+  <!-- ============ 纪念首页(HPMA Farewell,默认首屏) ============
+       单页结构按 farewell-website-spec.md §3:Header/Hero/Farewell/About/Footer。
+       文案/资产与 app.js HOME_CONFIG 同源(HTML 侧为 no-JS fallback);
+       CTA 写 hash(→ #/ballroom)由 hashchange 统一切屏;hero 图为
+       tools/prepare_farewell_hero.py 产物(来源见 assets/ASSET_CREDITS.md)。 -->
+  <div id="screen-home" class="screen">
+    <header class="home-header">
+      <div class="header-inner">
+        <div class="home-brand-group">
+          <a class="home-brand" href="#home" aria-label="HPMA Farewell 回到页首">
+            <span id="home-brand-title" class="brand-title">HPMA</span>
+            <span id="home-brand-sub" class="brand-sub">Farewell</span>
+          </a>
+          <button id="btn-music" class="home-music-btn" type="button"
+                  aria-label="播放背景音乐" aria-pressed="false">♪</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section id="home" class="hero-section" aria-label="纪念首页">
+        <picture id="hero-picture">
+          <source media="(max-width: 1023px)" srcset="assets/hero-ballroom-mobile.webp">
+          <img id="hero-img" src="assets/hero-ballroom-desktop.webp" fetchpriority="high"
+               alt="深紫色夜幕中的魔法舞厅：中央是一对正在共舞的巫师剪影，身后是被暖金色灯光照亮的高拱窗与远处的城堡。">
+        </picture>
+        <div class="hero-glow" aria-hidden="true"></div>
+        <svg class="hero-star s1" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/>
+        </svg>
+        <svg class="hero-star s2" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/>
+        </svg>
+        <div class="hero-copy">
+          <p id="hero-eyebrow" class="hero-eyebrow">A FAREWELL TO HPMA</p>
+          <h1 id="hero-title" class="hero-title">The music may fade, but the memories will remain.</h1>
+          <p id="hero-subtitle" class="hero-subtitle">纵使乐声渐远，我们仍会记得曾在此共舞的时光。</p>
+          <div class="hero-actions">
+            <button id="btn-enter-ballroom" class="btn-enter" type="button">重返舞会</button>
+            <a class="hero-aside" href="#farewell">写给 HPMA</a>
+          </div>
+        </div>
+      </section>
+
+      <section id="farewell" class="farewell-section" aria-label="告别信">
+        <div class="divider" aria-hidden="true">✦</div>
+        <div class="parchment">
+          <p class="parchment-line">感谢你曾与我们一同起舞，<br>在魔法世界里，留下独属于你的浪漫。</p>
+          <p class="parchment-sign">—— 致每一位曾在此起舞的人</p>
+          <svg class="parchment-seal" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z"/>
+          </svg>
+        </div>
+      </section>
+
+      <section id="about" class="about-section" aria-label="关于本项目">
+        <div class="divider" aria-hidden="true">✦</div>
+        <p class="about-lines">我们曾在这里相遇，<br>随着熟悉的旋律翩然起舞。<br>舞会终有散场之时，<br>但那些闪亮的瞬间，仍会留在心底。</p>
+        <p class="about-note">本项目由玩家自发制作，旨在纪念并复刻 HPMA 的舞会玩法。项目为非官方作品，与游戏官方运营方无关。</p>
+      </section>
+    </main>
+
+    <footer class="home-footer" aria-label="页脚">
+      <div class="divider" aria-hidden="true">✦</div>
+      <p class="footer-thanks">Thank you, HPMA ✦</p>
+      <p class="footer-cn">感谢这场相遇。</p>
+      <p class="footer-note">玩家自制的非官方纪念项目</p>
+
+      <!-- 玩家更新公示入口(spec §7.2–7.4 / 决策 5/7):默认 hidden,仅当包内
+           player-releases.json 有 toy 可见记录时由 app.js 显示。局部容器而非
+           全屏遮罩:不改 hash、不复用 #home/#farewell/#about、不阻断游戏。 -->
+      <div id="player-changelog-entry" class="footer-changelog hidden">
+        <p class="update-snippet">
+          <span id="player-changelog-date" class="update-date"></span>
+          <span id="player-changelog-text" class="update-text"></span>
+        </p>
+        <button id="btn-player-changelog" class="changelog-link" type="button"
+                aria-controls="player-changelog-panel" aria-expanded="false">更新记录</button>
+      </div>
+      <div id="player-changelog-panel" class="changelog-panel hidden" role="dialog"
+           aria-modal="false" aria-label="更新记录">
+        <div class="changelog-head">
+          <span class="changelog-title">更新记录</span>
+          <button id="btn-changelog-close" class="changelog-close" type="button"
+                  aria-label="关闭更新记录">关闭</button>
+        </div>
+        <div id="player-changelog-list" class="changelog-list"></div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ============ 选曲屏(全幅舞厅 + 滚轮选曲) ============
+       全幅舞厅背景 + 居中焦点滚轮;分类为静态分段 toggle,检索框紧随其下;
+       难度下拉展开时虚化背景;设置/纪念榜/档案/成就在左下;练习在开始起舞左侧。 -->
+  <div id="screen-select" class="screen hidden">
+    <div class="sel-veil" aria-hidden="true"></div>
+    <div class="stage-brand">
+      <h1 class="title-display">魔法舞会</h1>
+      <div class="brand-sub">沿着熟悉的旋律，再赴一场魔法舞会。</div>
+    </div>
+
+    <!-- 顶部正中:静态分段分类 + 检索。竖屏下移到宿主胶囊底边之下(见 CSS)。 -->
+    <div class="sel-top">
+      <div class="lib-tabs" role="tablist" aria-label="曲目分类">
+        <button id="tab-common" class="lib-tab tab-on" type="button" role="tab"
+                aria-selected="true" data-cat="common">常规舞曲</button>
+        <button id="tab-special" class="lib-tab" type="button" role="tab"
+                aria-selected="false" data-cat="special">特殊曲目</button>
+      </div>
+      <div class="search-row">
+        <input id="search-input" type="search" autocomplete="off"
+               placeholder="搜索曲名或曲目编号">
+      </div>
+    </div>
+
+    <!-- 滚轮选曲:滚动职责归 #wheel(scroll-snap),中心项即当前曲目 -->
+    <div class="wheel-wrap">
+      <div class="wheel-focus" aria-hidden="true"></div>
+      <div id="wheel" class="wheel" tabindex="0" role="listbox" aria-label="舞曲"></div>
+      <div id="empty-hint" class="wheel-empty hidden">
+        <p>没有匹配的曲目。</p>
+        <p id="empty-hint-sub" class="dim">试试搜索曲名或曲目编号，或切换至「特殊曲目」。</p>
+      </div>
+    </div>
+
+    <!-- 左下四枚入口:设置常驻,纪念榜/个人档案/成就由 rank_mount 注入 #rank-entry-slot -->
+    <div class="sel-icons">
+      <div id="rank-entry-slot"></div>
+      <button id="btn-settings" class="icon-btn" type="button" aria-label="设置" title="设置"
+              aria-haspopup="dialog" aria-controls="settings-drawer">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="1.6"
+                d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z"/>
+          <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"
+                d="M19.3 12a7.3 7.3 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.5 3h-4l-.4 2.5a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5a7.3 7.3 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2l.4 2.5h4l.4-2.5a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2Z"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- 右下 dock:难度下拉 / 练习 / 开始起舞(练习在开始起舞左侧) -->
+    <div class="sel-dock">
+      <button id="dd-trigger" class="dd-trigger" type="button" aria-haspopup="listbox"
+              aria-expanded="false" aria-controls="dd-panel" disabled>
+        <span class="dd-label">难度</span>
+        <span id="dd-stars" class="stars" aria-hidden="true"></span>
+        <span class="dd-caret" aria-hidden="true">▾</span>
+      </button>
+      <button id="btn-practice" class="btn-practice" type="button" disabled>练习</button>
+      <button id="btn-start-dance" class="btn-dance" type="button" disabled>开始起舞</button>
+    </div>
+
+    <div id="dd-backdrop" class="dd-backdrop hidden"></div>
+    <div id="dd-panel" class="dd-panel hidden" role="listbox" aria-label="难度"></div>
+
+    <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+    <div id="suggestions" class="suggestions hidden"></div>
+    <span id="sync-status" class="select-status dim hidden"></span>
+
+    <!-- 黑胶唱片式曲目介绍过渡(点击 / 1.5s 自动跳过,不阻塞判定) -->
+    <div id="intro" class="intro hidden" role="dialog" aria-label="曲目介绍">
+      <div class="intro-vinyl" aria-hidden="true">
+        <div class="vinyl-grooves"></div>
+        <div id="intro-cover" class="vinyl-cover"></div>
+        <div class="vinyl-hole"></div>
+      </div>
+      <div class="intro-info">
+        <div id="intro-cn" class="intro-cn"></div>
+        <div id="intro-en" class="intro-en"></div>
+        <div id="intro-stars" class="intro-stars"></div>
+        <div class="intro-tap">点击屏幕、按 Esc，或稍候片刻，即可进入舞会。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 游玩屏(横持) ============ -->
+  <div id="screen-play" class="screen hidden">
+    <canvas id="game"></canvas>
+
+    <div id="hud">
+      <div id="hud-top">
+        <button id="btn-pause" class="icon-btn" type="button" aria-label="暂停">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <rect x="6.5" y="5" width="3.6" height="14" rx="1" fill="currentColor"/>
+            <rect x="14" y="5" width="3.6" height="14" rx="1" fill="currentColor"/>
+          </svg>
+        </button>
+        <div id="hud-title"></div>
+        <div id="hud-score">0</div>
+      </div>
+      <div id="hud-combo" class="hidden">
+        <span id="combo-num">0</span>
+        <span id="combo-word">COMBO</span>
+      </div>
+      <div id="audio-badge" class="hidden"></div>
+    </div>
+
+    <!-- 竖屏旋转提示(桌面/非触屏专用:不阻塞,可继续;触屏设备改走下方阻断遮罩) -->
+    <div id="rotate-hint" class="hidden">
+      <svg viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">
+        <rect x="22" y="8" width="20" height="36" rx="4" fill="none"
+              stroke="currentColor" stroke-width="2.5"/>
+        <path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
+              d="M14 44a20 20 0 0 0 30 8"/>
+        <path fill="currentColor" d="M50 44l-8 2 6 6z"/>
+      </svg>
+      <p>横屏体验更佳</p>
+      <p class="dim">横屏可完整呈现舞池与谱面。</p>
+      <button id="btn-rotate-dismiss" type="button">保持竖屏继续</button>
+    </div>
+
+    <!-- 移动端竖屏阻断遮罩(spec §7.1):触屏设备 + 游玩屏 + 竖屏 →
+         阻断式引导,不把 1920×1080 舞台 / 1335×750 舞池压缩进竖屏(无「仍要继续」路径)。
+         文案/旋转图标(复用上方 rotate SVG + hint-bob 摆动)/「返回首页」;
+         桌面/非触屏维持上方非阻断 #rotate-hint。显隐与自动暂停状态机见 app.js。 -->
+    <div id="landscape-guard" class="hidden" role="dialog" aria-modal="true"
+         aria-label="请将设备横向放置，以继续游玩">
+      <svg viewBox="0 0 64 64" width="72" height="72" aria-hidden="true">
+        <rect x="22" y="8" width="20" height="36" rx="4" fill="none"
+              stroke="currentColor" stroke-width="2.5"/>
+        <path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"
+              d="M14 44a20 20 0 0 0 30 8"/>
+        <path fill="currentColor" d="M50 44l-8 2 6 6z"/>
+      </svg>
+      <p class="guard-title">请将设备横向放置，继续这支舞。</p>
+      <p class="guard-sub dim">本舞会采用横向舞台布局。请旋转设备，以完整呈现舞池与谱面。</p>
+      <button id="btn-guard-home" type="button">返回首页</button>
+    </div>
+
+    <div id="overlay" class="hidden">
+      <!-- 开局卡 -->
+      <div id="card-start" class="card hidden">
+        <h2 id="start-title" class="title-display"></h2>
+        <div id="start-meta" class="card-meta"></div>
+        <div id="start-best" class="best-line hidden"></div>
+        <div id="start-note" class="card-note hidden"></div>
+        <!-- 输入方式:默认触控;键盘按原作键色判定,不是位置映射 -->
+        <div class="input-mode-row" role="group" aria-label="输入方式">
+          <span class="input-mode-label">输入方式</span>
+          <span class="input-mode-buttons">
+            <button id="btn-input-touch" class="input-mode-btn" type="button" aria-pressed="true">触控</button>
+            <button id="btn-input-keyboard" class="input-mode-btn" type="button" aria-pressed="false">键盘</button>
+          </span>
+        </div>
+        <div class="cal-slot" data-cal></div>
+        <div class="card-actions">
+          <button id="btn-start" class="btn-primary" type="button">开始起舞</button>
+          <button id="btn-start-back" class="btn-ghost" type="button">返回选曲</button>
+        </div>
+        <div class="card-hint">选曲后自动播放开头 10 秒供辨识；音频偏移可即时校准。</div>
+        
+      </div>
+
+      <!-- 设置卡:选曲页入口直达,所有选项集中在此 -->
+      <div id="card-practice" class="card hidden">
+        <h2 id="practice-title" class="title-display">练习设置</h2>
+        <div class="card-meta">练习不计入成绩，不刷新最佳记录。</div>
+        <!-- 只读展示当前输入方式;切换只在开局卡,避免双源 -->
+        <div class="input-mode-row input-mode-readonly">
+          <span class="input-mode-label">当前输入方式（在开局卡切换）</span>
+          <span id="practice-input-mode-value">触控</span>
+        </div>
+        <label class="practice-range">
+          <span class="practice-range-label">练习区间（秒，谱面时间；留空=全曲）</span>
+          <span class="practice-range-inputs">
+            <input id="practice-start" type="number" min="0" step="0.1" inputmode="decimal" placeholder="全曲" aria-label="练习起点（秒，留空为全曲）">
+            <span class="practice-range-sep" aria-hidden="true">–</span>
+            <input id="practice-end" type="number" min="0" step="0.1" inputmode="decimal" placeholder="全曲" aria-label="练习终点（秒，留空为全曲）">
+          </span>
+        </label>
+        <div class="rate-row" role="group" aria-label="播放速率">
+          <span class="rate-row-label">播放速率（练习用，与谱面速度无关）</span>
+          <span class="rate-row-buttons">
+            <button id="btn-rate-075" class="rate-btn" type="button" aria-pressed="false">0.75×</button>
+            <button id="btn-rate-1" class="rate-btn" type="button" aria-pressed="true">1×</button>
+          </span>
+        </div>
+        <div class="auto-row">
+          <button id="btn-auto-perfect" class="auto-perfect-btn" type="button" aria-pressed="false">自动演示（不计成绩）</button>
+        </div>
+        <div class="cal-slot" data-cal></div>
+        <div class="card-actions">
+          <button id="btn-practice-start" class="btn-primary" type="button">开始练习</button>
+          <button id="btn-practice-back" class="btn-ghost" type="button">返回选曲</button>
+        </div>
+        <div class="card-hint">留空即全曲练习，到音频尾自然结束；填写区间则段尾回跳循环，需从暂停卡「退出练习」结束。全程不计入成绩。</div>
+      </div>
+
+      <!-- 暂停卡 -->
+      <div id="card-pause" class="card hidden">
+        <h2 id="pause-title" class="title-display">暂停</h2>
+        <div class="cal-slot" data-cal></div>
+        <div class="card-actions">
+          <button id="btn-resume" class="btn-primary" type="button">继续</button>
+          <button id="btn-restart" type="button">重新开始</button>
+          <button id="btn-exit" type="button">退出舞会</button>
+        </div>
+      </div>
+
+      <!-- 结算卡:分层顺序与 showResult 渲染顺序一致(评级→得分→计数→分型统计→当月变化→动作) -->
+      <div id="card-result" class="card hidden">
+        <div class="result-rating">
+          <div id="rate-letter" class="rate-letter">C</div>
+          <span id="rate-seal" class="rate-seal hidden">新纪录</span>
+          <h2 id="rate-title" class="rate-title"></h2>
+        </div>
+        <div class="result-score">
+          <span id="rate-score" class="rate-score">0</span>
+          <span id="rate-max" class="rate-max">/ 理论满分 0</span>
+          <div class="rate-bar-track"><div id="rate-bar" class="rate-bar"></div></div>
+          <div id="rate-sub" class="rate-sub"></div>
+        </div>
+        <div id="counts-grid" class="counts-grid"></div>
+        <div id="counts-breakdown" class="counts-breakdown hidden"></div>
+        <div id="result-stats" class="result-stats"></div>
+        <div id="result-delta" class="result-delta hidden">
+          <span id="result-delta-text" class="result-delta-text"></span>
+          <span id="result-delta-chip" class="result-delta-chip"></span>
+        </div>
+        <div class="card-actions">
+          <button id="btn-retry" class="btn-primary" type="button">再舞一次</button>
+          <button id="btn-back" class="btn-ghost" type="button">返回选曲</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 玩家可见榜单场景挂载点：与 screens 同级，由 rank_mount 注入 DOM -->
+  <div id="rank-scene-root"></div>
+
+  <!-- ============ 设置悬浮卡片 ============ -->
+  <div id="settings-drawer" class="modal-layer hidden" role="dialog" aria-modal="true"
+       aria-labelledby="settings-title">
+    <div class="modal-card settings-card">
+      <header class="modal-head">
+        <button id="btn-settings-close" class="modal-close" type="button"
+                aria-label="关闭" title="关闭">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                  d="M6 6 L18 18 M18 6 L6 18"/>
+          </svg>
+        </button>
+        <h2 id="settings-title" class="title-display">设置</h2>
+      </header>
+      <div class="settings-body">
+        <div class="set-row">
+          <span>音乐音量</span>
+          <button class="info-btn" type="button" aria-label="音乐音量说明"
+                  aria-expanded="false" aria-controls="tip-volume" aria-describedby="tip-volume">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                    d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M12 11v5 M12 7.5v.01"/>
+            </svg>
+          </button>
+          <span class="set-tip" id="tip-volume" role="tooltip">歌曲与待机音乐</span>
+          <label class="set-control">
+            <input id="volume-slider" aria-label="音乐音量" type="range" min="0" max="100" step="1" value="90">
+            <span id="volume-value" class="set-value">90%</span>
+          </label>
+        </div>
+        <div class="set-row">
+          <span>判定音效音量</span>
+          <button class="info-btn" type="button" aria-label="判定音效音量说明"
+                  aria-expanded="false" aria-controls="tip-sfx-volume" aria-describedby="tip-sfx-volume">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                    d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M12 11v5 M12 7.5v.01"/>
+            </svg>
+          </button>
+          <span class="set-tip" id="tip-sfx-volume" role="tooltip">仅判定打击音，两者互不影响</span>
+          <label class="set-control">
+            <input id="sfx-volume-slider" aria-label="判定音效音量" type="range" min="0" max="100" step="1" value="90">
+            <span id="sfx-volume-value" class="set-value">90%</span>
+          </label>
+        </div>
+        <div class="set-row">
+          <span>打击音</span>
+          <button class="info-btn" type="button" aria-label="打击音说明"
+                  aria-expanded="false" aria-controls="tip-sfx" aria-describedby="tip-sfx">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                    d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M12 11v5 M12 7.5v.01"/>
+            </svg>
+          </button>
+          <span class="set-tip" id="tip-sfx" role="tooltip">原版判定音；资源不可用时自动静音</span>
+          <label class="set-control">
+            <input id="sfx-switch" aria-label="打击音" type="checkbox" checked>
+          </label>
+        </div>
+        <div class="set-row">
+          <span>待机音乐</span>
+          <label class="set-control">
+            <input id="bgm-switch" aria-label="待机音乐" type="checkbox" checked>
+          </label>
+        </div>
+        <div class="set-row skin-row">
+          <span id="skin-label">界面皮肤</span>
+          <button class="info-btn" type="button" aria-label="界面皮肤说明"
+                  aria-expanded="false" aria-controls="tip-skin" aria-describedby="tip-skin">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                    d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M12 11v5 M12 7.5v.01"/>
+            </svg>
+          </button>
+          <span class="set-tip" id="tip-skin" role="tooltip">皮肤只改变界面外观，不影响判定与成绩</span>
+          <span class="skin-options" role="group" aria-labelledby="skin-label">
+            <button id="skin-yule-ball" class="skin-opt" type="button" aria-pressed="true"
+                    data-skin-choice="yule-ball">金辉舞会</button>
+            <button id="skin-night-gala" class="skin-opt" type="button" aria-pressed="false"
+                    data-skin-choice="night-gala">夜宴</button>
+          </span>
+        </div>
+        <div class="set-row stage-row">
+          <span id="stage-label">画面档位</span>
+          <button class="info-btn" type="button" aria-label="画面档位说明"
+                  aria-expanded="false" aria-controls="tip-stage" aria-describedby="tip-stage">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                    d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z M12 11v5 M12 7.5v.01"/>
+            </svg>
+          </button>
+          <span class="set-tip" id="tip-stage" role="tooltip">自动按设备选择；不影响判定与成绩</span>
+          <span class="stage-options" role="group" aria-labelledby="stage-label">
+            <button id="stage-auto" class="stage-opt" type="button" aria-pressed="true"
+                    data-stage-choice="auto">自动</button>
+            <button id="stage-p" class="stage-opt" type="button" aria-pressed="false"
+                    data-stage-choice="p">标准</button>
+            <button id="stage-m" class="stage-opt" type="button" aria-pressed="false"
+                    data-stage-choice="m">大画面</button>
+          </span>
+        </div>
+      </div>
+      <footer class="modal-foot">
+        <button id="btn-back-home" type="button">回到纪念首页</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- 工程诊断:调试坞根节点 + 容器状态节点(dev/实验包保留;正式包构建期整节点移除) -->
+  
+  
+
+  <script src="./toy_shim.js"></script>
+  <script src="./judgment.js"></script>
+  <script src="./audio.js"></script>
+  <script src="./sfx.js"></script>
+  <script src="./practice.js"></script>
+  <script src="./clock.js"></script>
+  <script src="./keyboard.js"></script>
+  <!-- SDK 占位(dev 空节点;toy 只注入 SDK 外链) -->
+  <script async src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+  <script src="./storage_scope.js"></script>
+  <!-- 周期规则:须先于 score_ledger.js 加载 -->
+  <script src="./cycle_policy.js"></script>
+  <script src="./score_ledger.js"></script>
+  <!-- 选曲建议难度纯函数:须先于 app.js 加载 -->
+  <script src="./song_difficulty_advisor.js"></script>
+  <script src="./icons.js"></script>
+  <!-- 场景层接口契约:须先于 app.js 加载 -->
+  <script src="./scene.js"></script>
+  <!-- dev-only 调试坞(右下角按钮 + modal 探针;正式 toy 通道构建期移除) -->
+  
+  <script src="./app.bc81fdc4.js"></script>
+  <script defer src="./score_util.js"></script>
+  <script defer src="./score_shards.js"></script>
+  <script defer src="./score_sync.js"></script>
+  <script defer src="./cycle_aggregator.js"></script>
+  <script defer src="./toy_cloud_storage.js"></script>
+  <script defer src="./toy_board_gateway.js"></script>
+  <script defer src="./board_publisher.js"></script>
+  <script defer src="./score_application_service.js"></script>
+  <script defer src="./score_boot.js"></script>
+  <script defer src="./rank_view_model.js"></script>
+  <script defer src="./rank_scene.js"></script>
+  <script defer src="./rank_mount.js"></script>
+</body>
+</html>
