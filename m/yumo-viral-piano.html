@@ -1,0 +1,777 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/yumo-viral-piano/69943479518208-v161007/"><script>window.__TOY_META__={"toy_id":69943479518208,"author_mid":0,"room":false};window.__TOY_SLUG__="yumo-viral-piano";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=69943479518208;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/yumo-viral-piano/69943479518208-v161007/index.html");}</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="./piano-stage.webp" />
+  <title>热歌秒弹琴 · 40首爆款钢琴巡演</title>
+  <link rel="stylesheet" href="./styles.css" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="brand-wrap">
+        <button class="song-pill" id="btn-song-pill" type="button" aria-label="工坊曲库">
+          <svg class="chip-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span class="song-pill-text" id="ui-song-name">跳楼机 · 高燃副歌</span>
+        </button>
+      </div>
+      <div class="top-metrics">
+        <button class="daily-chip" id="btn-daily" type="button">今日同曲</button>
+        <span class="acc-badge" id="ui-acc">100.0%</span>
+        <button class="icon-btn" id="btn-mute" type="button" aria-label="静音开关">
+          <svg id="icon-sound-on" class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg id="icon-sound-off" class="icon-svg is-hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="control-strip">
+      <button class="chip-btn is-primary" id="btn-shuffle" type="button">切歌</button>
+      <button class="chip-btn" id="btn-songbook" type="button">工坊<span class="tab-dot is-hidden" id="dot-songbook"></span></button>
+      <button class="chip-btn is-active" id="btn-guide" type="button">导唱</button>
+      <button class="chip-btn" id="btn-loop" type="button">循环</button>
+      <button class="chip-btn is-blue" id="btn-mode" type="button">节奏</button>
+      <button class="chip-btn" id="btn-speed" type="button">1.0x</button>
+      <button class="chip-btn" id="btn-timbre" type="button">钢琴</button>
+    </div>
+
+    <main class="stage-container">
+      <div class="stage-frame" id="stage-frame">
+        <canvas id="piano-canvas"></canvas>
+        <div class="loop-toast" id="ui-loop-toast"></div>
+
+        <!-- Live 1v1 Online Duel & Remote Challenge Battle HUD -->
+        <div class="duel-hud is-hidden" id="ui-duel-hud">
+          <div class="duel-side is-me">
+            <span class="duel-name" id="duel-me-name">我方</span>
+            <span class="duel-stat" id="duel-me-stat">100.0% · 0连</span>
+          </div>
+          <div class="duel-center">
+            <div class="duel-badge" id="duel-delta">势均力敌</div>
+            <div class="duel-bar-track">
+              <div class="duel-bar-me" id="duel-bar-me"></div>
+              <div class="duel-bar-op" id="duel-bar-op"></div>
+            </div>
+          </div>
+          <div class="duel-side is-op">
+            <span class="duel-name" id="duel-op-name">对手</span>
+            <span class="duel-stat" id="duel-op-stat">100.0% · 0连</span>
+          </div>
+          <div class="duel-emote-pop is-hidden" id="duel-emote-pop"></div>
+        </div>
+
+        <div class="ready-overlay" id="ui-ready">
+          <div class="ready-meta-row">
+            <span class="ready-rank-pill" id="ui-rank-pill">琴房新秀 · 0/360★</span>
+            <span class="ready-coin-pill" id="ui-coin-pill">音符 60</span>
+          </div>
+          <div class="ready-tag" id="ui-ready-tag">今日全网同曲 · Lv.2 进阶</div>
+          <div class="ready-title" id="ui-ready-title">跳楼机 · 高燃副歌</div>
+          <div class="ready-vibe" id="ui-ready-vibe">全网刷屏现象级热歌，长条按住体验起伏拉满！</div>
+          <div class="daily-hook-bar" id="ui-daily-hook">今日同曲：未破（+90音符）· 连签 0 天 · 3天+180 / 7天+420宝箱</div>
+          <div class="champion-hook-bar is-hidden" id="ui-champion-bar"></div>
+          <div class="ready-actions">
+            <button class="btn-gold" id="btn-start" type="button">开始 3秒带入弹奏</button>
+            <div class="ready-sub-actions">
+              <button class="btn-ghost" id="btn-preview" type="button">试听</button>
+              <button class="btn-ghost" id="btn-medley" type="button">串烧</button>
+              <button class="btn-duel-entry" id="btn-duel" type="button">1v1斗琴</button>
+              <button class="btn-ghost" id="btn-ready-shuffle" type="button">换首</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 3-Tab Concert Studio Modal (40 Songs & Medley / 5 Timbres & 4 Stages / 20 Bounties) -->
+    <div class="modal-mask is-hidden" id="modal-songbook" role="dialog" aria-modal="true">
+      <div class="songbook-panel">
+        <div class="sb-header">
+          <div class="sb-head-col">
+            <span class="sb-title" id="sb-title">殿堂琴房 · 40首热歌工坊</span>
+            <span class="sb-sub" id="sb-sub">琴房新秀 · 0/360★ · 音符 60</span>
+          </div>
+          <button class="sb-close" id="btn-sb-close" type="button">关闭</button>
+        </div>
+        <div class="sb-tabs">
+          <button class="sb-tab is-active" id="tab-sb-songs" type="button">40首曲库</button>
+          <button class="sb-tab" id="tab-sb-studio" type="button">音色与舞台</button>
+          <button class="sb-tab" id="tab-sb-bounties" type="button">20项悬赏<span class="tab-dot is-hidden" id="dot-tab-bounties"></span></button>
+        </div>
+        <div class="sb-toast is-hidden" id="sb-toast"></div>
+        <div class="sb-progress" id="sb-progress"></div>
+        <div class="sb-chart-row" id="sb-chart-row"></div>
+        <div class="sb-cats" id="sb-cats"></div>
+        <div class="sb-list" id="sb-list"></div>
+      </div>
+    </div>
+
+    <!-- Concert Ticket Result Modal -->
+    <div class="modal-mask is-hidden" id="modal-result" role="dialog" aria-modal="true">
+      <div class="receipt-card">
+        <div class="rc-series" id="rc-series">墨羽 · 音乐殿堂</div>
+        <div class="rc-top">
+          <div>
+            <div class="rc-title" id="rc-title">钢琴演奏成绩单</div>
+            <div class="rc-sub" id="rc-sub">墨羽音乐实验室 · 真实长按延音判定</div>
+          </div>
+          <div class="rc-stamp is-gold" id="rc-stamp">钢琴战神</div>
+        </div>
+        <div class="rc-hero">
+          <div class="rc-song" id="rc-song">跳楼机 · 高燃副歌</div>
+          <div class="rc-rank" id="rc-rank">S+</div>
+        </div>
+        <div class="rc-beat" id="rc-beat">手速节奏击败约 96% 玩家</div>
+        <div class="rc-champion-gap is-hidden" id="rc-champion-gap"></div>
+        <div class="rc-duel-box is-hidden" id="rc-duel-box"></div>
+        <div class="rc-coins-banner is-hidden" id="rc-coins-banner"></div>
+        <div class="rc-breakdown" id="rc-breakdown"></div>
+        <div class="rc-stats-wrap">
+          <div class="rc-row">
+            <div class="rc-stat">
+              <div class="rc-stat-k" id="rc-k-acc">演奏准确度</div>
+              <div class="rc-stat-v" id="rc-v-acc">98.6%</div>
+            </div>
+            <div class="rc-stat">
+              <div class="rc-stat-k" id="rc-k-perf">完美落键</div>
+              <div class="rc-stat-v" id="rc-v-perf">32 / 36</div>
+            </div>
+          </div>
+          <div class="rc-row">
+            <div class="rc-stat">
+              <div class="rc-stat-k" id="rc-k-combo">最高连击</div>
+              <div class="rc-stat-v" id="rc-v-combo">28</div>
+            </div>
+            <div class="rc-stat">
+              <div class="rc-stat-k" id="rc-k-mode">演奏模式</div>
+              <div class="rc-stat-v" id="rc-v-mode">节奏 1.0x</div>
+            </div>
+          </div>
+        </div>
+        <div class="rc-verdict" id="rc-verdict"></div>
+        <div class="rc-dare" id="rc-dare"></div>
+        <div class="rc-code-box is-hidden" id="rc-code-box"></div>
+        <div class="share-text-box is-hidden" id="share-text-box"></div>
+        <div class="rc-duel-actions is-hidden" id="rc-duel-actions">
+          <button class="rc-btn-rematch" id="btn-rc-rematch" type="button">再来一局斗琴</button>
+          <button class="rc-btn-emote" data-duel-emote="clap" type="button">稳了</button>
+          <button class="rc-btn-emote" data-duel-emote="fire" type="button">神手速</button>
+          <button class="rc-btn-emote" data-duel-emote="gg" type="button">敬佩</button>
+        </div>
+        <div class="rc-extra-actions">
+          <button class="rc-btn-share" id="btn-rc-share" type="button">晒战绩海报</button>
+          <button class="rc-btn-save" id="btn-rc-save" type="button">存图</button>
+          <button class="rc-btn-rank is-hidden" id="btn-rc-rank" type="button">周榜</button>
+          <button class="rc-btn-reward is-hidden" id="btn-rc-reward" type="button">赞赏</button>
+        </div>
+        <div class="rc-xhs-row is-hidden" id="rc-xhs-row">
+          <button class="rc-btn-comment" id="btn-rc-comment" type="button">带图评论盖楼</button>
+          <button class="rc-btn-note" id="btn-rc-note" type="button">发战绩挑战笔记</button>
+        </div>
+        <div class="rc-actions">
+          <button class="rc-btn-dark" id="btn-rc-replay" type="button">再练一遍</button>
+          <button class="rc-btn-studio" id="btn-rc-studio" type="button">工坊<span class="tab-dot is-hidden" id="dot-rc-studio"></span></button>
+          <button class="rc-btn-warm" id="btn-rc-random" type="button">随机下一首</button>
+        </div>
+        <div class="rc-follow-tip is-hidden" id="rc-follow-tip">喜欢新歌单可点右上角「···」关注作者</div>
+      </div>
+    </div>
+
+    <!-- Online 1v1 Piano Duel & Zero-Code Cross-City Track Duel Modal -->
+    <div class="modal-mask is-hidden" id="modal-duel" role="dialog" aria-modal="true">
+      <div class="songbook-panel duel-panel">
+        <div class="sb-header">
+          <div class="sb-head-col">
+            <span class="sb-title" id="duel-modal-title">音乐殿堂 · 双人斗琴擂台</span>
+            <span class="sb-sub" id="duel-modal-sub">在线实时对飙 · UTC+8 全服同曲号打擂</span>
+          </div>
+          <button class="sb-close" id="btn-duel-close" type="button">关闭</button>
+        </div>
+        <div class="sb-tabs" id="duel-tabs">
+          <button class="sb-tab is-active" id="tab-duel-live" type="button">在线1v1斗琴</button>
+          <button class="sb-tab" id="tab-duel-code" type="button">同曲号打擂</button>
+        </div>
+
+        <!-- Tier 1: Real-time Online 1v1 Duel Panel (Web & Live Host) -->
+        <div class="duel-body" id="panel-duel-live">
+          <div class="duel-status" id="duel-status">随机秒匹在线琴手或建房约战，2.5秒超时自动补位</div>
+          <div class="duel-quick-row" id="duel-entry-row">
+            <button class="duel-btn-gold" id="btn-duel-quick" type="button">随机秒匹</button>
+            <button class="duel-btn-dark" id="btn-duel-create" type="button">建房约战</button>
+            <button class="duel-btn-dark" id="btn-duel-join-mode" type="button">输房号进房</button>
+          </div>
+          <div class="duel-quick-row is-hidden" id="duel-matching-row">
+            <button class="duel-btn-dark" id="btn-duel-cancel-match" type="button">取消匹配</button>
+          </div>
+
+          <div class="duel-room-box is-hidden" id="duel-room-box">
+            <div class="duel-room-head">
+              <span class="duel-room-label" id="duel-room-label">房间号</span>
+              <span class="duel-room-code" id="duel-room-code">----</span>
+            </div>
+            <div class="duel-players" id="duel-players">等待对手进房...</div>
+            <div class="duel-invite-box" id="duel-invite-text"></div>
+            <div class="duel-song-picker" id="duel-host-picker">
+              <button class="duel-pick-btn" id="btn-duel-song-prev" type="button">◀</button>
+              <span class="duel-song-label" id="duel-song-label">跳楼机 · 高燃副歌</span>
+              <button class="duel-pick-btn" id="btn-duel-song-next" type="button">▶</button>
+              <button class="duel-pick-btn is-spd" id="btn-duel-speed" type="button">1.0x</button>
+            </div>
+            <div class="duel-room-btns">
+              <button class="duel-btn-gold" id="btn-duel-go" type="button">同步倒数开弹</button>
+              <button class="duel-btn-dark" id="btn-duel-invite-share" type="button">邀好友</button>
+              <button class="duel-btn-dark" id="btn-duel-leave" type="button">退房</button>
+            </div>
+            <div class="duel-emote-row">
+              <button class="duel-emote-btn" data-duel-emote="clap" type="button">稳了</button>
+              <button class="duel-emote-btn" data-duel-emote="fire" type="button">神手速</button>
+              <button class="duel-emote-btn" data-duel-emote="taunt" type="button">来战</button>
+              <button class="duel-emote-btn" data-duel-emote="gg" type="button">敬佩</button>
+            </div>
+          </div>
+
+          <div class="duel-pad-wrap is-hidden" id="duel-room-pad-wrap">
+            <div class="duel-slots" id="duel-room-slots">_ _ _ _</div>
+            <div class="duel-keypad" id="duel-room-keypad"></div>
+            <div class="duel-pad-ops">
+              <button class="duel-op-btn" id="btn-room-bksp" type="button">退格</button>
+              <button class="duel-op-btn" id="btn-room-clear" type="button">清空</button>
+              <button class="duel-btn-gold" id="btn-room-confirm" type="button">进房斗琴</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tier 3: Zero-Code UTC+8 Daily Song & Fixed Track Number Asynchronous PK -->
+        <div class="duel-body is-hidden" id="panel-duel-code">
+          <div class="duel-my-code-box" id="duel-my-code-box">零口令全服同步：每日按北京时间自动同曲，或报固定曲号 #01–#40 与好友异地同曲比拼</div>
+          <div class="duel-quick-row">
+            <button class="duel-btn-gold" id="btn-track-daily" type="button">今日全服同曲打擂</button>
+          </div>
+          <div class="duel-song-picker" id="duel-track-picker">
+            <button class="duel-pick-btn" id="btn-track-prev" type="button">◀</button>
+            <span class="duel-song-label" id="duel-track-label">#01 跳楼机 · 高燃副歌</span>
+            <button class="duel-pick-btn" id="btn-track-next" type="button">▶</button>
+            <button class="duel-pick-btn is-spd" id="btn-track-speed" type="button">1.0x</button>
+          </div>
+          <div class="duel-code-preview is-valid" id="duel-code-preview">对手标杆：全服殿堂琴手 · 选定曲号即刻同曲对飙</div>
+          <div class="duel-pad-ops">
+            <button class="duel-btn-gold" id="btn-code-go" type="button">锁定该曲号开弹PK</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- XHS Weekly Leaderboard Modal -->
+    <div class="modal-mask is-hidden" id="modal-rank" role="dialog" aria-modal="true">
+      <div class="songbook-panel rank-panel">
+        <div class="sb-header">
+          <span class="sb-title" id="rank-title">热歌秒弹琴 · 本周乐神榜</span>
+          <button class="sb-close" id="btn-rank-close" type="button">关闭</button>
+        </div>
+        <div class="rank-mine" id="rank-mine">我的名次：加载中...</div>
+        <div class="rank-list" id="rank-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+  <script src="./xhs-bridge.js"></script>
+  <script src="./online-arena.js"></script>
+  <script src="./bili-growth.js"></script>
+  <script src="./locale.js"></script>
+  <script src="./songs.js"></script>
+  <script src="./songs-extra.js"></script>
+  <script src="./sfx.js"></script>
+  <script src="./engine.js"></script>
+</body>
+</html>
