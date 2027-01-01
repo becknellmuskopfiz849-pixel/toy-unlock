@@ -1,0 +1,1371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/insomnia/62228351154176-v158290/"><script>window.__TOY_META__={"toy_id":62228351154176,"author_mid":0,"room":false};window.__TOY_SLUG__="insomnia";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=62228351154176;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/insomnia/62228351154176-v158290/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>失眠 · 联机恐怖解谜</title>
+<script>
+/* 旧手机内核（安卓 WebView Chrome 92 以前）没有 .at() / Object.hasOwn：补上，不然搭场景时出错，卡在“正在进入” */
+(function () {
+  function at(i) { i = Math.trunc(i) || 0; if (i < 0) i += this.length; return i < 0 || i >= this.length ? undefined : this[i]; }
+  function def(o, k, v) { if (o && !o[k]) Object.defineProperty(o, k, { value: v, writable: true, configurable: true }); }
+  def(Array.prototype, 'at', at); def(String.prototype, 'at', at);
+  if (typeof Int8Array !== 'undefined') def(Object.getPrototypeOf(Int8Array.prototype), 'at', at);
+  def(Object, 'hasOwn', function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); });
+  /* 画圆角方框（Chrome 99 / iOS 16 以前没有）：门牌、贴图上用到，没有它进房间搭场景时出错 */
+  function rr(x, y, w, h, r) {
+    if (r && typeof r === 'object') r = r.length ? r[0] : r;
+    if (r && typeof r === 'object') r = r.x || 0;
+    r = Math.max(0, Math.min(+r || 0, Math.abs(w) / 2, Math.abs(h) / 2));
+    this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r);
+    this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+  }
+  if (window.CanvasRenderingContext2D) def(CanvasRenderingContext2D.prototype, 'roundRect', rr);
+  if (window.OffscreenCanvasRenderingContext2D) def(OffscreenCanvasRenderingContext2D.prototype, 'roundRect', rr);
+  if (window.Path2D) def(Path2D.prototype, 'roundRect', rr);
+  /* 弹窗（iOS 15.4 以前、很老的安卓没有 <dialog> 弹窗功能）：自己补一个最简单的——显示在屏幕正中、后面盖一层暗色，Esc 关掉。
+     没有这个，第一次进来要同意的“用户协议”弹不出来，整个游戏进不去 */
+  var D = window.HTMLDialogElement;
+  if (!(D && D.prototype.showModal)) {
+    var P = (D || window.HTMLUnknownElement || HTMLElement).prototype, st = document.createElement('style');
+    st.textContent = 'dialog:not([open]){display:none!important}dialog[open]{display:block;position:fixed;top:50%;left:50%;-webkit-transform:translate(-50%,-50%);transform:translate(-50%,-50%);margin:0;z-index:2147483001;max-width:calc(100% - 16px);max-height:calc(100% - 16px);overflow:auto;box-sizing:border-box}'
+      + '.sh-dlg-back{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(5,5,5,.8);z-index:2147483000}';
+    document.head.appendChild(st);
+    var stack = [];
+    var show = function () {
+      if (this.hasAttribute('open')) return;
+      var b = document.createElement('div'); b.className = 'sh-dlg-back';
+      this.parentNode.insertBefore(b, this); this._shBack = b; this.setAttribute('open', ''); stack.push(this);
+      var f = this.querySelector('[autofocus],button,input,select,textarea'); try { f && f.focus(); } catch (e) { }
+    };
+    var close = function (v) {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open'); if (v !== undefined) this.returnValue = v;
+      if (this._shBack && this._shBack.parentNode) this._shBack.parentNode.removeChild(this._shBack); this._shBack = null;
+      var i = stack.indexOf(this); if (i >= 0) stack.splice(i, 1);
+      var e; try { e = new Event('close'); } catch (x) { e = document.createEvent('Event'); e.initEvent('close', false, false); }
+      this.dispatchEvent(e);
+    };
+    Object.defineProperty(P, 'showModal', { value: function () { if (this.localName === 'dialog') return show.call(this); }, writable: true, configurable: true });
+    Object.defineProperty(P, 'show', { value: function () { if (this.localName === 'dialog') return show.call(this); }, writable: true, configurable: true });
+    Object.defineProperty(P, 'close', { value: function (v) { if (this.localName === 'dialog') return close.call(this, v); }, writable: true, configurable: true });
+    if (!('open' in P)) Object.defineProperty(P, 'open', { get: function () { return this.hasAttribute('open'); }, set: function (v) { if (v) this.setAttribute('open', ''); else this.removeAttribute('open'); }, configurable: true });
+    addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || !stack.length) return;
+      var d = stack[stack.length - 1], c; try { c = new Event('cancel', { cancelable: true }); } catch (x) { c = document.createEvent('Event'); c.initEvent('cancel', false, true); }
+      if (d.dispatchEvent(c)) d.close();
+    }, true);
+  }
+})();
+/* 出错/卡住时把原因悄悄报给服务器（只有出错信息和浏览器内核版本，不含个人信息），方便排查 */
+(function () {
+  var n = 0;
+  window.__shReport = function (kind, msg) {
+    try {
+      if (n++ >= 4) return;
+      var own = /(^|\.)automods\.cn$|^localhost$|^127\.0\.0\.1$/.test(location.hostname);
+      var url = own ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + location.pathname.replace(/[^/]*$/, '') + 'ws' : 'wss://automods.cn/horror/ws';
+      var ua = (navigator.userAgent.match(/(Chrome|ArkWeb|OS|Version|BiliApp|MicroMessenger)[ \/][\d._]+/g) || []).join(',');
+      var mdl = navigator.userAgent.match(/model\/([^ ;)]+)/); ua += (mdl ? ',model/' + mdl[1] : '') + ',dpr=' + (window.devicePixelRatio || 1) + ',scr=' + screen.width + 'x' + screen.height;   /* 设备型号、像素密度、屏幕大小：查“某款平板进不去”用 */
+      var w = new WebSocket(url + '?cerr=' + encodeURIComponent((kind + '|' + String(msg).slice(0, 300) + '|' + ua).slice(0, 600)));
+      w.onopen = function () { w.close(); }; w.onerror = function () { };
+    } catch (e) { }
+  };
+  /* 实在打不开时，盖一层字告诉玩家怎么办（不然就一直卡着） */
+  window.__shFatal = function (msg) {
+    var show = function () {
+      if (document.getElementById('shFatal')) return;
+      var d = document.createElement('div'); d.id = 'shFatal';
+      d.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:2147483647;background:#0b0908;color:#efe4d6;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font:16px/1.8 sans-serif;text-align:center;white-space:pre-line';
+      d.textContent = msg; document.body.appendChild(d);
+    };
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show);
+  };
+  addEventListener('error', function (e) {
+    if (!e || !e.message) return;
+    window.__shReport('err', e.message + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno);
+    if (/SyntaxError|Unexpected (reserved word|token|identifier)/.test(e.message) && /\.js$/.test(String(e.filename || '')))
+      window.__shFatal('你的手机浏览器内核太旧，游戏打不开。\n请把 B站 App 更新到最新版；还不行的话，在应用商店里搜「WebView」更新一下，或者升级手机系统。');
+  });
+  addEventListener('unhandledrejection', function (e) { var r = e && e.reason; window.__shReport('rej', r && (r.stack || r.message) || r); });
+  /* 手机判断（游戏里也用这个）：有的手机内核不报“粗指针”，再看触点数和系统 */
+  var ua = navigator.userAgent, mtp = navigator.maxTouchPoints || 0, uad = navigator.userAgentData, plat = (uad && uad.platform) || '';
+  window.__shTouch = (matchMedia('(pointer: coarse)').matches && 'ontouchstart' in window)
+    || (mtp > 0 && !matchMedia('(any-pointer: fine)').matches)
+    /* 安卓、鸿蒙、苹果的手机和平板：系统对了就算，不再看触点数（12-13：有的安卓平板 B站 HD 版内核报 0 个触点、或者接了手写笔报“细指针”，结果显示成电脑键位） */
+    || /Android|iPhone|iPad|iPod|HarmonyOS|OpenHarmony|mobi_app\/(android|iphone|ipad|harmony)/i.test(ua)
+    || /Android|HarmonyOS/i.test(plat)   /* 平板浏览器开了“电脑版网页”，网址头里装成电脑，这里还是报真系统 */
+    || (mtp > 0 && /Mobile|Tablet|X11; Linux/i.test(ua))   /* “电脑版网页”装成的 Linux 电脑，但有触屏 */
+    || (mtp > 1 && /Macintosh/.test(ua));   /* iPad 的 Safari 默认装成苹果电脑（Macintosh），但苹果电脑没有触屏 */
+})();
+</script>
+<script>
+/* 手机强制横屏：手机竖着拿时，这一页只当“外壳”，里面套一层同样的页面，把它整个转 90 度横着放。
+   里面那层看到的就是一块横屏，界面、按键、视角都和真横屏一样；手机真横过来（开了自动旋转）就不转。电脑不受影响。 */
+(function () {
+  var inner = false;
+  try { inner = window.parent !== window && !!window.parent.__shWrap; } catch (e) { }
+  if (inner) {
+    window.__shInner = true; document.documentElement.className += ' sh-inner';
+    var rs = history.replaceState;   /* 里面改网址（房间号）时，外壳的网址跟着改，刷新、复制链接都对 */
+    history.replaceState = function (s, t, u) { rs.apply(history, arguments); try { if (u != null) parent.history.replaceState(s, t, u); } catch (e) { } };
+    return;
+  }
+  var touch = /[?&]touch(=|&|$)/.test(location.search) || window.__shTouch;
+  if (!touch) return;
+  window.__shWrap = true; document.documentElement.className += ' sh-wrap';
+  /* B站 App 里，顶上有胶囊按钮、作者头像条，横屏时一边还有摄像头开孔：B站 告诉我们四边各被挡住多少（window.__shSafe，见 toy-bridge.js）。
+     游戏画面照样铺满整个屏幕（不留黑边），只把界面上的字和按钮挪进没被挡住的那块：
+     把四边要让开多少写成里面那层页面的 --sa-t / --sa-r / --sa-b / --sa-l，界面层（#hud、#touchUI）按这个往里缩。
+     竖着拿、游戏转了 90 度时，屏幕的上边是游戏的左边，所以要换一下方向 */
+  var probe = null;
+  function envInsets() {   /* 系统自己报的刘海、开孔（有的手机 B站 不报，系统报） */
+    try {
+      if (!probe) { probe = document.createElement('div'); probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)'; document.body.appendChild(probe); }
+      var c = getComputedStyle(probe);
+      return [parseFloat(c.paddingTop) || 0, parseFloat(c.paddingRight) || 0, parseFloat(c.paddingBottom) || 0, parseFloat(c.paddingLeft) || 0];
+    } catch (e) { return [0, 0, 0, 0]; }
+  }
+  function lay(f) {
+    var sa = window.__shSafe || {}, num = function (v) { v = +v; return v > 0 && v < 400 ? v : 0; }, e = envInsets();
+    var st = Math.max(num(sa.top), e[0]), sr = Math.max(num(sa.right), e[1]), sb = Math.max(num(sa.bottom), e[2]), sl = Math.max(num(sa.left), e[3]);
+    var w = window.innerWidth, h = window.innerHeight, s = f.style, ins;
+    s.left = '0px'; s.top = '0px';
+    if (h > w) { s.width = h + 'px'; s.height = w + 'px'; s.transform = 'translate(' + w + 'px,0px) rotate(90deg)'; ins = [sr, sb, sl, st]; }
+    else { s.width = w + 'px'; s.height = h + 'px'; s.transform = 'none'; ins = [st, sr, sb, sl]; }
+    try {
+      var de = f.contentDocument && f.contentDocument.documentElement, k = ['--sa-t', '--sa-r', '--sa-b', '--sa-l'];
+      if (de) for (var i = 0; i < 4; i++) de.style.setProperty(k[i], ins[i] + 'px');
+    } catch (x) { }
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    var f = document.createElement('iframe');
+    f.id = 'shFrame'; f.src = location.href; f.setAttribute('allowfullscreen', '');
+    f.allow = 'fullscreen; autoplay; screen-wake-lock; clipboard-write';
+    document.body.appendChild(f); lay(f);
+    var re = function () { lay(f); };
+    window.__shRelay = re;
+    addEventListener('resize', re);
+    addEventListener('orientationchange', function () { re(); setTimeout(re, 150); setTimeout(re, 500); });
+    f.addEventListener('load', function () { re(); try { f.contentWindow.focus(); } catch (e) { } });
+    try { f.contentWindow.addEventListener('DOMContentLoaded', re); } catch (e) { }
+  });
+})();
+</script>
+<style>
+  html.sh-wrap body > :not(#shFrame) { display:none !important; }
+  #shFrame { position:fixed; left:0; top:0; border:0; margin:0; padding:0; transform-origin:0 0; z-index:2147483647; background:#000; display:block; }
+  html.sh-inner #rotateHint { display:none !important; }
+</style>
+<link rel="preload" href="./fonts/ma-shan-zheng-ui.woff" as="font" type="font/woff" crossorigin>
+<style>
+  /* 马善政毛笔体（OFL），只截了界面上用到的几十个字（含“失眠”），14KB */
+  @font-face { font-family:"House Brush"; src:url("./fonts/ma-shan-zheng-ui.woff") format("woff"); font-weight:400; font-display:swap; }
+  :root {
+    --ui-face:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
+    --print-face:"FangSong","STFangsong","Songti SC","SimSun",serif;
+    --title-face:"House Brush","KaiTi","STKaiti",var(--print-face);
+    --digits:"Courier New",monospace;
+    --fg:#e3d7bb; --dim:#b5ab95; --alert:#f38871; --ochre:#cfab76; --safe:#b9c5af;
+    --rule:#c6af822e; --wash:#d1b99014; --panel:#151413fa;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#000; color:var(--fg); font-family:var(--ui-face); overflow:hidden; user-select:none; }
+  #view { position:fixed; inset:0; }
+  canvas#gl { display:block; width:100%; height:100%; }
+  .screen { position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:20;
+    background: radial-gradient(ellipse at center, rgba(40,4,4,.55) 0%, rgba(0,0,0,.96) 70%); }
+  .screen.on { display:flex; }
+  .card { width:min(460px,92vw); background:var(--panel); padding:26px 26px 22px; max-height:96vh; overflow:auto; }
+  label { display:block; font-size:13px; color:var(--dim); margin:12px 0 6px; }
+  input[type=text] { width:100%; padding:11px 12px; background:#100e0dba; border:0; border-bottom:1px solid #86725d; border-radius:0; color:var(--fg); font:inherit; font-size:16px; }
+  input[type=text]:focus { border-color:var(--fg); }
+  .row { display:flex; gap:10px; margin-top:12px; }
+  button { flex:1; padding:12px 10px; font:inherit; font-size:16px; cursor:pointer; color:var(--fg); background:#2c2521; border:0; border-radius:0; }
+  button:hover { background:#40302a; }
+  button.primary, button.entry-primary { background:linear-gradient(105deg,#822c21,#551e1b 74%,#371916); color:#fbe7cd; }
+  button.primary:enabled:hover, button.entry-primary:enabled:hover { background:linear-gradient(105deg,#9e3829,#77281e 74%,#52211b); }
+  button:disabled { color:#b4b2a9; background:#282a27; cursor:not-allowed; }
+  :where(button,input,a,summary,[tabindex]):focus-visible { outline:2px solid #d4c7ad; outline-offset:2px; }
+  /* HUD */
+  #hud { position:fixed; top:var(--sa-t,0px); right:var(--sa-r,0px); bottom:var(--sa-b,0px); left:var(--sa-l,0px); pointer-events:none; z-index:13; display:none; }   /* --sa-*：B站 胶囊、摄像头开孔要让开的距离（外壳页写进来） */
+  #hud.on { display:block; }
+  /* 面板通用样式 */
+  .panel { position:absolute; border:0; background:transparent; text-shadow:0 1px 2px #000,0 0 4px #000; }
+  .ph { font-family:var(--print-face); display:flex; justify-content:space-between; align-items:center; gap:5px; font-size:14px; font-weight:400; color:var(--ochre); padding:4px 8px 1px; }
+  .pn { font-family:var(--ui-face); font-size:12px; color:var(--dim); letter-spacing:0; }
+  /* 按 M 查看当前楼层。地图尺寸随可用宽高调整。 */
+  #mapbox { position:fixed; z-index:17; left:50%; top:50%; transform:translate(-50%,-50%); width:min(550px,calc(100vw - 24px),115dvh); padding:12px; background:#171210f7; box-shadow:0 8px 36px #000a; }
+  #mapbox header { display:flex; align-items:center; gap:10px; margin-bottom:8px; }
+  #mapFloor { margin:0; font:20px/1.3 var(--print-face); color:var(--ochre); }
+  #mapClose { flex:none; margin-left:auto; padding:6px 8px; font-size:13px; }
+  #minimap { display:block; width:100%; height:auto; max-height:65dvh; object-fit:contain; }
+  #mapNote:not(:empty) { margin-top:6px; }
+  /* 上中：倒计时 */
+  #timer { position:absolute; left:50%; top:8px; transform:translateX(-50%); text-align:center; text-shadow:0 0 8px #000, 0 0 3px #000; }
+  #timer .lbl { font-size:12px; color:var(--dim); letter-spacing:.08em; }
+  body.fun-room #timer, body.fun-room #objectives, body.fun-room #rightcol .panel[aria-label="队伍状态"], body.fun-room #teamVitals { display:none; }
+  #funClock { text-align:right; }
+  #funTime { font-family:var(--digits); font-size:30px; font-weight:500; font-variant-numeric:tabular-nums; color:var(--fg); line-height:1.15; text-shadow:0 0 8px #000, 0 0 3px #000; }
+  #funCount { font-size:12px; color:var(--dim); }
+  #funClock .fb-head { margin-top:8px; font-size:12px; color:var(--ochre); letter-spacing:.06em; }
+  #funBoard { list-style:none; margin:3px 0 0; padding:0; font-size:12.5px; line-height:1.65; }
+  #funBoard li { display:grid; grid-template-columns:1.6em minmax(0,1fr) auto; gap:6px; text-align:left; }
+  #funBoard li b { color:var(--dim); font-weight:500; text-align:right; font-variant-numeric:tabular-nums; }
+  #funBoard li span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #funBoard li time { font-variant-numeric:tabular-nums; color:var(--fg); }
+  #funBoard li.me span, #funBoard li.me time { color:#e8c170; }
+  #funBoard li:first-child b { color:#e9c46a; }
+  #funMine { margin-top:2px; font-size:12px; color:#e8c170; }
+  #funMine:empty { display:none; }
+  #tugBar { position:absolute; left:50%; top:30%; transform:translateX(-50%); width:min(360px,70vw); text-align:center; text-shadow:0 1px 3px #000,0 0 6px #000; }
+  #tugBar[hidden] { display:none; }
+  #specTag { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:4px 14px; font-size:14px; color:#dfe9ff; background:#0b1222b3; border:1px solid #8fb0ff55; text-shadow:0 1px 2px #000; white-space:nowrap; }
+  #specTag[hidden] { display:none; }
+  #tugText { font-size:16px; font-weight:600; color:#fff; margin-bottom:6px; }
+  .tug-track { height:10px; background:#5a1712cc; border:1px solid #efe4d655; }
+  #tugMine { display:block; height:100%; width:50%; background:linear-gradient(90deg,#e8c170,#fff3c9); transition:width .1s; }
+  #timeText { font-family:var(--digits); font-size:26px; font-weight:500; font-variant-numeric:tabular-nums; color:var(--fg); line-height:1.15; }
+  #timer.low #timeText { color:var(--alert); animation:tpulse 1s infinite; }
+  @keyframes tpulse { 50% { opacity:.55; } }
+  /* 上角保留给目标和队伍，中间留作视野。 */
+  #objectives, #rightcol { top:12px; }
+  #objectives { left:14px; width:min(198px,calc(50vw - 56px)); }
+  #rightcol { position:absolute; right:14px; width:min(218px,calc(50vw - 56px)); }
+  #rightcol .panel { position:static; }
+  #objectives .ph, #rightcol .ph { padding:0; font-size:16px; line-height:1.5; }
+  #roomTag { text-align:right; overflow-wrap:anywhere; }
+  #roomTag b { color:var(--fg); font:600 13px/1 var(--digits); letter-spacing:1px; }
+  #goalList, #teamList { padding-top:3px; font-size:13px; line-height:1.55; }
+  .goal { display:flex; align-items:center; gap:5px; }
+  .goal .ic { width:13px; height:14px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:12px; flex:0 0 auto; }
+  .goal.ok .ic { color:var(--safe); } .goal.no .ic { color:var(--alert); }
+  .goal .gt { white-space:nowrap; } .goal.ok .gt { color:var(--safe); } .goal .gs { color:var(--dim); font-size:12px; margin-left:auto; text-align:right; }
+  .code { font-variant-numeric:tabular-nums; letter-spacing:3px; color:var(--alert); }
+  .mate { display:flex; align-items:center; gap:4px; }
+  .mate .dot { width:7px; height:7px; border-radius:50%; flex:0 0 auto; box-shadow:0 0 4px rgba(0,0,0,.8); }
+  .mate .nm { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .mate .self { flex:none; font-size:12px; color:var(--ochre); }
+  .mate .ch { flex:none; color:var(--dim); font-size:12px; }
+  .badge { flex:none; margin-left:auto; font-size:12px; line-height:18px; }
+  .b-ok { color:var(--dim); } .b-hid { color:#b9c4d1; }
+  .b-down { color:var(--alert); } .b-dead { color:var(--dim); } .b-esc { color:var(--safe); }
+  .pips { flex:none; color:#d88980; font-size:9px; }
+  #lowerLeft { position:absolute; left:14px; bottom:12px; width:min(360px,40vw); text-shadow:0 1px 2px #000,0 0 4px #000; }
+  #voiceRow { display:flex; align-items:center; gap:8px; margin-bottom:6px; color:var(--fg); font-size:14px; }
+  #voiceRow > span { flex:none; }
+  #mySoundValue { width:3.5ch; text-align:right; font:14px/1 var(--digits); color:var(--ochre); }
+  .soundwave { display:block; min-width:0; color:#edd491; background-color:#151412b8;
+    background-image:repeating-linear-gradient(to right,transparent 0 calc(12.5% - 1px),#dfc59224 calc(12.5% - 1px) 12.5%);
+    border-block:1px solid #dfc59235; }
+  #mySound { flex:1; height:44px; }
+  #teamVitals { display:grid; gap:4px; margin-top:6px; }
+  #teamVitals:empty { display:none; }
+  .vitalMate { display:grid; align-items:center; grid-template-columns:minmax(0,.8fr) minmax(0,1.65fr) 4.2ch; gap:6px; }
+  .vitalMate .nm { font-size:14px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--fg); }
+  .vitalMate .soundwave { width:100%; height:26px; }
+  /* 暗渠里不显示声纹：自己的那条去掉，队友那一行只留名字和心率 */
+  .map-sewer #voiceRow, .map-sewer .vitalMate .soundwave { display:none; }
+  .map-sewer .vitalMate { grid-template-columns:minmax(0,1fr) 4.2ch; }
+  .matePulse { text-align:right; font:14px/1 var(--digits); color:var(--fg); }
+  /* 队友心率前面的小心脏：同一个人体心脏的轮廓 */
+  .matePulse::before { content:''; display:inline-block; width:12px; height:14px; margin-right:3px; vertical-align:-2px; background:#ef9985;
+    -webkit-mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 72'><path d='M17 31 L15.5 9 Q15.5 7 18 7 L22 7 Q24 7 24 9 L25 29 Z'/><path d='M29 30 C27 19 29 9 37 7.5 C45 6 51 11 51 19 L51 27 L45.5 27 L45.5 19.5 C45.5 15 42.5 12.5 38.5 13 C34.5 13.6 33.6 19 35 29 Z'/><path d='M32.6 10.5 L31 2.5 L36.4 2.6 L36.6 9.2 Z M38.2 8.2 L38.4 1.6 L43 2 L42 8.4 Z M44.6 10 L47 3.2 L51 5 L48.2 11.6 Z'/><path d='M37 33 C38 26 44 21.5 52 22 L63 23 L62.8 29.4 L52.4 28.6 C47.8 28.4 44.4 31 43.4 35.4 Z'/><path d='M18.5 28.5 C10 33 7 45 11.5 55 C16 64.5 25 71 32.5 71 C41 71 51.5 61.5 55.5 49 C58.5 39 56 29 48 26.5 C43.5 25 39.5 27.6 35.8 28.6 C30.5 25.4 23.5 25.8 18.5 28.5 Z'/></svg>") center/contain no-repeat;
+    mask:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 72'><path d='M17 31 L15.5 9 Q15.5 7 18 7 L22 7 Q24 7 24 9 L25 29 Z'/><path d='M29 30 C27 19 29 9 37 7.5 C45 6 51 11 51 19 L51 27 L45.5 27 L45.5 19.5 C45.5 15 42.5 12.5 38.5 13 C34.5 13.6 33.6 19 35 29 Z'/><path d='M32.6 10.5 L31 2.5 L36.4 2.6 L36.6 9.2 Z M38.2 8.2 L38.4 1.6 L43 2 L42 8.4 Z M44.6 10 L47 3.2 L51 5 L48.2 11.6 Z'/><path d='M37 33 C38 26 44 21.5 52 22 L63 23 L62.8 29.4 L52.4 28.6 C47.8 28.4 44.4 31 43.4 35.4 Z'/><path d='M18.5 28.5 C10 33 7 45 11.5 55 C16 64.5 25 71 32.5 71 C41 71 51.5 61.5 55.5 49 C58.5 39 56 29 48 26.5 C43.5 25 39.5 27.6 35.8 28.6 C30.5 25.4 23.5 25.8 18.5 28.5 Z'/></svg>") center/contain no-repeat;
+    animation:mate-heartbeat var(--beat-period,1s) linear infinite; }
+  .matePulse.off::before { animation:none; background:var(--dim); }
+  @keyframes mate-heartbeat { 0%,26%,100% { transform:scale(1); } 8% { transform:scale(1.22); } 17% { transform:scale(1.06); } }
+  @media(prefers-reduced-motion:reduce) { .matePulse::before { animation:none; } }
+  .soundwave .sound-floor { stroke:#b6a98b; stroke-opacity:.65; stroke-width:1; vector-effect:non-scaling-stroke; }
+  .soundwave .sound-peaks { stroke:currentColor; stroke-width:2; fill:none; stroke-linecap:round; }
+  .soundwave.loud { color:#ffae86; }
+  /* 心跳：放在屏幕中间下方（体力条上面），心脏图标放大 */
+  #heartRow { position:absolute; left:50%; bottom:66px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; text-shadow:0 1px 3px #000,0 0 6px #000; }
+  #heart { width:66px; height:74px; fill:#7a3a3a; transition:fill .3s; transform-origin:50% 55%; flex:0 0 auto; filter:drop-shadow(0 0 6px #000); }
+  .hb-num { display:flex; flex-direction:column; align-items:flex-start; }
+  #bpm { font-family:var(--digits); font-size:30px; font-weight:500; font-variant-numeric:tabular-nums; line-height:1; color:var(--fg); }
+  #bpm::after { content:' 次/分'; font-family:var(--ui-face); font-size:13px; font-weight:400; color:var(--dim); }
+  #hbText { font-size:14px; margin-top:3px; color:var(--dim); }
+  #heartRow.uneasy #hbText { color:var(--ochre); } #heartRow.tense #hbText { color:#eca576; }
+  #heartRow.danger #hbText { color:var(--alert); font-weight:bold; animation:tpulse .5s infinite; }
+  #buffs { display:flex; flex-wrap:wrap; gap:2px 6px; margin-top:3px; }
+  #buffs:empty { display:none; }
+  .chip { font-size:12px; line-height:18px; white-space:nowrap; }
+  .c-good { color:var(--safe); }
+  .c-bad { color:var(--alert); }
+  .c-warn { color:#ddc79f; }
+  .c-info { color:var(--dim); }
+  /* 下中：体力 + 按键提示 */
+  #stamBox { position:absolute; left:50%; bottom:30px; transform:translateX(-50%); display:flex; align-items:center; gap:8px; font-size:12px; color:var(--dim); text-shadow:0 0 4px #000; transition:opacity .4s; }
+  #stam { width:clamp(84px,16vw,165px); height:4px; background:#ffffff32; overflow:hidden; }
+  #stam i { display:block; height:100%; width:100%; background:linear-gradient(90deg,#c9b98f,#efe2bd); transition:width .1s; }
+  #stamBox.low #stam i { background:#c33; }
+  /* 庄园的屏息：心脏右边一个肺（见 lungs3d.js），还剩多少气就亮到哪里 */
+  #breathBox { position:absolute; left:calc(50% + 100px); bottom:66px; display:flex; align-items:center; gap:7px; font-size:13px; line-height:1.35; color:var(--dim); text-shadow:0 1px 3px #000,0 0 6px #000; white-space:pre; }
+  #breathBox[hidden] { display:none; }
+  #lungs { width:74px; height:74px; flex:0 0 auto; filter:drop-shadow(0 0 6px #000); }
+  #breathBox.on #breathText { color:#cfe0f5; } #breathBox.low #breathText { color:var(--alert); font-weight:bold; }
+  #breathBox.low #lungs { animation:mate-heartbeat .5s linear infinite; }
+  #breathVig { position:fixed; inset:0; pointer-events:none; z-index:9; opacity:0; background:radial-gradient(ellipse at center,rgba(0,0,0,0) 22%,rgba(0,0,0,.92) 88%); }
+  .key-manor { display:none; } body.map-manor .key-manor { display:inline; }
+  #keys { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); font-size:12px; color:var(--dim); white-space:nowrap; text-shadow:0 0 4px #000; }
+  #keys b { color:var(--fg); font-weight:500; margin:0 4px 0 9px; }
+  /* 右下：手里的东西 */
+  #held { right:10px; bottom:10px; width:max-content; max-width:min(178px,44vw); padding:0 0 5px; }
+  #heldName { font-size:14px; padding:2px 8px 1px; color:var(--fg); }
+  #heldName.empty { color:var(--dim); font-size:14px; }
+  #heldKeys { font-size:12px; color:var(--dim); padding:0 8px; }
+  #heldKeys b { color:#d8c8a8; font-weight:normal; font-variant-numeric:tabular-nums; }
+  /* 倒地后：队友位置标记 */
+  #marks { position:fixed; left:0; top:0; width:0; height:0; z-index:14; pointer-events:none; }
+  .mark { position:absolute; left:0; top:0; text-align:center; text-shadow:0 0 4px #000, 0 0 2px #000; white-space:nowrap; }
+  .mark .mname { font-size:14px; color:#fff; display:flex; align-items:center; gap:5px; justify-content:center; }
+  .mark .mname i { width:9px; height:9px; border-radius:50%; display:inline-block; }
+  .mark .mdown { color:#fff; background:#73261d; font-size:11px; padding:0 4px; border-radius:2px; }
+  .mark .mdist { font-size:12px; color:var(--ochre); }
+  .mark .marrow { width:0; height:0; margin:2px auto 0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:9px solid #fff; }
+  .mark.edge { opacity:.85; }
+  #cross { position:absolute; left:50%; top:50%; width:4px; height:4px; margin:-2px; background:rgba(230,220,200,.7); border-radius:50%; }
+  #cross.hot { width:8px; height:8px; margin:-4px; background:none; border:2px solid rgba(255,200,160,.9); }
+  #hint { position:absolute; left:50%; top:58%; transform:translateX(-50%); text-align:center; font-size:16px; text-shadow:0 0 6px #000,0 0 2px #000; white-space:pre; color:#efe4d6; }
+  #toast { position:absolute; left:50%; top:16%; transform:translateX(-50%); text-align:center; font-size:20px; color:var(--alert); text-shadow:0 0 8px #000; transition:opacity .6s; white-space:pre-wrap; max-width:80vw; }
+  #emoteNotice { position:absolute; z-index:1; left:50%; bottom:22%; transform:translateX(-50%); width:max-content; max-width:min(32em,92vw); padding:6px 12px; text-align:center; font-size:15px; line-height:1.5; color:var(--fg); background:#100d0de8; }
+  #emoteNotice:empty { display:none; }
+  #chatlog { max-height:16vh; width:min(420px,42vw); overflow:hidden; overflow-wrap:anywhere; font-size:13.5px; line-height:1.55; text-shadow:0 0 4px #000,0 0 2px #000; display:flex; flex-direction:column; justify-content:flex-end; }
+  #chatlog div { transition:opacity 1s; }
+  #chatin { width:min(420px,42vw); display:none; pointer-events:auto; margin-block:3px; }
+  #vig { position:fixed; inset:0; pointer-events:none; z-index:9; background:radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(0,0,0,.85) 100%); }
+  #redpulse { position:fixed; inset:0; pointer-events:none; z-index:9; background:radial-gradient(ellipse at center, rgba(120,0,0,0) 40%, rgba(150,0,0,.75) 100%); opacity:0; }
+  #grain { position:fixed; inset:-8px; pointer-events:none; z-index:11; opacity:.036; mix-blend-mode:screen; animation:film-grain .58s steps(1,end) infinite; }
+  @keyframes film-grain { 25% { transform:translate(5px,-3px); } 50% { transform:translate(-6px,5px); } 75% { transform:translate(3px,7px); } }
+  @media(prefers-reduced-motion:reduce) { #grain { animation:none; } }
+
+  #scare { position:fixed; left:0; top:0; width:100vw; height:100vh; z-index:30; display:none; }
+  #downfx { position:fixed; inset:0; z-index:12; pointer-events:none; display:none; flex-direction:column; align-items:center; justify-content:center; background:radial-gradient(ellipse at center, rgba(50,0,0,.15) 25%, rgba(30,0,0,.88) 100%); }
+  #downfx #downText { font-family:var(--title-face); font-size:34px; color:#f2f2f2; letter-spacing:.07em; text-align:center; white-space:pre; text-shadow:0 1px 3px #000; }
+  #downfx .sub2 { color:#d8c8c0; font-size:15px; margin-top:10px; text-align:center; white-space:pre; }
+  .bar { width:260px; height:6px; background:rgba(255,255,255,.12); margin:12px auto 0; }
+  .bar i { display:block; height:100%; width:0; background:#c33; }
+  #revbar { position:absolute; left:50%; top:64%; transform:translateX(-50%); text-align:center; display:none; font-size:15px; text-shadow:0 0 6px #000; }
+  #fade { position:fixed; inset:0; z-index:29; background:#000; opacity:0; pointer-events:none; display:flex; align-items:center; justify-content:center; transition:opacity .8s; }
+  #loadScreen { position:fixed; inset:0; z-index:60; background:#000; display:flex; flex-direction:column; align-items:center; justify-content:center; transition:opacity .7s; }
+  #loadScreen[hidden] { display:none; }
+  #loadScreen.out { opacity:0; pointer-events:none; }
+  #loadRetry { flex:none; margin-top:28px; padding:10px 18px; background:#1b1716; color:#e3d7bb; border:1px solid #86725d; font:15px var(--ui-face); cursor:pointer; }
+  #loadRetry[hidden] { display:none; }
+  #loadScreen p { margin:0; font-family:var(--title-face); font-size:22px; letter-spacing:.3em; color:#d8d8d8; animation:lsBlink 1.6s ease-in-out infinite; }
+  @keyframes lsBlink { 50% { opacity:.45; } }
+  @media (prefers-reduced-motion: reduce) { #loadScreen p { animation:none; } }
+  #fade span { font-family:var(--title-face); font-size:clamp(32px,6vw,52px); color:#f2f2f2; letter-spacing:.09em; }
+  #pause { position:fixed; inset:0; z-index:15; display:none; cursor:pointer; }
+  #pause.on { display:block; }
+  #pause .pause-box { position:absolute; left:14px; top:14px; width:172px; display:flex; flex-direction:column; gap:8px; padding:12px; background:#140e0deb; border:1px solid #ffffff1c; border-radius:8px; box-shadow:0 10px 28px #000a; cursor:default; animation:pauseIn .14s ease-out; }
+  #pause .pause-box button { width:100%; min-height:38px; margin:0; display:flex; align-items:center; justify-content:space-between; font-size:15px; text-align:left; }
+  #pause .pause-key { font-size:12px; color:var(--dim); }
+  #pause .pause-tip { margin:2px 0 0; font-size:12px; color:var(--dim); text-align:center; }
+  @keyframes pauseIn { from { opacity:0; transform:translateY(-6px); } }
+  body.soft-lock, body.soft-lock canvas { cursor:none; }   /* 鼠标没锁住、先凑合玩的时候：箭头也藏起来 */
+  #fsBtn { position:fixed; right:14px; bottom:14px; z-index:40; min-height:36px; padding:6px 10px; font-size:13px; background:#140e0dc9; color:var(--dim); }
+  body.locked #fsBtn { display:none; }
+  #hud.on ~ #fsBtn { bottom:85px; }
+  #fsBtn:hover { background:#342622; color:var(--fg); }
+  #keypad .card { width:300px; text-align:center; }
+  #kpDisp { font-family:var(--digits); font-size:36px; font-variant-numeric:tabular-nums; letter-spacing:.24em; background:#120f0e; padding:9px; margin-bottom:12px; color:var(--fg); min-height:63px; }
+  #kpGrid { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  #kpGrid button { font-size:22px; padding:12px 0; }
+  #end .card { text-align:center; }
+  #end h2 { font:400 clamp(32px,5vw,44px)/1.3 var(--title-face); margin:4px 0 12px; letter-spacing:.04em; }
+  .menu-tools { display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  .menu-sheet > .menu-tools { margin-top:14px; }
+  @media (min-width:641px) and (max-width:850px) { #lowerLeft { bottom:48px; } }
+  @media(max-width:640px) {
+    #objectives .ph .pn, .mate .ch { display:none; }
+    #held { bottom:49px; }
+    #hud.on ~ #fsBtn { bottom:118px; }
+    #lowerLeft { left:8px; bottom:53px; width:min(230px,47vw); }
+    #mySound { height:23px; }
+    .vitalMate { gap:4px; }
+  }
+  @media(max-width:510px) {
+    #timer { top:5px; }
+    #timeText { font-size:22px; }
+    #objectives, #rightcol { top:49px; }
+    #objectives { left:8px; width:min(170px,calc(50vw - 12px)); }
+    #rightcol { right:8px; width:min(200px,calc(50vw - 12px)); }
+    #objectives .ph, #rightcol .ph { font-size:14px; }
+    .goal, .mate { gap:3px; }
+    .goal .code { letter-spacing:1px; white-space:nowrap; }
+    #toast { top:auto; bottom:28%; font-size:16px; }
+  }
+  .muted { color:var(--dim); font-size:13px; }
+  /* ---------- 扮演模式：怪物视角 ---------- */
+  body.as-monster #heartRow, body.as-monster #held, body.as-monster #status, body.as-monster #buffs, body.as-monster #keys, body.as-monster #revbar { display:none !important; }
+  #monsterVision { position:fixed; inset:0; pointer-events:none; z-index:3; background:radial-gradient(ellipse at center, rgba(255,120,110,.0) 45%, rgba(120,10,10,.28) 78%, rgba(40,0,0,.7) 100%); }
+  #monsterVision.hurt { background:radial-gradient(ellipse at center, rgba(60,0,0,.35) 20%, rgba(10,0,0,.92) 90%); }
+  #monsterHud { position:absolute; left:50%; bottom:46px; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:6px; color:#e8d6d0; text-shadow:0 1px 3px #000,0 0 6px #000; pointer-events:none; }
+  #monsterHud[hidden] { display:none; }
+  #monsterHud .mh-skill { display:flex; align-items:center; gap:10px; }
+  #monsterHud svg { width:54px; height:54px; transform:rotate(-90deg); }
+  #monsterHud .mh-bg { fill:rgba(20,4,4,.55); stroke:rgba(255,255,255,.12); stroke-width:4; }
+  #monsterHud .mh-arc { fill:none; stroke:#d8402c; stroke-width:4; stroke-linecap:round; transition:stroke-dashoffset .25s linear; }
+  #monsterHud.ready .mh-arc { stroke:#ff6a4a; filter:drop-shadow(0 0 4px #ff3a20); }
+  #monsterHud .mh-txt b { display:block; font-size:14px; letter-spacing:.12em; color:#f0b4a6; }
+  #monsterHud .mh-txt span { font-size:12px; color:#bba; }
+  #mhState { font-size:15px; letter-spacing:.06em; min-height:20px; color:#ffb29e; }
+  #monsterHud .mh-keys { font-size:12px; color:#bfaaa4; }
+  #monsterHud .mh-keys b { display:inline-block; margin:0 4px 0 10px; padding:1px 6px; border:1px solid rgba(255,170,150,.35); border-radius:3px; color:#f3d2c8; font-weight:500; }
+  #pulseMarks { position:fixed; inset:0; pointer-events:none; z-index:6; overflow:hidden; }
+  #pulseMarks .pm { position:absolute; width:0; height:0; }
+  #pulseMarks .pm i { position:absolute; left:-14px; top:-14px; width:28px; height:28px; border:2px solid #ff4a32; border-radius:50%; box-shadow:0 0 10px #ff2a10; animation:pmRing 1.2s ease-out infinite; }
+  #pulseMarks .pm em { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:50%; background:#ff6a4a; box-shadow:0 0 6px #ff3a20; }
+  #pulseMarks .pm span { position:absolute; left:50%; top:18px; transform:translateX(-50%); white-space:nowrap; font-size:11px; color:#ffc4b4; text-shadow:0 1px 2px #000; }
+  @keyframes pmRing { from { transform:scale(.4); opacity:1; } to { transform:scale(1.8); opacity:0; } }
+  #pulseSweep { position:fixed; left:50%; top:50%; width:20px; height:20px; margin:-10px 0 0 -10px; border:2px solid rgba(255,70,40,.8); border-radius:50%; pointer-events:none; z-index:6; opacity:0; }
+  #pulseSweep.go { animation:pulseSweep 1.1s ease-out; }
+  @keyframes pulseSweep { from { transform:scale(1); opacity:.9; } to { transform:scale(90); opacity:0; } }
+  #btnMonster { width:100%; margin:6px 0 2px; }
+  #btnMonster.mine { border-color:#b0402c; color:#ffb09a; }
+  #plist .member-tags .monster { color:#ff8a70; }
+</style>
+<link rel="stylesheet" href="./lobby.css">
+<link rel="stylesheet" href="./settings.css">
+<link rel="stylesheet" href="./touch.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute"><defs>
+  <filter id="dry-ink" x="-4%" y="-6%" width="108%" height="112%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".27 .10" numOctaves="2" seed="14" result="grain"/>
+    <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  7 0 0 0 -2.1" result="fibres"/>
+    <feComposite in="SourceGraphic" in2="fibres" operator="in"/>
+  </filter>
+</defs></svg>
+<div id="view"><canvas id="gl"></canvas></div>
+<div id="vig"></div><div id="breathVig"></div><div id="redpulse"></div><div id="monsterVision" hidden></div><div id="pulseMarks"></div><div id="pulseSweep"></div>
+<div id="downfx"><div id="downText"></div><div class="sub2" id="downSub"></div><div class="bar"><i id="downBar"></i></div></div>
+<div id="grain" aria-hidden="true"></div>
+
+<!-- 进地图时：这张图的怪物怎么找人（几秒后自己消失，点 × 也能关）。放在 #hud 外面：在里面会被手机的滑屏层（#touchUI）压住，× 点不到 -->
+<div id="mapRules" hidden><button type="button" id="mapRulesX" aria-label="关闭">×</button><p class="mr-head"></p><ul></ul></div>
+<div id="hud">
+  <div id="cross"></div>
+  <div id="hint"></div>
+  <div id="toast"></div>
+  <div id="emoteNotice" role="status"></div>
+  <!-- 灵魂出窍 / 观战时顶上的提示 -->
+  <div id="specTag" role="status" hidden></div>
+  <!-- 整活房拽人对波：谁按得多谁赢 -->
+  <div id="tugBar" role="status" hidden><div id="tugText"></div><div class="tug-track"><i id="tugMine"></i></div></div>
+  <!-- 上中：倒计时 -->
+  <div id="timer"><div class="lbl">剩余时间</div><div id="timeText">25:00</div></div>
+  <section id="objectives" class="panel" aria-label="逃生目标">
+    <div class="ph">逃生目标<span class="pn" id="goalHead">打开三道门锁</span></div><div id="goalList"></div>
+  </section>
+  <div id="rightcol">
+    <section id="funClock" class="panel" aria-label="存活时长" hidden><div class="ph">存活时长</div><div id="funTime">0:00</div><div id="funCount"></div><div class="fb-head">当前存活排行</div><ol id="funBoard"></ol><div id="funMine"></div></section>
+    <section class="panel" aria-label="队伍状态"><div class="ph">队伍状态<span class="pn" id="roomTag">Tab 房间号</span></div><div id="teamList"></div></section>
+    <div id="buffs"></div>
+  </div>
+  <div id="lowerLeft">
+    <div id="chatlog"></div>
+    <section id="status" aria-label="声纹与心率">
+      <div id="voiceRow"><span>我的声纹</span><svg id="mySound" class="soundwave" viewBox="0 -16 144 32" preserveAspectRatio="none" role="meter" aria-label="我的声纹" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"><path class="sound-floor" d="M0 0H144"/><path class="sound-peaks"/></svg><span id="mySoundValue" aria-hidden="true">0%</span></div>
+      <div id="teamVitals"></div>
+    </section>
+  </div>
+  <!-- 屏幕中间下方：大的心脏图标 + 心率 -->
+  <div id="heartRow">
+    <!-- 真实的人体心脏：小三维模型，见 heart3d.js（随心跳收缩，越紧张越红） -->
+    <canvas id="heart" aria-hidden="true"></canvas>
+    <div class="hb-num"><span id="bpm" aria-label="我的心率">--</span><span id="hbText"></span></div>
+  </div>
+  <!-- 下中：体力 + 按键 -->
+  <div id="breathBox" hidden><canvas id="lungs" aria-hidden="true"></canvas><span id="breathText">屏息</span></div>
+  <div id="stamBox"><span>体力</span><div id="stam"><i></i></div></div>
+  <div id="keys"><b data-key="map">M</b>地图<b data-key="interact">E</b>互动<b data-key="emote">R</b>动作<b data-key="revive">H</b>救人<span class="key-manor"><b data-key="breath">B</b>屏息</span></div>
+  <!-- 右下：手里的东西 -->
+  <div id="held" class="panel"><div class="ph">手持</div><div id="heldName"></div><div id="heldKeys"></div></div>
+  <div id="revbar"><div id="revText"></div><div class="bar"><i id="revFill"></i></div></div>
+  <!-- 扮演怪物时的界面：被动技能“声纹探测”的冷却圈 + 状态 + 按键 -->
+  <div id="monsterHud" hidden>
+    <div id="mhState"></div>
+    <div class="mh-skill"><svg viewBox="0 0 64 64" aria-hidden="true"><circle class="mh-bg" cx="32" cy="32" r="26"/><circle id="mhArc" class="mh-arc" cx="32" cy="32" r="26" stroke-dasharray="163.4" stroke-dashoffset="0"/></svg>
+      <div class="mh-txt"><b>声纹探测</b><span id="mhPulse">每 15 秒探测全场声音</span></div></div>
+    <div class="mh-keys"><b data-key="use">鼠标左键</b>扑杀<b data-key="interact">E</b>开门 / 翻找藏身处<b data-key="sprint">Shift</b>疾跑<b data-key="map">M</b>地图</div>
+  </div>
+</div>
+<div id="marks"></div>
+<section id="qchat" hidden aria-label="快捷聊天"><div class="qh">快捷聊天 · 按数字键或 - = 发送，Esc 收起</div><div id="qchatList"></div></section>
+<section id="mapbox" hidden aria-label="当前楼层地图">
+  <header><h2 id="mapFloor">1F</h2><button type="button" id="mapClose" aria-label="收起地图">× · <span data-key="map">M</span></button></header>
+  <canvas id="minimap" aria-label="房间分布与玩家朝向"></canvas><div id="mapNote" class="pn"></div>
+</section>
+<section id="emoteMenu" hidden role="dialog" aria-modal="true" aria-labelledby="emoteTitle" aria-describedby="emoteHint">
+  <div class="emote-dial">
+    <svg id="emoteWheel" viewBox="0 0 400 400" role="group" aria-label="选择动作">
+      <defs>
+        <radialGradient id="emoteInk" gradientUnits="userSpaceOnUse" cx="200" cy="200" r="194">
+          <stop offset=".32" stop-color="#151414" stop-opacity=".95"/><stop offset="1" stop-color="#302725" stop-opacity=".88"/>
+        </radialGradient>
+        <radialGradient id="emoteFire" gradientUnits="userSpaceOnUse" cx="200" cy="200" r="194">
+          <stop offset=".32" stop-color="#4a2924"/><stop offset="1" stop-color="#874435"/>
+        </radialGradient>
+      </defs>
+      <circle class="emote-rim" cx="200" cy="200" r="197" aria-hidden="true"/>
+      <g id="emoteSectors"></g>
+      <circle id="emoteCursor" r="3.5" aria-hidden="true" visibility="hidden"/>
+    </svg>
+    <button id="emoteClose" type="button" aria-label="取消动作选择">
+      <span id="emoteTitle">动作</span><span class="emote-cancel">取消 <kbd>R</kbd></span>
+    </button>
+  </div>
+  <p id="emoteHint"></p>
+</section>
+
+<!-- 标题界面背景：两张地图的封面来回渐变（12-14）；放在 #menu 后面，#menu 半透明的暗色渐变盖在上面 -->
+<div id="menuBg" class="on" aria-hidden="true"><i class="mb-a"></i><i class="mb-b"></i></div>
+<section id="menu" class="screen on entry need-login" aria-labelledby="gameTitle">
+  <!-- 标题界面只有「开始游戏」和它下面的全屏键（12-26）：公告、排行榜、设置都在准备大厅右上角 -->
+  <div class="menu-sheet">
+    <p class="entry-meta">第一人称恐怖解谜 · 1–5 人联机</p>
+    <h1 id="gameTitle" aria-label="失眠"><span>失</span><span>眠</span></h1>
+    <div class="menu-actions">
+      <button type="button" id="btnPlay" class="entry-primary" disabled>开始游戏<span aria-hidden="true">→</span></button>
+      <button type="button" id="btnFullMenu" class="full-key"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg><b>全屏</b></button>
+      <p class="menu-id">B站 账号 <b id="myCallsign">未登录</b></p>
+      <div id="siteNotice" class="site-notice" hidden>
+        <p>《失眠》现在只能在 <b>B站</b> 里玩：<br>用 B站 App 打开《失眠》，登录 B站 账号就能开始。</p>
+        <a class="entry-primary" href="https://www.bilibili.com/toy/shimian/index.html" target="_blank" rel="noopener">去 B站 玩<span aria-hidden="true">→</span></a>
+      </div>
+      <p id="menuErr" class="entry-error" role="alert">正在加载游戏…</p>
+      <p id="gpuNote" class="entry-error" hidden>你的浏览器没有用上显卡，游戏会非常卡。<br>请打开浏览器设置，搜索「图形加速」（或「硬件加速」），打开开关后重启浏览器。</p>
+    </div>
+  </div>
+</section>
+
+<!-- 准备大厅、联机大厅共用的右上角工具：排行榜、公告、设置菜单、全屏 -->
+<div id="topTools">
+  <button type="button" id="btnRank" hidden>排行榜</button>
+  <button type="button" id="menuNews" aria-label="查看公告">公告</button>
+  <button type="button" id="btnFull" class="full-key"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6"/></svg><b>全屏</b></button>
+  <button type="button" id="menuGear" aria-label="设置、操作指南、用户协议" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm8.2 4.6.1-1.2-.1-1.2 2-1.6-2-3.4-2.4 1a8 8 0 0 0-2-1.2L15.4 3h-3.8l-.4 2.6a8 8 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6-.1 1.2.1 1.2-2 1.6 2 3.4 2.4-1a8 8 0 0 0 2 1.2l.4 2.6h3.8l.4-2.6a8 8 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6Z"/></svg></button>
+  <div id="menuMore" hidden><button type="button" data-settings>设置</button><button type="button" data-guide>操作指南</button><button type="button" data-terms>用户协议</button></div>
+</div>
+
+<!-- 联机大厅（整页）：左边房间列表，右边官方整活房、输房间号、创建房间；右下角切回单人游玩 -->
+<section id="hall" class="screen entry" aria-labelledby="hallTitle">
+  <div class="hall-sheet">
+    <header class="hall-top">
+      <button type="button" id="hallBack" class="top-back" aria-label="返回准备大厅">‹ 返回</button>
+      <h2 id="hallTitle">联机大厅</h2>
+      <div class="hall-stats"><span id="hallOnline"></span><span id="hallPing" class="ping-badge"></span></div>
+    </header>
+    <div class="hall-main">
+      <div class="hall-bar">
+        <div class="hall-tabs" role="group" aria-label="筛选房间"><button type="button" data-filter="all" aria-pressed="true">全部</button><button type="button" data-filter="wait" aria-pressed="false">等待中</button><button type="button" data-filter="open" aria-pressed="false">无密码</button></div>
+        <span id="hallCount"></span>
+        <button type="button" id="btnHallRefresh" class="hall-refresh" aria-label="刷新房间列表">刷新</button>
+      </div>
+      <div class="room-table">
+        <div class="room-th" aria-hidden="true"><span>房间号</span><span>房主</span><span>地图</span><span class="col-mode">模式</span><span>人数</span><span>延迟</span><span>状态</span></div>
+        <ul id="roomList" class="room-list" aria-live="polite"></ul>
+      </div>
+    </div>
+    <aside class="hall-side" aria-label="加入或创建房间">
+      <h3>官方整活房</h3>
+      <div id="funCards" class="fun-cards" aria-label="官方整活房"></div>
+      <h3 class="hall-side-h">和朋友一起</h3>
+      <div class="code-row" id="joinRow">
+        <input id="codeIn" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="4 位房间号" spellcheck="false" autocomplete="off" aria-label="4 位数字房间号">
+        <button id="btnJoin" type="button" disabled>加入</button>
+      </div>
+      <button type="button" id="btnCreateMulti" class="entry-primary">创建房间<span aria-hidden="true">＋</span></button>
+      <p id="hallErr" class="entry-error" role="alert"></p>
+      <div class="mode-switch" role="group" aria-label="切换单人游玩和联机大厅"><button type="button" data-side="solo" aria-pressed="false">单人游玩</button><button type="button" data-side="multi" aria-pressed="true">联机大厅</button></div>
+    </aside>
+  </div>
+</section>
+
+<section id="lobby" class="screen entry" aria-labelledby="lobbyTitle">
+  <div class="lobby-sheet">
+    <header class="lobby-header">
+      <button type="button" id="btnLeave" class="top-back">‹ 离开房间</button>
+      <h2 id="lobbyTitle">准备大厅</h2>
+    </header>
+    <section class="lineup-section" aria-labelledby="partyHeading">
+      <div class="party-head"><h3 id="partyHeading">队伍成员</h3><span id="partyCount" role="status"></span></div>
+      <div class="lineup-scroll" tabindex="0" role="region" aria-label="按加入顺序排列的队员">
+        <div id="lineupStage">
+          <canvas id="lineupCanvas" aria-hidden="true"></canvas>
+          <ol id="plist" aria-label="成员与角色"></ol>
+        </div>
+      </div>
+    </section>
+    <!-- 下半部分：左下角是自己（角色、名字、房间号），右下角是选地图和准备（参考三角洲行动的大厅布局） -->
+    <div class="lobby-bottom">
+      <div class="lobby-left">
+        <section class="role-section" aria-labelledby="roleHeading">
+          <h3 id="roleHeading">选择角色</h3>
+          <div id="skinBtns" role="group" aria-label="选择角色"></div>
+          <!-- 手机：左右切换，中间是角色名字（省地方） -->
+          <div id="skinPick" class="skin-pick"><button type="button" id="skinPrev" aria-label="上一个角色">‹</button><button type="button" id="skinName" aria-live="polite"></button><button type="button" id="skinNext" aria-label="下一个角色">›</button></div>
+          <button id="openHeadwear" type="button" aria-haspopup="dialog">头戴装饰 <span id="wornLabel">不佩戴</span><span aria-hidden="true">›</span></button>
+        </section>
+        <div class="lobby-identity">
+          <div><label for="lobbyName">B站 账号</label>
+            <div class="name-line"><input id="lobbyName" type="text" readonly tabindex="-1"></div></div>
+          <div class="invite-box">
+            <span class="field-label">房间号</span><div class="invite-line"><strong id="roomCode">----</strong><button type="button" id="btnCopy">复制邀请链接</button></div>
+            <p id="roomPriv" class="room-priv"></p>
+            <input id="linkIn" type="text" readonly hidden aria-label="邀请链接">
+          </div>
+        </div>
+      </div>
+      <aside class="deploy-panel" aria-label="选择地图与准备">
+        <!-- 点封面弹出选图窗口（只有房主能点） -->
+        <button id="mapCard" class="map-card" type="button" aria-haspopup="dialog" disabled>
+          <img id="mapThumb" src="maps/stitch-house/poster_small.jpg" alt="缝人宅地图封面" width="480" height="270">
+          <span class="map-cap"><strong id="mapName">缝人宅</strong><span id="mapMeta">两层老宅 · 1–5 人 · 25 分钟</span></span>
+          <span class="map-more" id="mapHint">房主选择</span>
+        </button>
+        <!-- 游戏模式 + 难度（难度只管电脑控制的怪物，12-13） -->
+        <div class="mode-row">
+          <div><label for="roundMode">游戏模式</label>
+          <select id="roundMode" disabled><option value="escape">逃生模式</option><option value="hunt">扮演模式 · 一人当怪物</option><option value="practice">体验模式 · 无怪物，不限时</option></select></div>
+          <div class="diff-box" id="diffBox"><label for="roundDiff">难度</label>
+          <select id="roundDiff" disabled title="简单：怪物慢、看得近、不记排行榜&#10;困难：怪物快、看得远、耳朵灵"><option value="easy">简单</option><option value="normal" selected>普通</option><option value="hard">困难</option></select></div>
+        </div>
+        <button id="btnMonster" type="button" hidden>我来当怪物</button>
+        <!-- 房主（单人模式也行）可以加人机队友，最多凑满 5 个人 -->
+        <div class="bot-row" id="botRow" hidden><button type="button" id="btnAddBot">＋ 加人机队友</button><button type="button" id="btnRmBot" aria-label="减一个人机队友">－</button></div>
+        <div class="deploy-status"><p id="lobbyNote" role="status"></p><p id="lobbyErr" class="entry-error" role="alert"></p></div>
+        <div class="lobby-buttons"><button id="btnReady" class="entry-primary" type="button" hidden>准备</button><button id="btnStart" class="entry-primary">开始游戏<span aria-hidden="true">→</span></button></div>
+        <div class="mode-switch" role="group" aria-label="切换单人游玩和联机大厅"><button type="button" data-side="solo" aria-pressed="true">单人游玩</button><button type="button" data-side="multi" aria-pressed="false">联机大厅</button></div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- 选图窗口：左边（手机也是左边）一列地图，右边是大图和怪物怎么找人；点「选这张地图」才换 -->
+<dialog id="mapDialog" aria-labelledby="mapDialogTitle">
+  <header><h2 id="mapDialogTitle">选择地图</h2><button id="closeMapDialog" class="dlg-x" type="button" aria-label="关闭">×</button></header>
+  <div class="mp-body">
+    <div id="mapOptions" role="group" aria-label="地图"></div>
+    <div id="mapDetail" aria-live="polite">
+      <div class="mp-hero"><img id="mpImg" src="maps/stitch-house/poster_small.jpg" alt="" width="1280" height="720"><div class="mp-title"><strong id="mpName"></strong><span id="mpMeta"></span></div></div>
+      <div class="mp-info"><p id="mpDesc"></p><h3 id="mpWho"></h3><ul id="mpRules"></ul></div>
+      <div class="mp-foot"><button type="button" id="mpOk" class="entry-primary">选这张地图</button></div>
+    </div>
+  </div>
+</dialog>
+<dialog id="rankPanel" class="rank-panel" aria-labelledby="rankTitle">
+    <header class="rank-head"><h2 id="rankTitle">最快逃生榜</h2><button type="button" id="rankClose" class="dlg-x" aria-label="关闭">×</button></header>
+    <div class="rank-filters">
+      <div class="rank-tabs" role="group" aria-label="单人、团队或存活"><button type="button" data-board="1" aria-pressed="true">单人</button><button type="button" data-board="2" aria-pressed="false">团队</button><button type="button" data-board="3" aria-pressed="false">存活</button></div>
+    <div class="rank-tabs rank-period" role="group" aria-label="时间"><button type="button" data-period="all" aria-pressed="true">总榜</button><button type="button" data-period="week" aria-pressed="false">本周</button></div></div>
+    <ol id="rankList" class="rank-list"></ol>
+    <p id="rankMine" class="rank-mine"></p>
+  </dialog>
+<!-- 联机要先关注 UP 主：在准备大厅点「联机大厅」、还没关注时弹出 -->
+<dialog id="followGate" class="hall-dialog follow-gate" aria-labelledby="followTitle">
+  <h2 id="followTitle">关注后就能联机</h2>
+  <p>多人模式需要先关注 UP 主<b>「作息颠倒得吃药」</b></p>
+  <p id="followErr" class="entry-error" role="alert"></p>
+  <div class="cd-buttons"><button type="button" id="followX">先不了</button><button type="button" id="btnFollowed">我已关注</button><button type="button" id="btnFollow" class="entry-primary">去关注</button></div>
+</dialog>
+<dialog id="headwearDialog" aria-labelledby="headwearTitle">
+  <header><h2 id="headwearTitle">头戴装饰</h2><button id="closeHeadwear" type="button" autofocus>完成</button></header>
+  <div class="headwear-fitting">
+    <figure><div id="portraitSlot"></div><figcaption id="portraitLabel" aria-live="polite"></figcaption></figure>
+    <div id="headwearOptions" role="group" aria-label="选择头饰"></div>
+  </div>
+</dialog>
+<!-- 免责声明和用户协议：第一次进入（或协议更新后）必须勾选同意才能创建 / 加入房间（逻辑见 game.js 的 TERMS_VER） -->
+<!-- 进游戏时的公告：三连解锁定制人物 -->
+<!-- 整活房换图：两张地图，点哪张就进哪张 -->
+<dialog id="funMapDlg" class="hall-dialog" aria-labelledby="funMapTitle">
+  <h2 id="funMapTitle">换图</h2>
+  <div id="funMapList" class="fun-map-list"></div>
+  <div class="cd-buttons"><button type="button" id="funMapX">取消</button></div>
+</dialog>
+<!-- 第一次进整活房：讲一下玩法 -->
+<dialog id="funIntro" class="hall-dialog" aria-labelledby="funIntroTitle">
+  <h2 id="funIntroTitle">整活房玩法</h2>
+  <ul class="fun-rules">
+    <li><b>没有倒计时，也没有出口</b>——这里没法逃生，比的是谁活得久。</li>
+    <li><b>出生点随机</b>：每次进来都落在地图里不同的地方。</li>
+    <li><b>地上随机刷武器</b>：枪只有一发，打中怪物让它倒地一分钟；刀要贴身用。用完会在别处再刷出来。</li>
+    <li><b>可以击杀其他玩家</b>：被枪打中、被刀捅到、被怪物抓住，都会直接出局，出局后随时可以再进。</li>
+    <li><b>按存活时间排名</b>：右上角是这一局谁活得最久，首页的「存活榜」记着你的最好成绩。</li>
+  </ul>
+  <div class="cd-buttons"><button type="button" id="funIntroOk" class="entry-primary">知道了，开始</button></div>
+</dialog>
+<!-- 手机竖着拿时进游戏：提醒关掉竖屏锁定、横过来玩（横过来就铺满全屏） -->
+<dialog id="landTip" class="hall-dialog" aria-labelledby="landTipTitle">
+  <h2 id="landTipTitle">把手机横过来玩，画面更大</h2>
+  <ul class="fun-rules">
+    <li>现在手机是竖着拿的，游戏只能转过来挤在竖屏里。</li>
+    <li><b>先关掉「竖屏锁定」</b>：从屏幕顶部往下拉出快捷开关（苹果从右上角往下拉），把「竖屏锁定 / 方向锁定」关掉；安卓有的叫「自动旋转」，要把它打开。</li>
+    <li><b>再把手机横过来</b>，游戏就会铺满整个屏幕。</li>
+  </ul>
+  <div class="cd-buttons"><button type="button" id="landTipOk" class="entry-primary">知道了</button></div>
+</dialog>
+<dialog id="quitDialog" class="hall-dialog" aria-labelledby="quitTitle">
+  <h2 id="quitTitle">退出本局？</h2>
+  <p id="quitSub" class="cd-sub"></p>
+  <div class="cd-buttons"><button type="button" id="quitNo">继续玩</button><button type="button" id="quitYes" class="entry-primary">退出</button></div>
+</dialog>
+<dialog id="createDialog" class="hall-dialog" aria-labelledby="createTitle">
+  <h2 id="createTitle">创建房间</h2>
+  <div class="cd-field"><span class="cd-label">房间类型</span>
+    <div class="cd-seg" role="group" aria-label="房间类型"><button type="button" data-vis="pub" aria-pressed="true">公开<small>显示在联机大厅</small></button><button type="button" data-vis="priv" aria-pressed="false">私密<small>只能输房间号进</small></button></div></div>
+  <div class="cd-field"><label class="cd-check"><input type="checkbox" id="cdPwOn"> 设置房间密码</label>
+    <input id="cdPw" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="4–6 位数字" autocomplete="off" aria-label="房间密码" hidden></div>
+  <div class="cd-field cd-field-map"><span class="cd-label">地图</span><div id="cdMaps" class="cd-maps" role="group" aria-label="地图"></div></div>
+  <p id="cdErr" class="entry-error" role="alert"></p>
+  <div class="cd-buttons"><button type="button" id="cdCancel">取消</button><button type="button" id="cdOk" class="entry-primary">创建</button></div>
+</dialog>
+<dialog id="pwDialog" class="hall-dialog" aria-labelledby="pwTitle">
+  <h2 id="pwTitle">这个房间有密码</h2>
+  <p id="pwSub" class="cd-sub"></p>
+  <input id="pwIn" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="输入 4–6 位数字密码" autocomplete="off" aria-label="房间密码">
+  <p id="pwErr" class="entry-error" role="alert"></p>
+  <div class="cd-buttons"><button type="button" id="pwCancel">取消</button><button type="button" id="pwOk" class="entry-primary">加入</button></div>
+</dialog>
+<!-- 更新公告：每个版本进游戏时弹一次（game.js 的 UPDATE_NOTE_VER）；标题界面右上角“公告”按钮随时能打开 -->
+<dialog id="updateNote" aria-labelledby="updateNoteTitle">
+  <!-- 右上角的关闭按钮一直在（公告往下滚也看得到）；点公告外面的黑处也能关（12-14 有人说关不掉） -->
+  <button type="button" id="updateNoteX" class="note-x" aria-label="关闭公告">×</button>
+  <p class="announce-kicker">更新公告</p>
+  <h2 id="updateNoteTitle">《失眠》更新了</h2>
+  <ul class="update-list">
+    <li class="update-hot"><span class="hot-badge">NEW</span><img src="maps/manor/poster.jpg" alt="新地图 庄园" width="1280" height="720"><b>新地图「庄园」上线！</b>大雪里的荒废庄园：两层主楼、树篱园、墓园、温室和车库。车库里停着一辆车，修好它、升起卷帘门逃出去——<em>吸血鬼</em>正顺着你的呼吸找过来。<span class="hot-how">在准备大厅点右下角的<em>地图</em>就能换成庄园（联机时由房主选）。</span></li>
+    <li><b>怎么逃出去</b>给车装上电瓶、接满汽油；抄下四块墓碑上的数字，打开书房的保险箱拿车钥匙；发动车，再升起卷帘门。</li>
+    <li><b>吸血鬼怎么找到你</b>它靠你呼出的气找人，躲在柜子里也闻得到。按住<em>屏息</em>它就闻不到，最多 8 秒。到了院子里它会变成蝙蝠，飞得比你快。</li>
+    <li><b>界面改版</b>点「开始游戏」先进准备大厅，右下角切换单人游玩和联机大厅。</li>
+    <li><b>请不要用 AI 速通</b>最近排行榜上出现了借助 AI 速通的成绩。这样虽然快，却会错过这个游戏最好玩的地方：摸黑找线索、被它追着跑、和队友一起逃出生天。作弊的成绩不会记入排行榜，大家凭自己的本事玩吧！</li>
+  </ul>
+  <div class="announce-buttons"><button type="button" id="updateNoteOk" class="entry-primary">知道了</button></div>
+</dialog>
+<dialog id="announce" aria-labelledby="announceTitle">
+  <div class="announce-text">
+  <p class="announce-kicker">限定角色 · 免费领取</p>
+  <h2 id="announceTitle">三连解锁<br><em>定制人物 bilbil</em></h2>
+  <p class="announce-body">给 UP 主<b>「作息颠倒得吃药」</b>的<b>任意一个视频</b>一键三连（点赞＋投币＋收藏），就能解锁定制人物<b>「bilbil」</b>——头上套着小电视的那位。</p>
+  <p id="announceState" class="announce-state"></p>
+  <div class="announce-buttons"><button type="button" id="announceGo" class="entry-primary">去三连</button><button type="button" id="announceOk">知道了</button></div>
+  </div>
+</dialog>
+<dialog id="terms" aria-labelledby="termsTitle">
+  <header class="guide-head"><div><h2 id="termsTitle">欢迎游玩《失眠》</h2><p class="entry-meta terms-sub">免责声明与用户协议</p></div></header>
+  <div id="termsBody" class="terms-body">
+    <p>《失眠》是一款由个人制作、免费游玩的第一人称恐怖解谜联机网页游戏。进入游戏前，请仔细阅读下面的内容。点击“同意并进入”，即表示你已经读完并同意全部条款；如果不同意，请不要进入游戏。</p>
+
+    <h3>一、免责声明</h3>
+    <ol>
+      <li><b>恐怖内容提示：</b>本作包含怪物突然扑脸、突发巨响等惊吓内容。患有心脏病、高血压、癫痫等疾病的人，孕妇，容易受到惊吓的人，以及未满 18 周岁的玩家，请谨慎游玩或不要游玩。</li>
+      <li><b>光敏提示：</b>部分场景（例如暗室里的 DJ 房）有快速闪烁的彩色灯光和整屏爆闪。如果你或家人有光敏性癫痫病史，请不要游玩；游玩中如出现头晕、眼花、抽搐等不适，请立即停止并就医。</li>
+      <li><b>纯属虚构：</b>游戏中的人物、地点和情节都是虚构的，与现实中的人、事、地点没有任何关系，请勿模仿游戏中的任何行为。</li>
+      <li><b>未成年人：</b>未成年人应在监护人同意并陪同下游玩，合理安排游戏时间。</li>
+      <li><b>第三方素材与版权：</b>游戏中的部分名画、音效来自公开授权（如 CC0）的素材库，出处列在游戏文件 sfx/CREDITS.txt 和 art/sources.json 中。暗室中播放的歌曲与 MV，以及部分装扮名称、造型所致敬的角色，其著作权和相关权利归原作者及权利人所有，本作仅用于非商业的娱乐展示。如果你是权利人并认为本作侵犯了你的权益，请联系作者，核实后会尽快删除或替换。</li>
+      <li><b>完全免费：</b>本作不收取任何费用，没有任何付费项目、抽奖和广告。任何以《失眠》名义向你收费、索要账号密码或个人信息的，都与本作无关，请谨防受骗。</li>
+      <li><b>按现状提供：</b>本作是个人业余作品，可能存在漏洞、卡顿、掉线等问题，没有存档功能。作者会尽力维护，但不对因游玩本作或因网络、设备、服务中断等原因造成的任何直接或间接损失承担责任。作者可以随时修改、暂停或停止提供本作。</li>
+    </ol>
+
+    <h3>二、用户协议</h3>
+    <ol>
+      <li><b>遵守法律与社区规范：</b>请遵守中华人民共和国法律法规和哔哩哔哩社区规范。在昵称和联机聊天中，不得发布违法违规、谣言、辱骂、歧视、广告引流等内容，不得泄露他人隐私，不得冒充他人。</li>
+      <li><b>文明联机：</b>请尊重房间里的其他玩家。昵称和聊天内容由发送的玩家自行负责；对违反本协议的行为，作者有权清理相关内容，并停止向其提供服务。</li>
+      <li><b>公平游戏：</b>不得使用外挂、脚本或修改过的程序，不得利用漏洞或发送恶意请求攻击服务器、干扰他人游戏。发现漏洞欢迎反馈给作者。</li>
+      <li><b>个人信息：</b>本作不需要注册账号，不会收集你的真实姓名、手机号、身份证号等个人信息。为了让联机正常进行，服务器会临时处理你的昵称、房间号、游戏内的位置和动作以及聊天内容，并转发给同一房间的玩家；这些数据只保存在服务器内存里，房间关闭后即消失，不会存档。和其他网站一样，服务器会记录访问日志（包括 IP 地址和访问时间），仅用于保障运行和排查故障。你的昵称、外观、按键、音量等设置只保存在你自己的浏览器里。</li>
+      <li><b>协议更新：</b>作者可能根据需要修改本协议。修改后，你再次进入游戏时会重新看到本协议并需要再次同意。</li>
+      <li><b>联系作者：</b>如有疑问、反馈或权利人投诉，请通过发布本作的哔哩哔哩账号私信联系作者。</li>
+    </ol>
+
+    <h3>健康游戏忠告</h3>
+    <p class="terms-health">抵制不良游戏，拒绝盗版游戏。<br>注意自我保护，谨防受骗上当。<br>适度游戏益脑，沉迷游戏伤身。<br>合理安排时间，享受健康生活。</p>
+  </div>
+  <footer class="terms-foot">
+    <label class="terms-check"><input id="termsCheck" type="checkbox"> 我已阅读并同意《免责声明与用户协议》</label>
+    <p id="termsMsg" class="entry-error" role="alert"></p>
+    <div class="terms-buttons"><button id="termsDecline" type="button">不同意</button><button id="termsAgree" type="button" class="entry-primary" disabled>同意并进入<span aria-hidden="true">→</span></button></div>
+  </footer>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <header class="guide-head"><div><p class="entry-meta">失眠</p><h2 id="guideTitle">操作指南</h2></div><button id="guideClose" type="button" autofocus aria-label="关闭操作指南">关闭 <kbd>Esc</kbd></button></header>
+  <div class="guide-sections">
+    <section><h3>移动与观察</h3><dl>
+      <div><dt>移动</dt><dd><kbd data-key="forward">W</kbd><kbd data-key="left">A</kbd><kbd data-key="back">S</kbd><kbd data-key="right">D</kbd></dd></div>
+      <div><dt>环顾四周</dt><dd>移动鼠标</dd></div>
+      <div><dt>奔跑</dt><dd>按住 <kbd data-key="sprint">Shift</kbd> 移动</dd></div>
+      <div><dt>切换蹲姿</dt><dd><kbd data-key="crouch">C</kbd><span data-alias="crouch" data-code="ControlLeft"> 或 <kbd>左 Ctrl</kbd></span></dd></div>
+      <div><dt>手电开关</dt><dd><kbd data-key="flash">F</kbd></dd></div>
+    </dl></section>
+    <section><h3>互动与救援</h3><dl>
+      <div><dt>互动 / 拾取</dt><dd><kbd data-key="interact">E</kbd></dd></div>
+      <div><dt>打开 / 取消动作菜单</dt><dd><kbd data-key="emote">R</kbd></dd></div>
+      <div><dt>选择动作</dt><dd>鼠标选向并单击，或 <kbd>1</kbd>–<kbd>5</kbd></dd></div>
+      <div><dt>救起队友</dt><dd>靠近并按住 <kbd data-key="revive">H</kbd></dd></div>
+      <div><dt>使用道具 / 开枪</dt><dd><kbd data-key="use">鼠标左键</kbd></dd></div>
+      <div><dt>放下道具</dt><dd><kbd data-key="drop">鼠标右键</kbd></dd></div>
+      <div><dt>丢一发子弹</dt><dd><kbd data-key="dropAmmo">Q</kbd></dd></div>
+      <div><dt>投掷道具</dt><dd><kbd data-key="throw">G</kbd></dd></div>
+    </dl></section>
+    <section class="system-keys"><h3>联机与界面</h3><dl>
+      <div><dt>快捷聊天</dt><dd><kbd data-key="chat">T</kbd><span data-alias="chat" data-code="Enter"> 或 <kbd>Enter</kbd></span></dd></div>
+      <div><dt>显示房间号</dt><dd><kbd data-key="room">Tab</kbd></dd></div>
+      <div><dt>展开 / 收起地图</dt><dd><kbd data-key="map">M</kbd></dd></div>
+      <div><dt>游戏设置</dt><dd><kbd data-key="settings">F2</kbd></dd></div>
+      <div><dt>静音开关</dt><dd><kbd data-key="mute">N</kbd></dd></div>
+      <div><dt>释放鼠标</dt><dd><kbd>Esc</kbd></dd></div>
+      <div><dt>进入 / 退出全屏</dt><dd><kbd>F11</kbd></dd></div>
+      <div><dt>恢复视角控制</dt><dd>点击游戏画面</dd></div>
+    </dl></section>
+  </div>
+  <details class="escape-notes"><summary>逃生与救援规则</summary>
+    <p>25 分钟内打开大门的三道锁。用生锈钥匙开挂锁，用断线钳剪铁链，给后屋电闸装上保险丝，再按墙上血字的序号输入四位密码。</p>
+    <p>左下角显示你和队友的心率、最近几秒制造的声音。跑步留下高而密的波峰，蹲行能断掉新的脚步线索。缝面人会赶往听到脚步的位置，也可能检查附近的床底和衣柜。躲藏时听到它的脚步，会在来声方向短暂看见一道影子。</p>
+    <p>倒地后，队友靠近并按住 <span data-key="revive">H</span> 满 8 秒就能救起你。每人最多被救 3 次。</p>
+    <p>扮演模式：房主选“扮演模式”，一名玩家点“我来当怪物”。怪物开局被关 20 秒，之后用鼠标左键扑杀人类、按 E 开门或翻找衣柜和床底；每 15 秒会自动探测一次全场最近的声音来源。人类的目标不变：打开大门逃出去。</p>
+    <p>屋里藏着一把左轮手枪和 5 发子弹。子弹每局固定 5 发，一发一发刷在随机位置（庄园有两把枪：一把在一楼的狩猎厅或书房，一把在二楼的主卧、画室或琴房，同一间屋里各有一发子弹）；捡起来装在身上，不占手，按 <span data-key="dropAmmo">Q</span> 丢一发。拿着枪按鼠标左键开枪，打中缝面人能让它假死 1 分钟；枪声很响，打不中会把它引过来。</p>
+  </details>
+  <a class="asset-credits" href="./people/CREDITS.txt" target="_blank" rel="noopener">人物模型与服装署名</a>
+</dialog>
+
+<div id="keypad" class="screen" style="background:rgba(0,0,0,.6)">
+  <div class="card">
+    <button id="kpX" type="button" aria-label="关闭">×</button>
+    <div class="muted" id="kpTitle" style="margin-bottom:8px">密码锁 · 输入四位数</div>
+    <div id="kpDisp"></div>
+    <div id="kpGrid"></div>
+    <div class="row"><button id="kpClose">离开<span class="kp-esc"> (Esc)</span></button></div>
+  </div>
+</div>
+
+<div id="end" class="screen">
+  <div class="card">
+    <h2 id="endTitle"></h2>
+    <div id="endText" class="muted" style="font-size:15px;line-height:1.8"></div>
+    <div class="row"><button id="btnAgain" class="primary">再来一局</button><button id="btnMenu" style="flex:0 0 120px">回主菜单</button></div>
+    <div class="muted" id="endNote" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<!-- 手机竖着拿：盖一层提示，横过来就自动消失（只在手机/平板上，见 touch.css） -->
+<div id="rotateHint" role="alert" aria-live="polite">
+  <svg viewBox="0 0 64 64" aria-hidden="true"><rect class="rh-phone" x="20" y="8" width="24" height="44" rx="4"/><path class="rh-arrow" d="M50 36a18 18 0 0 1-18 18M50 36l-4 4M50 36l4 4"/></svg>
+  <p>请把屏幕横过来</p>
+  <p class="rh-sub">横屏游玩，视野更大、操作更顺手</p>
+</div>
+<button id="fsBtn" title="全屏（也可以按 F11）">⛶ 全屏</button>
+<!-- 按 Esc 放开鼠标后：左上角弹出小窗（设置 / 退出），点画面别处就回到游戏 -->
+<div id="pause"><div class="pause-box" role="dialog" aria-label="游戏菜单"><button type="button" data-settings>设置<span class="pause-key" data-key="settings">F2</span></button><button id="exitPractice" type="button">退出本局</button><p class="pause-tip">点击画面继续</p></div></div>
+<canvas id="scare"></canvas>
+<div id="fade"><span id="fadeText"></span></div>
+<!-- 载入画面：点“开始游戏”后先黑屏，屏幕中间只有一行“正在进入××……”（一闪一闪），等场景搭好再淡出 -->
+<div id="loadScreen" hidden aria-live="polite">
+  <p id="loadText">正在进入……</p>
+  <button type="button" id="loadRetry" hidden>好像卡住了？点这里重新进入</button>
+</div>
+
+<!-- 外壳（手机竖屏强制横屏时）不跑游戏，游戏在里面那层跑 -->
+<script>
+/* 先下载人物、手的数据（preload.js），好了再启动游戏；旧手机内核不认识游戏代码里边载边等的写法 */
+if (!window.__shWrap) {
+  var pl = document.createElement('script'); pl.src = './preload.js';
+  var go = function () { var g = document.createElement('script'); g.type = 'module'; g.src = './game.js'; document.body.appendChild(g); };
+  pl.onload = function () { window.__shBoot.then(go, function (e) { window.__shReport && window.__shReport('preload', e && e.message || e); go(); }); };
+  pl.onerror = go;
+  document.body.appendChild(pl);
+}
+</script>
+</body>
+</html>
