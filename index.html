@@ -72,21 +72,54 @@ async function go(e){
   var b=document.getElementById('b'), msg=document.getElementById('msg');
   var p=parse(url);
   if(!p){ msg.textContent='看不懂这个链接，贴一个 B站 Toy 的地址'; msg.className='err'; return; }
-  b.disabled=true; msg.textContent='正在打开 '+p.slug+' …';
-  // toy id：从 B站宿主壳里抠（可选，拿不到也能玩）
+  b.disabled=true; msg.textContent='正在解析 '+p.slug+' …';
   var toy='';
+  // 1) 查内置版本缓存（versions.json，随站点更新）
   try{
-    var r=await fetch('https://www.bilibili.com/toy/'+encodeURIComponent(p.slug)+'/index.html',{mode:'cors'});
-    if(r.ok){
-      var h=await r.text();
-      var t=h.match(/__TOY_META__=\{[^}]*toy_id:(\d+)/);
-      if(t) toy=t[1];
-      if(!p.ver || p.ver==='_'){
-        var im=h.match(/<iframe[^>]+src="https:\/\/www\.bilibilitoy\.com\/toy\/[^/]+\/([^/]+)\/index\.html"/);
-        if(im && !/\.html?$/i.test(im[1])) p.ver=im[1];
-      }
+    var vr=await fetch('versions.json',{cache:'no-cache'});
+    if(vr.ok){
+      var vj=await vr.json();
+      var hit=vj.versions && vj.versions[p.slug];
+      if(hit){ p.ver=hit.ver; toy=hit.toy||''; if(hit.title) msg.textContent='找到：'+hit.title; }
     }
   }catch(err){}
+  // 2) 缓存没有 → 试公共 CORS 代理抠宿主壳（尽力而为）
+  if(!p.ver || p.ver==='_'){
+    var html='';
+    var target='https://www.bilibili.com/toy/'+encodeURIComponent(p.slug)+'/index.html';
+    var proxies=[
+      function(u){ return 'https://api.allorigins.win/raw?url='+encodeURIComponent(u); },
+      function(u){ return 'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u); },
+    ];
+    for(var i=0;i<proxies.length && !html;i++){
+      try{
+        var r=await fetch(proxies[i](target),{mode:'cors'});
+        if(r.ok){ var t=await r.text(); if(t && (t.indexOf('TOY_META')>=0||t.indexOf('<iframe')>=0)) html=t; }
+      }catch(err){}
+    }
+    if(html){
+      var t2=html.match(/__TOY_META__=\{[^}]*toy_id:(\d+)/);
+      if(t2) toy=t2[1];
+      var im=html.match(/<iframe[^>]+src="https:\/\/www\.bilibilitoy\.com\/toy\/[^/]+\/([^/]+)\/index\.html"/);
+      if(im && !/\.html?$/i.test(im[1])) p.ver=im[1];
+    }
+  }
+  // 3) 实在拿不到版本目录 → 试 bilibilitoy 无版本页（部分作品真的没有）
+  if(!p.ver || p.ver==='_'){
+    var hasNoVer=false;
+    try{
+      var r2=await fetch('https://www.bilibilitoy.com/toy/'+encodeURIComponent(p.slug)+'/index.html',{mode:'cors'});
+      // 403 = 被 Origin 风控拦（正常作品页不会这样），opaque 拿不到码；只能靠状态判断
+      hasNoVer=(r2.status===200);
+    }catch(err){ hasNoVer=false; }
+    if(hasNoVer){ p.ver='_'; }
+  }
+  if(!p.ver || p.ver==='_'){
+    b.disabled=false;
+    msg.innerHTML='没解析到「'+esc(p.slug)+'」的版本目录。<br>请从 B站 App 的分享里复制<b>完整链接</b>（含 bilibilitoy.com/toy/作品名/数字/index.html 的那种），或过几分钟再试。';
+    msg.className='err'; return;
+  }
+  msg.textContent='✓ 已解析，正在打开…';
   var q='?slug='+encodeURIComponent(p.slug)+'&ver='+encodeURIComponent(p.ver)+(toy?'&toy='+toy:'');
   location.href='play.html'+q;
 }
