@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/bp7QdCK2FHKUTdPA/58851005044736-v154074/"><script>window.__TOY_META__={"toy_id":58851005044736,"author_mid":0,"room":false};window.__TOY_SLUG__="bp7QdCK2FHKUTdPA";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=58851005044736;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/bp7QdCK2FHKUTdPA/58851005044736-v154074/index.html");}</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>变变兽 · 基因幻兽养成</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-title">变变兽</div>
+    <div class="brand-sub">基因幻兽养成</div>
+  </div>
+  <div class="wallet">
+    <button id="dailyBtn" class="daily-btn" title="每日星尘礼包">🎁<span class="daily-label" id="dailyLabel">每日 +20</span></button>
+    <span class="stardust" id="stardustPill" title="星尘从哪来？点我看说明">✦ <b id="stardustCount">0</b></span>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-view="home">生物</button>
+  <button class="tab" data-view="map">地图</button>
+  <button class="tab" data-view="quest">任务</button>
+  <button class="tab" data-view="breed">重组</button>
+  <button id="moreTabBtn" class="tab more-btn">更多 ▾</button>
+</nav>
+<div id="moreMenu" class="more-menu hidden">
+  <button class="tab" data-view="trial">试炼</button>
+  <button class="tab" data-view="showcase">展示架</button>
+  <button class="tab" data-view="journey">远行</button>
+  <button class="tab" data-view="dex">图鉴</button>
+  <button class="tab" data-view="guide">手册</button>
+</div>
+
+<main>
+  <!-- 我的生物 -->
+  <section id="view-home" class="view active">
+    <div class="view-head"><p class="hint-line">没有等级，你怎么养，它就怎么长。</p><button class="help-btn" data-help="help-home" title="说明">?</button></div>
+    <div id="help-home" class="help-pop hidden"><p>没有等级，你怎么养，它就怎么长。点任意一只查看它的基因和天生部件，派它去「任务」里慢慢变强。</p></div>
+    <div class="import-box">
+      <label class="breed-label">🤝 导入来访兽（粘贴朋友的基因分享码，它会来你家做客，能一起重组）</label>
+      <div class="import-row">
+        <input id="importCode" type="text" placeholder="BBS-XXXX-XXXX-…" autocomplete="off">
+        <button id="importBtn" class="ghost-btn">导入</button>
+      </div>
+    </div>
+    <div id="creatureGrid" class="grid"></div>
+  </section>
+
+  <!-- 地图遭遇 -->
+  <section id="view-map" class="view">
+    <div id="mapPick">
+      <div class="map-topbar">
+        <span id="essenceLine" class="capsule-line"></span>
+        <span id="companionBar" class="companion-bar"></span>
+        <button class="help-btn" data-help="mapHelp" title="玩法说明">?</button>
+      </div>
+      <div id="mapHelp" class="help-pop hidden">
+        <p>在栖息地里散步吧：走路免费，没有次数限制。图上的黑色剪影就是野生生物，走近它（同格或相邻格）就会相遇。捕捉成功返还 4 星尘（完美命中再 +2）。点格子走过去，电脑上也可以用方向键 / WASD 移动。</p>
+        <p>剪影周围的光晕颜色越亮，它的稀有度越高：普通 → 少见 → 稀有 → 璀璨。环境精华做任务有概率拾到，基因重组时要用。</p>
+      </div>
+      <div id="habitatList" class="habitat-chips"></div>
+      <div id="mapGrid" class="map-grid"></div>
+    </div>
+
+    <div id="encounterBox" class="encounter hidden">
+      <div id="halo" class="halo"><div id="encounterSvg" class="encounter-svg"></div></div>
+      <div id="encounterLabel" class="encounter-label">一只野生的 ???</div>
+      <p id="foodHint" class="food-hint"></p>
+      <!-- 吸附条：安抚/投喂/捕捉/时机条收在一起，position:sticky 吸在视口底部，
+           手机上不用上划就能点到「抛网捕捉」。只包裹结构，不改任何 id 与逻辑。 -->
+      <div class="encounter-bar">
+        <div class="soothe-row">
+          <span>安抚</span>
+          <div class="meter"><div id="sootheBar" class="meter-fill"></div></div>
+          <span id="sootheVal">0</span>
+        </div>
+        <div id="feedRow" class="feed-row"></div>
+        <p id="feedMsg" class="feed-msg"></p>
+        <div class="encounter-actions">
+          <button id="captureBtn" class="primary-btn" disabled>抛网捕捉（安抚 60 解锁）</button>
+          <button id="leaveBtn" class="ghost-btn">离开</button>
+        </div>
+        <div id="timingBox" class="timing hidden">
+          <div class="timing-track">
+            <div id="timingZone" class="timing-zone"></div>
+            <div id="timingPerfect" class="timing-perfect"></div>
+            <div id="timingMarker" class="timing-marker"></div>
+          </div>
+          <button id="throwBtn" class="primary-btn">抛网！</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 基因重组 -->
+  <section id="view-breed" class="view">
+    <div class="view-head"><p class="hint-line">两位双亲亲和都养到 60，就能迎来新生命。</p><button class="help-btn" data-help="help-breed" title="说明">?</button></div>
+    <div id="help-breed" class="help-pop hidden"><p>新手礼包里有 1 张免费重组券，先和初始伙伴试一次吧！两位双亲亲和都养到 60，就能迎来新生命：基因和部件各取一半，隐性特征可能翻上来，跨种族重组还会给孩子戴上另一位双亲的标志部件。</p></div>
+    <div class="breed-box">
+      <div class="breed-label">亲本一 <button id="breedPickA" class="pick-btn" type="button"></button></div>
+      <div class="breed-label">亲本二 <button id="breedPickB" class="pick-btn" type="button"></button></div>
+      <label class="breed-label">消耗精华 <select id="breedEssence" class="wide-select"></select></label>
+      <label class="breed-ticket" id="breedTicketWrap"><input type="checkbox" id="breedTicket"> <span id="breedTicketLabel">使用免费重组券（免星尘、免精华）</span></label>
+      <div id="breedReq" class="req-list"></div>
+      <button id="breedBtn" class="primary-btn" disabled>条件还不齐</button>
+    </div>
+    <div class="breed-box exchange-box">
+      <label class="breed-label">精华兑换（20 星尘换 1 个任意栖息地的精华）</label>
+      <div class="import-row">
+        <select id="exchangeEssenceSel" class="wide-select"></select>
+        <button id="exchangeEssenceBtn" class="ghost-btn">兑换 ✦20</button>
+      </div>
+      <p class="hint-line">精华也可以派生物去做任务时拾到（执行者家乡栖息地的精华）。</p>
+    </div>
+  </section>
+
+  <!-- 任务 -->
+  <section id="view-quest" class="view">
+    <div class="view-head"><p class="hint-line">派一只生物去做任务，是它变强的主要办法。</p><button class="help-btn" data-help="help-quest" title="说明">?</button></div>
+    <div id="help-quest" class="help-pop hidden"><p>派一只生物去做任务，是它变强的主要办法：做得好，属性就会长进（长多少要看它的潜能上限）；失败了不长属性，但有 2 星尘安慰。任务还会顺带拾到精华、领悟新特质，大成功时偶尔有惊喜。每张任务卡都会提示这只生物「对不对路」：派对路的去，更容易成功，也更容易领悟新特质。</p></div>
+    <div id="questBoard"></div>
+    <div id="questRun" class="quest-run hidden">
+      <div id="questLog" class="quest-log"></div>
+      <div class="encounter-actions">
+        <button id="questSpeed" class="ghost-btn">加速</button>
+        <button id="questSkip" class="ghost-btn">跳过演出</button>
+      </div>
+    </div>
+    <div id="questResult" class="quest-result hidden"></div>
+    <button id="questRefresh" class="ghost-btn">换一批任务</button>
+  </section>
+
+  <!-- PVE 试炼（v7） -->
+  <section id="view-trial" class="view">
+    <div class="view-head"><p class="hint-line">带一只伙伴去打试炼：技能强不强，打一场就知道。输了不扣任何东西。</p><button class="help-btn" data-help="help-trial" title="说明">?</button></div>
+    <div id="help-trial" class="help-pop hidden"><p>15 关按栖息地排开，通关一关解锁下一关。先手和闪避看灵巧、暴击看灵智和气运、扛伤看体魄、回血看亲和、副技能触发看悟性。倾向克制环：焰克森、森克岩、岩克雷、雷克潮、潮克霜、霜克焰——派克制对手的伙伴去，低潜能也能赢前段关；越深的关越需要高潜能撑上限。赢了得星尘和对应栖息地精华，首通奖励更高，每天第一次赢还有额外 +15 星尘。</p></div>
+    <div id="trialBoard"></div>
+    <div id="trialRun" class="quest-run hidden">
+      <div id="trialLog" class="quest-log"></div>
+      <div class="encounter-actions">
+        <button id="trialSpeed" class="ghost-btn">加速</button>
+        <button id="trialSkip" class="ghost-btn">跳过演出</button>
+      </div>
+    </div>
+    <div id="trialResult" class="quest-result hidden"></div>
+  </section>
+
+  <!-- 展示架 -->
+  <section id="view-showcase" class="view">
+    <div class="view-head"><p class="hint-line">把最得意的三只摆上展示架，访客会来点赞。</p><button class="help-btn" data-help="help-showcase" title="说明">?</button></div>
+    <div id="help-showcase" class="help-pop hidden"><p>把最得意的三只摆上展示架。访客会在你打开游戏时来访点赞，每 10 个赞自动兑换 1 星尘。稀有度越高的生物，越容易被多点赞。点展位就能换上或撤下生物。</p></div>
+    <label class="breed-label">展示背景 <select id="showcaseBg" class="wide-select"></select></label>
+    <div id="showcaseSlots" class="slot-grid"></div>
+    <p id="showcaseSummary" class="hint-line"></p>
+    <h4 class="log-title">访客留言</h4>
+    <ul id="visitorLog" class="visitor-log"></ul>
+  </section>
+
+  <!-- 奇迹交换 / 远行墙 -->
+  <section id="view-journey" class="view">
+    <div class="view-head"><p class="hint-line">送一只宝贝去远行，它会带回信和回礼。送出不可找回，先想好。</p><button class="help-btn" data-help="help-journey" title="说明">?</button></div>
+    <div id="help-journey" class="help-pop hidden"><p>选一只宝贝送去远行（奇迹交换）：它会从收藏里离开，再打开游戏 2–4 次后带回一封信和一只远方的小伙伴。送出不可找回，先想好。怕误送？先在生物详情页给它上「收藏锁定」，锁定的生物不会出现在可送名单里。</p></div>
+    <p id="journeyDaily" class="hint-line"></p>
+    <div class="breed-box">
+      <label class="breed-label">送谁去远行 <select id="journeyPick" class="wide-select"></select></label>
+      <p id="journeyWarn" class="journey-warn hidden"></p>
+      <button id="journeySend" class="primary-btn">送它去远行</button>
+    </div>
+    <h4 class="log-title">远行墙</h4>
+    <div id="journeyWall"></div>
+  </section>
+
+  <!-- 图鉴 -->
+  <section id="view-dex" class="view">
+    <div class="view-head"><p class="hint-line">图鉴收集的是「形态」。</p><button class="help-btn" data-help="help-dex" title="说明">?</button></div>
+    <div id="help-dex" class="help-pop hidden"><p>图鉴收集的是「形态」：见过的种族、纹样和天生部件都会记在这里。「成长目标」达成后奖励星尘会自动发放，不用手动领。</p></div>
+    <div class="subtabs">
+      <button id="dexTabDex" class="subtab active" type="button">形态图鉴</button>
+      <button id="dexTabGoals" class="subtab" type="button">成长目标<span id="dexGoalDot" class="red-dot hidden"></span></button>
+    </div>
+    <div id="dexPaneGoals" class="hidden">
+      <div id="dexGoals" class="milestone-box"></div>
+      <div id="dexMilestone" class="milestone-box"></div>
+    </div>
+    <div id="dexPaneDex">
+      <div id="dexGrid" class="grid"></div>
+      <h4 class="log-title">部件图鉴（天生部件，捕捉或出生见过即点亮）</h4>
+      <div id="dexParts"></div>
+    </div>
+  </section>
+
+  <!-- 手册 -->
+  <section id="view-guide" class="view">
+    <div class="guide-box">
+      <h3>四维是什么</h3>
+      <p><b>体魄</b>：力气。力量型任务靠它，体魄越高，越容易把重活干出「大成功」。</p>
+      <p><b>灵巧</b>：身手。速度型任务靠它；在地图页选它做「随行伙伴」，捕捉时时机条的判定区会更宽、指针也更慢，更容易停准。</p>
+      <p><b>灵智</b>：脑筋。解谜型任务靠它；灵智高的生物在做任务时更容易「领悟」到新特质。</p>
+      <p><b>亲和</b>：人缘。助人型任务靠它；亲和养到 60 才能参加基因重组；摆上展示架时，人缘好的生物也更招访客喜欢。</p>
+      <p>平时大家只看档位（弱小 / 普通 / 强健 / 出众 / 卓越），不用记数字；想看具体数值，在生物详情里打开「详细数据」开关。</p>
+      <h3>潜能</h3>
+      <p>每只生物出生就带着潜能档（C / B / A / S），它是体魄+灵巧+灵智三维的成长天花板：练到顶了就不会再长，换个还没练满的属性继续。亲和不占潜能，单独慢慢养、最高 100。</p>
+      <h3>怎么变强</h3>
+      <p>派它去「任务」页做任务。任务按难度和做得好不好给成长：成功有长进，大成功长得多，失败不长（但有 2 星尘安慰）。结果只会说「略有长进 / 明显变强了 / 大幅提升」这样的话——变强是一点点感觉到的，不是看数字涨的。</p>
+      <h3>部件是什么</h3>
+      <p>每只生物天生带 6 个部件：角、耳朵、眼睛、嘴、尾巴、头顶。它们是生下来就长在身上的样子，不是商店里买的配件，也不能换。重组生宝宝时，部件会像基因一样从父母各传一半；偶尔还会突变出稀有款（金色独角、异色瞳、双尾）。有些部件还带着天赋：比如枝杈角的孩子力气底子好一点，长耳的孩子身手灵一点。图鉴里有专门的「部件图鉴」可以收集。</p>
+      <h3>稀有度怎么来</h3>
+      <p>稀有度看三样：潜能档越高越稀有；主色和种族本色差得远的「异色」个体更稀有；带稀有部件的更稀有。三样凑成四档：普通 → 少见 → 稀有 → 璀璨。稀有度不只是好看：摆上展示架时，稀有度高的生物每位访客会多给赞；派去做任务时，星尘奖励也多一点；地图上和图鉴里，它的光晕颜色也会不一样。</p>
+      <h3>六维与技能（试炼）</h3>
+      <p>每只生物都有一张<b>六维战力图</b>：体魄、灵巧、灵智、亲和之外，还有<b>悟性</b>（领悟的特质越多越高，决定副技能多容易触发）和<b>气运</b>（由稀有度折算：潜能越高、异色、稀有部件都加气运，影响暴击和闪避）。S 潜能璀璨宠的图会明显撑大，C 级宠多半是偏科小图——偏科不丢人，派去打对路的关照样能赢。</p>
+      <p><b>主技能</b>由属性倾向决定：焰=灼烧（持续跳伤）、潮=回澜（按亲和回血）、森=缠绕（让对手跳过一回合）、岩=岩甲护盾（开场挡伤）、雷=连击（概率打第二下）、霜=冻伤（让对手攻击变弱）。身上每多一个稀有部件（金色独角、异色瞳、双尾），主技能升 1 级、效果更强。</p>
+      <p><b>副技能</b>来自领悟的特质：亲和类给「回春」、突变类给「锐意暴击」、精华类给「属性增伤」、点赞类给「迷惑」、星尘类给「夺星」。一只可以同时带好几个；璀璨稀有度的生物副技能没触发时还有一次补判机会。</p>
+      <p><b>克制环</b>：焰克森、森克岩、岩克雷、雷克潮、潮克霜、霜克焰。克制方出手增伤，被克方减伤。「试炼」页共 15 关（5 个栖息地各 3 关），赢了有星尘和精华、还有机会领悟新特质；输了不扣任何东西。</p>
+      <h3>星尘从哪来、花到哪去</h3>
+      <p>来路：做任务（主要来源）、每日礼包 +20、捕捉成功返还 4（完美命中再 +2）、展示架点赞兑换、放生 +8、远行回信 +5、图鉴里程碑 +20（每多点亮 5 种种族领一次）。</p>
+      <p>去处：基因重组 50、手动刷新任务 5（每天第一次免费）、精华兑换 20 换 1、捕捉时投喂安抚 3。在地图上散步、遇怪、做任务本身都不花星尘。</p>
+      <h3>目标</h3>
+      <p>图鉴页上方有一排「目标」：集齐种族、养出 S 潜能、凑齐星点纹样的伙伴……达成后奖励星尘会自动发放，不用手动领，达成时会有提示。没事去图鉴页看看还差多少。</p>
+      <h3>存档备份</h3>
+      <p>存档只存在这台设备的浏览器里。想换设备或防丢，就把下面的存档码导出存好；需要恢复时，把存档码粘贴回来导入（导入会覆盖现在的存档，会先问你确认）。</p>
+      <div class="import-row">
+        <button id="exportSaveBtn" class="primary-btn">导出存档码</button>
+        <button id="importSaveBtn" class="ghost-btn">导入存档码</button>
+      </div>
+      <textarea id="backupCode" class="backup-code" rows="4" placeholder="点「导出存档码」生成一串 BBV1- 开头的码；或把以前存好的码粘贴到这里再点导入"></textarea>
+    </div>
+  </section>
+</main>
+
+<!-- 生物详情弹窗 -->
+<div id="detailModal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="detailModal">✕</button>
+    <div id="detailBody"></div>
+  </div>
+</div>
+
+<!-- 开盲盒揭晓弹窗 -->
+<div id="revealModal" class="modal hidden">
+  <div class="modal-card reveal-card">
+    <div class="reveal-title">开盲盒！</div>
+    <div id="revealSvg" class="reveal-svg"></div>
+    <div id="revealName" class="reveal-name"></div>
+    <div id="revealRows" class="reveal-rows"></div>
+    <div id="revealParts" class="reveal-parts hidden"></div>
+    <div id="revealMore" class="reveal-more hidden"></div>
+    <button id="revealSkip" class="ghost-btn reveal-skip">跳过</button>
+    <button id="revealDone" class="primary-btn hidden">收入收藏</button>
+  </div>
+</div>
+
+<!-- 选择生物弹窗（视觉卡片选宠，替代原生下拉） -->
+<div id="pickerModal" class="modal hidden">
+  <div class="modal-card picker-card">
+    <button class="modal-close" data-close="pickerModal">✕</button>
+    <h3 id="pickerTitle" class="picker-title">选择生物</h3>
+    <div id="pickerGrid" class="picker-grid"></div>
+  </div>
+</div>
+
+<!-- 星尘来源说明 -->
+<div id="stardustModal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" data-close="stardustModal">✕</button>
+    <h3>✦ 星尘从哪来</h3>
+    <ul class="sd-list">
+      <li>🧭 <b>做任务</b>：派生物去「任务」页做事，按难度和完成情况给星尘（这是主要来源）</li>
+      <li>🎁 <b>每日礼包 +20</b>：点右上角礼物按钮，每天领一次</li>
+      <li>🕸️ <b>捕捉成功返还 4</b>：在地图上抓到新伙伴，返还一部分投喂花掉的星尘（完美命中再 +2）</li>
+      <li>♥ <b>展示架点赞兑换</b>：展示架每攒满 10 个赞，自动兑换 +1</li>
+      <li>🕊️ <b>放生 +8</b>：在生物详情页放生一只（初始伙伴和来访兽不能放生）</li>
+      <li>✉️ <b>远行回信附赠 +5</b>：宝贝远行归来时，随信附赠</li>
+      <li>📖 <b>图鉴里程碑 +20</b>：每多点亮 5 种种族，去图鉴页领一次</li>
+    </ul>
+    <p class="cap-line">花星尘的地方：基因重组 50（有免费重组券时可免）· 刷新任务 5（每天第一次免费）· 精华兑换 20 换 1 · 捕捉投喂安抚 3。在地图上散步、遇怪、做任务都不花星尘。点顶栏星尘胶囊随时能再看这张表。</p>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="js/rng.js"></script>
+<script src="js/genes.js"></script>
+<script src="js/species.js"></script>
+<script src="js/render.js"></script>
+<script src="js/patternart.js"></script>
+<script src="js/save.js"></script>
+<script src="js/systems.js"></script>
+<script src="js/map.js"></script>
+<script src="js/toy-safety.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
