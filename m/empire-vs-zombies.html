@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/empire-vs-zombies/70627255925760-v156977/"><script>window.__TOY_META__={"toy_id":70627255925760,"author_mid":0,"room":false};window.__TOY_SLUG__="empire-vs-zombies";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70627255925760;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/empire-vs-zombies/70627255925760-v156977/index.html");}</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#101b25"><title>帝国大战僵尸</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23172430'/%3E%3Cpath d='M6 24V12h5V6h6v10h4V9h5v15' fill='%239cbaac'/%3E%3C/svg%3E"><script>window.TOY_MODE=true;</script><script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script><link rel="stylesheet" href="style.c1818800.css"><style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="sprite-preload" hidden aria-hidden="true"><img id="atlas-units" src="assets/sprites/units.png" alt=""><img id="atlas-buildings" src="assets/sprites/buildings.png" alt=""><img id="atlas-warbeasts" src="assets/sprites/warbeasts.png" alt=""><img id="atlas-effects" src="assets/sprites/effects.png" alt=""><img id="atlas-backdrop" src="assets/sprites/backdrop.png" alt=""><img id="atlas-backdrop_ruins" src="assets/sprites/backdrop-ruins.png" alt=""><img id="atlas-backdrop_harbor" src="assets/sprites/backdrop-harbor.png" alt=""><img id="atlas-backdrop_wasteland" src="assets/sprites/backdrop-wasteland.png" alt=""><img id="atlas-backdrop_winter" src="assets/sprites/backdrop-winter.png" alt=""></div>
+<div id="app">
+  <header class="topbar"><a class="brand" href="#" id="home-link"><span class="brand-mark">EMP<span>Z</span></span><span>帝国大战僵尸</span></a><nav><button id="nav-play" class="nav active">作战中心</button><button id="nav-codex" class="nav">文明档案</button><button id="nav-rank" class="nav">排位荣耀</button><button id="nav-replays" class="nav">单局回放</button></nav><div class="top-actions"><span id="connection" class="status"><i></i> 本地就绪</span><button id="music" class="icon-button sound-music" title="街机配乐开关" aria-label="街机配乐" aria-pressed="true">BGM</button><button id="sound" class="icon-button" title="所有声音开关" aria-label="所有声音">♪</button><button id="settings" class="icon-button" title="游戏设置" aria-label="游戏设置">⚙</button><button id="help" class="icon-button" title="作战指南" aria-label="作战指南">?</button></div></header>
+  <main id="menu" class="screen active">
+    <section class="hero"><canvas id="hero-canvas" width="1800" height="590" aria-label="帝都像素夜景"></canvas><div class="hero-shade"></div><div class="hero-content"><h1>帝国大战僵尸</h1></div></section>
+    <section class="setup panel"><div class="setup-row"><div><label>对局规模</label><div id="sizes" class="segmented"><button data-size="1" class="selected">1v1</button><button data-size="2">2v2</button><button data-size="3">3v3</button><button data-size="4">4v4</button></div></div><div><label>作战规则</label><div id="rules" class="segmented"><button data-ranked="false" class="selected">标准战</button><button data-ranked="true">排位赛</button></div></div></div><div class="label-row"><label>选择阵营</label></div><div id="sides" class="side-switch"><button data-side="hk" class="selected"><span class="side-icon">帝</span><div><b>帝国守军</b></div></button><button data-side="zom"><span class="side-icon infected">尸</span><div><b>僵尸阵营</b></div></button></div><div id="civ-grid" class="civ-grid"></div><div id="civ-detail" class="civ-detail"></div><div class="setup-footer"><button id="local-start" class="primary">开始作战 <span>↗</span></button></div></section>
+    <section class="bottom-grid"><div class="online-card panel"><div class="online-head"><h3>联机房间</h3></div><div class="online-actions"><button id="create-room" class="secondary">创建房间</button><div class="join-group"><input id="room-code" maxlength="6" autocomplete="off" placeholder="6位房间号" aria-label="房间号"><button id="join-room">加入</button></div></div></div></section>
+  </main>
+  <main id="replays" class="screen content-screen"><div class="page-heading"><div><h1>单局回放</h1></div><button class="secondary back-menu">返回</button></div><section class="panel replay-library"><div class="replay-library-tools"><span id="replay-library-status">正在读取回放…</span><button id="replay-refresh">刷新</button><label class="secondary replay-import">导入回放<input id="replay-import" type="file" accept=".json,application/json" hidden></label></div><p class="hint">本浏览器自动保留最近 5 场（不上传服务器），可导出文件保存。</p><div id="replay-list" class="replay-list"></div></section></main>
+  <main id="lobby" class="screen content-screen"><div class="page-heading"><div><h1>作战准备室</h1></div><button id="leave-room" class="secondary">退出房间</button></div><div class="lobby-banner panel"><div>房间号 <b id="lobby-code"></b></div><span id="lobby-mode"></span><span id="lobby-rule"></span></div><div class="lobby-teams"><section class="panel"><h2>帝国守军</h2><div id="hk-seats"></div></section><section class="panel"><h2>感染军团</h2><div id="zom-seats"></div></section></div><div class="panel lobby-controls"><label>我的文明 <select id="lobby-civ"></select></label><label>切换阵营 <select id="lobby-team"><option value="hk">帝国守军</option><option value="zom">感染军团</option></select></label><p id="lobby-tip">等待玩家加入</p><button id="lobby-ready" class="secondary">准备</button><button id="lobby-start" class="primary">开始作战 ↗</button></div></main>
+  <main id="play" class="screen"><div class="battle-top"><div class="battle-identity"><span id="battle-civ"></span><b id="age-label">时代 I</b></div><div class="battle-tools"><span id="clock">00:00</span><button id="pause" title="暂停">Ⅱ</button><button id="speed" title="游戏速度">1×</button><button id="battle-bgm" title="街机配乐开关" aria-label="战中配乐">BGM</button><button id="battle-sound" title="声音开关" aria-label="战中声音">♪</button><button id="battle-mixer" title="游戏设置" aria-label="战中游戏设置">⚙</button><button id="battle-orient" title="切换横竖屏" aria-label="切换横竖屏" hidden>竖屏</button><button id="battle-help" title="作战指南" aria-label="战中指南">?</button><button id="fullscreen" title="全屏">⛶</button><button id="resign" title="撤退">撤退</button></div></div><div id="replay-toolbar" class="replay-toolbar" hidden><b>回放（只读）</b><label>视角 <select id="replay-seat" aria-label="回放玩家视角"></select></label><label>速度 <select id="replay-speed" aria-label="回放倍速"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option></select></label><span id="replay-time">00:00 / 00:00</span><input id="replay-seek" aria-label="回放进度" type="range" min="0" value="0" step="30"><span id="replay-status">已暂停</span><button id="replay-restart">重播</button><button id="replay-exit">退出</button></div><div class="battlefield"><div class="sky-stars" aria-hidden="true"></div><canvas id="battle-canvas" width="1800" height="590" aria-label="横版即时战略战场"></canvas><div id="scene-overlay" class="scene-overlay" aria-label="战场场景交互层"></div><div id="scene-popover" class="scene-popover" hidden></div><div id="action-menu" class="action-menu" aria-label="操作菜单"></div><div class="battle-hud-float"><div id="research-hud" class="research-hud" hidden><div><b id="research-title"></b><span id="research-time"></span></div><div id="research-progress" class="research-progress" role="progressbar" aria-label="时代升级进度" aria-valuemin="0" aria-valuemax="100"><i id="research-fill"></i></div></div><div id="base-alert" class="base-alert" role="alert" hidden></div><div class="war-command"><button id="war-trigger" class="war-trigger" hidden>召唤战争巨兽 <small>全队仅一次</small></button><span id="war-status"></span></div></div><div id="battle-notice"></div><div id="placing-label" hidden>点击高亮阵位建造 · Esc 取消</div><div id="pause-label" hidden>已暂停</div></div><div class="player-strip" id="player-strip"><div class="player-hud" id="player-hud"><div class="hud-portrait-box"><canvas id="hud-civ-portrait" width="96" height="82"></canvas><span id="hud-age-badge" class="hud-age-badge">I</span></div><div class="hud-stats" id="hud-stats"></div></div><div id="queue-strip" class="queue-strip" hidden></div></div><div class="combat-bar" id="combat-bar"><div class="combat-units" id="combat-units"></div><div class="combat-skills" id="combat-skills"></div></div></main>
+  <main id="codex" class="screen content-screen"><div class="page-heading"><div><h1>文明档案</h1></div><button class="secondary back-menu">返回</button></div><div id="codex-factions"></div></main>
+  <main id="rank" class="screen content-screen"><div class="page-heading"><div><h1>排位荣耀</h1></div><button class="secondary back-menu">返回</button></div><div class="rank-grid"><section class="panel rank-me"><div class="rank-medal">帝</div><h2 id="rank-title"></h2><p id="rank-points"></p><p class="hint">排位胜 +30 / 负 −25；人机排位 ±15。<br>每 100 点晋级小段，4 小段晋级大段。</p></section><section class="panel rank-board"><div class="rank-board-head"><h2>全服排位榜</h2><button id="rank-refresh" class="secondary" hidden>刷新榜单</button></div><div id="rank-list"></div></section></div><section class="panel history-panel"><h2>最近作战记录</h2><div id="history-list"></div></section></main>
+</div>
+<dialog id="war-dialog" class="war-dialog"><button class="dialog-close" data-close="war-dialog" aria-label="关闭">×</button><h2>召唤战争巨兽</h2><p>全队共享一次机会。登场清除召唤者基地周围 320 范围普通敌军（不含战争巨兽）。巨兽不攻击基地，普攻及数值伤害降低 20%。</p><p id="war-gm-hint" hidden>GM 测试：跳过血量与次数限制；本局不记录战绩。</p><div id="war-choices" class="war-choices"></div></dialog>
+<dialog id="help-dialog"><button class="dialog-close" data-close="help-dialog" aria-label="关闭">×</button><h2>作战指南</h2><div class="help-grid"><article><b>采集</b><p>直接点击战场上的树林、食物、黄金或石头，在场景中用 + / − 增减采集农民。</p></article><article><b>大本营轮盘</b><p>点击己方大本营弹出圆形轮盘：升级时代、加装箭槽/炮槽、建造后方建筑、训练农民、维修基地。</p></article><article><b>建筑与拆除</b><p>点击后方空地可直接选建民房、兵营、城镇中心、工坊；点击已有建筑可续建或拆除（完工返 25%，施工中返 75%）。</p></article><article><b>快捷键</b><p>1–7 出兵 · W 训练农民 · B 打开建造轮盘 · U 升本 · 空格暂停 · Esc 关闭/取消 · 双击 P 召 GM 巨兽（不计战绩）。</p></article><article><b>联机</b><p>登录后可创建或加入 6 位房间（支持 1v1–4v4 与 AI 补位）。战中暂停与倍速仅限单机。</p></article><article><b>排位</b><p>开局前选择「排位赛」计入胜点；标准战不影响胜点，断线中止不计分，主动撤退判负。</p></article></div><div class="dialog-actions"><button type="button" id="restart-tutorial" class="secondary">重温新手引导</button><button class="primary" data-close="help-dialog">关闭</button></div></dialog>
+<dialog id="result-dialog"><h2 id="result-title"></h2><p id="result-subtitle"></p><div id="result-metrics" class="result-metrics"></div><div id="save-status" class="hint"></div><div class="dialog-actions"><button id="retry-save" class="secondary" hidden>重试云端保存</button><button id="result-home" class="secondary">返回大厅</button><button id="result-watch" class="secondary">观看回放</button><button id="result-replay" class="primary">再来一局 ↗</button></div></dialog>
+<dialog id="confirm-dialog"><h2>撤出这条防线？</h2><p>单人作战会立即认输；团队作战中，你的基地会退出，其他队友继续战斗；投降退出后的基地不能维修。排位会按最终胜负结算。</p><div class="dialog-actions"><button class="secondary" data-close="confirm-dialog">继续坚守</button><button id="confirm-resign" class="secondary">退场观战</button><button id="confirm-leave" class="danger">撤退并回主菜单</button></div></dialog>
+<dialog id="audio-dialog" class="audio-dialog"><button class="dialog-close" data-close="audio-dialog" aria-label="关闭">×</button><h2>游戏设置</h2><p id="dialog-track-label" class="hint">当前配乐：夜幕备战 · 深沉像素版</p><div class="audio-sliders audio-sliders-dialog"><label class="audio-row"><span>主音量</span><input id="dialog-master-vol" type="range" min="0" max="100" step="1" value="100" aria-label="主音量"><b id="dialog-master-pct">100%</b></label><label class="audio-row"><span>音乐音量</span><input id="dialog-music-vol" type="range" min="0" max="100" step="1" value="72" aria-label="音乐音量"><b id="dialog-music-pct">72%</b></label><label class="audio-row"><span>音效音量</span><input id="dialog-sfx-vol" type="range" min="0" max="100" step="1" value="85" aria-label="音效音量"><b id="dialog-sfx-pct">85%</b></label><div class="setting-orient-row" id="dialog-orient-row"><span>手机战场</span><div id="dialog-orient" class="segmented"><button type="button" data-orient="auto" class="selected">自动横屏</button><button type="button" data-orient="portrait">竖屏</button></div></div></div><div class="dialog-actions"><button type="button" id="dialog-audio-reset" class="secondary">恢复默认</button><button type="button" class="primary" data-close="audio-dialog">完成</button></div></dialog>
+<div id="toast" role="status"></div>
+<script src="js/civs.f7b3740f.js"></script><script src="js/expansion.3b72de57.js"></script><script src="js/balance.c860fa5a.js"></script><script src="js/factions.c298e13d.js"></script><script src="js/war.e2100ee1.js"></script><script src="js/economy.77a0e51c.js"></script><script src="js/sim.96cc79bd.js"></script><script src="js/ai.895cb008.js"></script><script src="js/replay-core.4ed9820d.js"></script><script src="js/sprite-manifest.6ad461b3.js"></script><script src="js/sprites.b07728c2.js"></script><script src="js/faction-art.d5fe8fb2.js"></script><script src="js/pixel.3a6988a3.js"></script><script src="js/renderer.21657f55.js"></script><script src="js/war-art.d728324c.js"></script><script src="js/network.ceb0af24.js"></script><script src="js/toy-bridge.1527f189.js"></script><script src="js/progression.7b435c2d.js"></script><script src="js/replay-store.a3f3283e.js"></script><script src="js/hud-dom.763f740a.js"></script><script src="js/audio-config.b7c67972.js"></script><script src="js/audio.4c50cf10.js"></script><script src="js/tutorial.6e5c4ef5.js"></script><script src="js/main.216b649c.js"></script><script src="js/replay-ui.69ae5236.js"></script>
+</body></html>
