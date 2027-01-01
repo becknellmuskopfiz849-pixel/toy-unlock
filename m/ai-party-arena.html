@@ -1,0 +1,1041 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/ai-party-arena/69544605409280-v155301/"><script>window.__TOY_META__={"toy_id":69544605409280,"author_mid":0,"room":false};window.__TOY_SLUG__="ai-party-arena";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=69544605409280;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/ai-party-arena/69544605409280-v155301/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>AI 派对大乱斗</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./toy.css">
+  <script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" defer></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <canvas id="arena-canvas"></canvas>
+
+  <!-- ==================== IN-GAME HUD ==================== -->
+  <div id="game-hud" hidden>
+    <!-- Single-Row Compact Top Bar (respects safeArea.top cleanly) -->
+    <header class="hud-top">
+      <div class="hud-left">
+        <div class="toy stage-sticker" id="hud-stage-badge" data-mode="race">
+          <span class="st-code" id="hud-code">R1</span>
+          <span class="st-name" id="hud-name">超级大冲关</span>
+        </div>
+        <span class="toy fun-badge" id="hud-fun-badge" hidden>娱乐阵容</span>
+      </div>
+
+      <div class="hud-mid">
+        <div class="toy timer-badge" id="hud-timer-box">
+          <span class="timer-val" id="hud-timer">01:25</span>
+          <span class="timer-sub" id="hud-objective">冲过终点!</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button class="toy hud-btn" id="btn-speed" type="button" hidden>1×</button>
+        <button class="toy hud-btn icon-only" id="btn-hud-cam" type="button" aria-label="切换视角" title="切换视角 (C) · 拖拽转镜头">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        </button>
+        <button class="toy hud-btn icon-only" id="btn-hud-bgm" type="button" aria-label="背景音乐">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </button>
+        <button class="toy hud-btn icon-only" id="btn-pause" type="button" aria-label="暂停">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><rect x="5" y="4" width="5" height="16" rx="2"/><rect x="14" y="4" width="5" height="16" rx="2"/></svg>
+        </button>
+        <button class="toy hud-btn icon-only" id="btn-toggle-board" type="button" aria-label="战况榜">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M6 4h12v5a6 6 0 0 1-12 0V4Z"/><path d="M6 7H3v2a3 3 0 0 0 3 3M18 7h3v2a3 3 0 0 1-3 3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Smart Compact Leaderboard -->
+    <aside class="toy board-card" id="board-panel">
+      <div class="board-head" id="board-head-toggle">
+        <span class="board-title" id="hud-board-title">实时排行</span>
+        <span class="board-expand" id="board-expand-lbl">展开</span>
+      </div>
+      <div class="board-list" id="hud-board-list"></div>
+      <div class="team-bars" id="hud-team-bars" hidden></div>
+      <div class="surv-grid" id="hud-surv-grid" hidden></div>
+    </aside>
+
+    <!-- Big Pop Sticker Intro Banner (physics pauses cleanly while shown!) -->
+    <div id="stage-intro" hidden>
+      <div class="toy intro-sticker" id="intro-sticker" data-mode="race">
+        <div class="intro-cat" id="intro-cat">个人竞速 · R1</div>
+        <div class="intro-name" id="intro-name">三段连贯超级大冲关</div>
+        <div class="intro-goal" id="intro-goal">闯过真假门与滚木坡，抢先冲线！</div>
+      </div>
+    </div>
+
+    <!-- Pop-In Event Ticker -->
+    <div id="hud-ticker"></div>
+
+    <!-- S8 Red-Light Green-Light Top Signal Banner -->
+    <div class="toy light-banner" id="red-light-banner" data-phase="green" hidden>
+      <span class="lb-dot" id="rl-dot"></span>
+      <strong id="rl-text">绿灯冲！</strong>
+      <span class="lb-hearts" id="rl-hearts">❤❤❤</span>
+    </div>
+
+    <!-- S4 Photo Brawl Countdown & Center-Stage Area-Comparison Polaroid -->
+    <div class="toy" id="photo-countdown" hidden>3</div>
+    <div id="photo-flash"></div>
+    <div class="toy photo-compare-card" id="photo-polaroid" hidden>
+      <div class="photo-compare-head">
+        <div class="pc-head-left">
+          <span class="polaroid-badge" id="polaroid-badge">第 1/7 拍</span>
+          <span class="polaroid-double-tag" id="polaroid-double-tag" hidden>2× 决胜拍</span>
+        </div>
+        <strong class="pc-head-title" id="polaroid-winner">面积冠军：Astra</strong>
+      </div>
+      <div class="photo-compare-body">
+        <div class="polaroid-frame">
+          <img id="polaroid-img" alt="抢镜合影">
+          <div class="polaroid-pins" id="polaroid-pins"></div>
+          <span class="polaroid-sub-pill" id="polaroid-sub">实拍面积对比结算</span>
+        </div>
+        <div class="area-board">
+          <div class="area-board-head">
+            <span>画面面积比拼</span>
+            <span id="area-board-note">实拍占比 %</span>
+          </div>
+          <div class="area-list" id="photo-area-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PC Bottom Tactile Skill Keys (Play Mode) -->
+    <div id="pc-play-bar" hidden>
+      <div class="toy wasd-tip" id="wasd-tip">
+        <span class="keycap">WASD</span><span>移动</span><span class="keycap">拖拽</span><span>转视角</span><span class="keycap">C</span><span>视角</span><span class="keycap">Q</span><span>尬舞</span>
+      </div>
+      <div class="pc-keys">
+        <button class="toy skill pc-key k-jump" id="pc-btn-jump" type="button" data-act="jump">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          <span class="sk-name">跳跃</span>
+          <span class="keycap">Space</span>
+        </button>
+        <button class="toy skill pc-key k-dash" id="pc-btn-dash" type="button" data-act="dash">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg>
+          <span class="sk-name">飞扑</span>
+          <span class="keycap">Shift</span>
+        </button>
+        <button class="toy skill pc-key k-push" id="pc-btn-push" type="button" data-act="push">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.5-1.5a2 2 0 0 0-2.8 2.8l5 5.2A5 5 0 0 0 10.3 22H14a5 5 0 0 0 5-5v-4a2 2 0 0 0-1-2Z"/></svg>
+          <span class="sk-name">推人</span>
+          <span class="keycap">J</span>
+        </button>
+        <button class="toy skill pc-key k-grab" id="pc-btn-grab" type="button" data-act="grab">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11V7a5 5 0 0 1 10 0v4"/><rect x="4" y="11" width="16" height="10" rx="4"/></svg>
+          <span class="sk-name" id="pc-grab-lbl">举起</span>
+          <span class="keycap">K</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile / Half-Screen Floating Joystick + Free-Orbit Camera Swipe + Ergonomic 4-Button Eggy Arc -->
+    <div id="touch-controls" hidden>
+      <div class="cam-drag-surface" id="cam-drag-zone"></div>
+      <div class="joy-surface" id="joy-zone">
+        <div class="joy-base" id="joy-base">
+          <div class="joy-knob" id="joy-knob"></div>
+        </div>
+      </div>
+      <div class="touch-skills">
+        <button class="toy skill t-btn k-jump" id="t-btn-jump" type="button">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          <span class="t-lbl">跳跃</span>
+        </button>
+        <button class="toy skill t-btn k-dash" id="t-btn-dash" type="button">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8l1-8Z"/></svg>
+          <span class="t-lbl">飞扑</span>
+        </button>
+        <button class="toy skill t-btn k-push" id="t-btn-push" type="button">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h11M13 7l5 5-5 5M19 6v12"/></svg>
+          <span class="t-lbl">推人</span>
+        </button>
+        <button class="toy skill t-btn k-grab" id="t-btn-grab" type="button">
+          <svg class="sk-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          <span class="t-lbl" id="t-grab-lbl">举起</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Watch Mode Candy Ticket Strip -->
+    <div id="watch-bar" hidden>
+      <span class="toy watch-seed-pill" id="watch-seed-tag">第6届</span>
+      <div class="watch-levels" id="watch-levels"></div>
+    </div>
+  </div>
+
+  <!-- ==================== V3 ZERO-SCRIM LIVE STAGE LOBBY ==================== -->
+  <div id="lobby-overlay">
+    <!-- Top Row (Automatically clears Bilibili status bar + capsule via --toy-top!) -->
+    <div class="lobby-top">
+      <div class="logo-wrap"><svg class="logo-svg" viewBox="-14 -8 368 86" aria-label="AI派对大乱斗" role="img"><defs><path id="lp1" d="M17.2,39.3L17.2,49.1L14.1,49.1L14.1,58.0L3.0,58.0L3.0,34.3Q3.0,27.4 6.7,23.6Q10.5,19.8 17.3,19.8Q23.9,19.8 27.0,23.2Q30.1,26.7 30.1,33.9L30.1,58.0L19.0,58.0L19.0,34.6Q19.0,32.5 18.5,31.6Q18.0,30.7 16.7,30.7Q14.1,30.7 14.1,34.6L14.1,39.3L17.2,39.3ZM48.0,20.6L48.0,58.0L36.9,58.0L36.9,20.6L48.0,20.6Z"/><path id="lp2" d="M62.1,15.0Q63.8,15.0 65.4,16.3Q67.0,17.6 68.4,18.8Q69.9,20.1 71.1,21.7Q72.3,23.3 72.3,25.1Q72.3,26.9 70.5,28.7Q68.7,30.5 67.3,30.5Q65.6,30.5 60.8,27.0Q56.0,23.5 56.0,20.9Q56.0,19.3 58.0,17.2Q60.0,15.0 62.1,15.0ZM77.8,60.2Q77.8,64.4 76.7,65.8Q75.6,67.1 72.3,67.1Q68.9,67.1 67.6,66.7Q66.2,66.2 66.2,65.4Q66.2,64.6 66.9,63.5Q69.9,58.6 71.2,56.0Q72.5,53.4 72.7,52.7Q72.9,52.0 72.9,50.7Q72.9,49.5 72.2,47.9Q71.4,46.4 70.4,45.7Q69.3,45.1 69.3,44.7Q69.3,44.4 69.7,43.9Q72.4,41.1 72.4,38.9Q72.4,36.7 70.6,34.4Q69.6,33.0 69.6,32.4Q69.6,31.7 70.8,30.7Q74.1,28.0 74.1,25.1Q74.1,23.4 73.1,21.5Q72.7,20.8 72.7,20.1Q72.7,19.5 74.0,19.1Q75.2,18.6 77.9,18.4Q88.2,17.6 99.4,15.9Q100.5,15.8 101.3,15.8Q104.0,15.8 104.7,17.7Q105.5,19.7 105.5,21.9Q105.5,25.1 103.5,25.1Q103.1,25.1 102.7,25.0Q102.3,24.9 101.7,24.9Q100.6,24.9 96.2,25.6Q91.9,26.2 88.2,26.7Q84.5,27.1 83.1,27.5Q81.8,27.8 80.5,28.9Q79.2,29.9 78.5,31.7Q77.8,33.4 77.8,35.9L77.8,60.2ZM79.6,35.9Q79.6,33.6 80.4,32.0Q81.2,30.4 82.7,29.6Q84.0,29.0 87.0,28.7L95.3,27.5Q100.6,26.8 101.2,26.8Q103.7,26.8 104.6,28.7Q105.4,30.6 105.4,32.2Q105.4,33.9 104.4,34.8Q103.3,35.8 101.3,36.2Q99.3,36.7 98.6,36.9Q98.0,37.2 98.0,38.3Q98.0,39.4 98.4,39.4Q98.8,39.4 99.9,38.8Q100.9,38.3 102.1,38.3Q103.9,38.3 105.1,40.2Q106.3,42.2 106.3,43.4Q106.3,44.7 104.9,46.0Q103.4,47.2 101.0,48.7Q100.2,49.2 100.2,49.7Q100.2,51.0 105.3,60.2Q105.9,61.2 105.9,62.2Q105.9,64.0 103.6,65.7Q101.3,67.4 99.0,67.4Q97.5,67.4 96.5,66.6Q95.4,65.8 95.4,65.3Q95.4,64.7 95.6,64.0Q96.1,62.3 96.1,59.9Q96.1,57.5 95.0,55.9Q93.8,54.3 92.3,53.9Q91.3,53.6 90.9,52.8Q90.5,52.0 89.8,48.5Q89.2,45.0 89.0,42.2Q88.8,39.5 88.7,39.0Q88.6,38.6 88.2,38.6Q87.8,38.6 87.4,38.8Q87.1,39.0 87.1,39.9Q87.1,43.7 88.1,48.9Q89.1,54.1 89.5,54.8Q89.9,55.4 90.8,55.4Q94.4,55.4 94.4,60.2Q94.4,61.9 94.1,62.8Q93.8,63.8 92.5,64.3Q91.3,64.8 88.1,65.4Q85.0,66.1 83.1,66.1Q81.3,66.1 80.4,64.8Q79.6,63.5 79.6,60.4L79.6,35.9ZM70.6,38.5Q70.6,40.0 69.1,41.9Q67.5,43.8 66.6,43.8Q66.3,43.8 65.8,43.7Q65.3,43.6 64.5,43.6L62.9,43.7Q62.5,43.7 62.2,43.5Q61.9,43.3 59.3,41.2Q56.8,39.2 55.9,38.5Q55.1,37.8 54.7,37.1Q54.2,36.3 54.2,35.5Q54.2,34.0 56.0,31.9Q57.8,29.7 60.1,29.7Q61.0,29.7 61.7,30.1Q62.4,30.4 64.8,32.1Q67.2,33.9 68.4,34.8Q69.6,35.8 70.1,36.6Q70.6,37.4 70.6,38.5ZM71.0,50.9Q71.0,51.8 70.5,53.3Q69.9,54.7 68.2,57.7Q66.6,60.8 65.1,62.7Q63.7,64.7 62.7,65.3Q61.6,65.9 60.6,65.9Q58.8,65.9 56.3,64.2Q53.8,62.5 53.8,60.2Q53.8,59.0 54.7,57.6L57.7,52.6Q59.8,49.2 60.5,47.9Q61.1,46.7 62.1,46.1Q63.1,45.5 64.4,45.5Q66.7,45.5 68.9,47.0Q71.0,48.5 71.0,50.9ZM156.8,23.1Q156.8,23.7 157.4,23.7Q160.1,23.7 161.1,24.9Q162.2,26.0 162.2,29.3Q162.2,32.5 161.1,33.7Q160.1,34.9 157.4,34.9Q157.1,34.9 156.9,35.0Q156.8,35.1 156.8,35.5L156.8,61.0Q156.8,64.2 155.4,65.9Q153.9,67.6 151.3,67.6L143.9,67.6Q141.1,67.6 140.0,66.2Q139.0,64.9 139.0,62.1Q139.0,59.3 139.8,58.1Q140.5,56.9 142.5,56.3Q144.5,55.8 147.2,54.0Q149.9,52.2 149.9,49.3Q149.9,46.4 147.4,41.3Q144.9,36.3 143.3,35.1Q141.7,34.0 139.8,34.0Q137.9,34.0 135.3,35.3Q134.4,35.7 133.7,35.7Q132.4,35.7 131.6,34.3Q130.8,32.9 130.8,29.8Q130.8,26.7 131.8,25.2Q132.8,23.7 136.2,23.7L145.0,23.7Q145.4,23.7 145.4,23.5Q145.5,23.3 145.5,22.9L145.5,18.9Q145.5,16.5 146.7,15.6Q147.9,14.8 151.2,14.8Q154.4,14.8 155.6,15.6Q156.8,16.5 156.8,18.9L156.8,23.1ZM130.8,18.1Q133.1,18.1 134.0,19.3Q134.8,20.4 134.8,21.2Q134.8,21.7 133.9,21.8Q131.1,22.2 130.0,24.1Q128.9,26.1 128.9,30.2Q128.9,35.9 131.6,37.3Q132.1,37.6 132.1,37.9Q132.1,38.6 130.2,43.9Q130.0,44.3 130.0,44.6Q130.0,45.0 130.3,45.3Q131.4,46.7 133.4,49.5Q135.4,52.2 135.9,53.2Q136.3,54.2 136.3,55.4Q136.3,56.6 134.5,58.7Q132.7,60.8 130.7,60.8Q128.2,60.8 126.1,57.9Q124.6,55.9 124.3,55.9Q124.0,55.9 123.8,56.2Q121.8,59.5 119.4,62.4Q117.0,65.3 114.7,65.3Q113.2,65.3 111.2,63.6Q109.2,61.9 109.2,60.0Q109.2,57.6 112.4,54.1Q114.3,51.8 115.8,49.8Q117.2,47.8 117.4,47.4Q117.6,47.0 117.6,46.9Q117.6,46.7 117.6,46.6Q117.5,46.4 114.9,43.0Q112.2,39.6 111.5,38.8Q109.6,36.5 109.6,34.5Q109.6,32.4 111.6,30.4Q113.6,28.3 115.4,28.3Q117.3,28.3 119.9,31.7L121.8,34.1Q122.6,35.2 122.8,35.2Q123.1,35.2 123.3,34.6Q123.5,34.0 123.9,32.0Q124.4,30.0 124.4,29.4Q124.4,28.8 123.6,28.8L120.9,28.8Q120.1,28.8 119.5,28.2Q117.1,26.1 115.4,26.1Q113.7,26.1 112.0,27.4Q111.5,27.8 111.1,27.8Q109.9,27.8 109.9,23.8Q109.9,19.9 111.0,19.0Q112.1,18.1 114.9,18.1L130.8,18.1ZM139.8,36.0Q141.4,36.0 142.6,37.1Q143.8,38.2 145.9,42.6Q147.9,47.0 147.9,48.9Q147.9,51.4 145.2,53.0Q142.6,54.6 141.1,54.6Q139.6,54.6 138.8,54.0Q138.0,53.4 137.5,52.2L135.4,47.8Q134.0,44.6 133.4,43.5Q132.9,42.4 132.9,41.3Q132.9,39.0 135.3,37.5Q137.7,36.0 139.8,36.0Z"/><path id="lp3" d="M213.5,25.1Q216.3,25.1 217.4,26.6Q218.5,28.0 218.5,31.1Q218.5,34.1 217.4,35.6Q216.2,37.0 213.5,37.0L202.2,37.0Q199.8,37.0 199.8,37.8Q199.8,38.6 202.9,43.8Q206.0,48.9 214.0,54.4Q218.5,57.6 218.5,60.5Q218.5,62.5 216.6,64.9Q214.8,67.3 212.4,67.3Q211.0,67.3 209.5,66.5Q207.9,65.7 204.6,63.4Q201.4,61.1 198.4,57.9Q195.4,54.8 194.8,53.9Q194.3,53.1 194.3,52.0Q194.3,50.9 195.0,49.7Q195.6,48.5 195.6,47.9Q195.6,47.2 195.2,47.0Q194.7,46.8 194.4,46.8Q194.1,46.8 193.9,47.4Q192.2,52.0 188.5,56.6Q184.9,61.2 180.6,64.3Q176.4,67.4 173.4,67.4Q170.5,67.4 168.8,65.1Q167.2,62.8 167.2,60.7Q167.2,57.8 171.5,55.0Q175.8,52.2 178.8,49.1Q181.8,46.0 183.6,42.7Q185.3,39.4 185.3,37.7Q185.3,37.0 184.3,37.0L172.9,37.0Q170.4,37.0 169.2,35.6Q168.0,34.3 168.0,31.1Q168.0,27.9 169.2,26.5Q170.4,25.1 172.9,25.1L185.6,25.1Q186.2,25.1 186.4,25.0Q186.7,24.9 186.7,24.2L186.7,20.0Q186.7,17.1 188.2,15.9Q189.7,14.7 193.1,14.7Q196.5,14.7 198.1,15.9Q199.6,17.1 199.6,20.0L199.6,24.1Q199.6,24.7 199.9,24.9Q200.1,25.1 200.9,25.1L213.5,25.1ZM263.1,48.8Q263.1,50.4 262.7,51.6Q261.7,53.8 261.7,55.1Q261.7,55.8 262.5,55.8Q263.3,55.8 263.6,55.4Q263.8,55.0 264.1,53.7Q265.1,49.5 268.4,49.5Q270.1,49.5 272.3,50.5Q274.4,51.5 274.4,53.9Q274.4,55.4 273.3,59.5Q272.2,63.6 271.5,64.8Q270.8,66.1 269.6,66.7Q268.3,67.4 266.5,67.4L259.6,67.4Q255.9,67.4 254.3,66.0Q252.6,64.6 252.6,61.3L252.6,43.0Q252.6,42.0 253.0,41.3Q253.9,39.8 253.9,36.4Q253.9,33.0 253.0,31.7Q252.6,31.0 252.6,29.8L252.6,20.9Q252.6,18.2 253.8,16.9Q254.9,15.7 257.9,15.7Q260.9,15.7 262.0,16.5Q263.1,17.3 263.1,20.6L263.1,48.8ZM247.6,31.5Q250.3,31.5 251.1,32.7Q251.9,34.0 251.9,36.6Q251.9,39.2 250.9,40.4Q249.9,41.6 247.6,41.6L242.7,41.6Q241.7,41.6 241.7,42.5Q241.7,43.3 241.7,43.6Q241.8,43.8 242.1,43.8Q247.3,43.8 248.6,44.5Q250.0,45.2 250.0,48.0L250.0,61.5Q250.0,64.9 248.7,66.1Q247.4,67.2 244.0,67.2L228.8,67.2Q223.7,67.2 223.7,61.6L223.7,48.0Q223.7,46.4 224.2,45.5Q224.6,44.7 226.1,44.2Q227.7,43.8 231.0,43.8Q231.5,43.8 231.5,42.9Q231.5,42.1 231.4,41.8Q231.2,41.6 231.0,41.6L226.0,41.6Q221.9,41.6 221.9,36.2Q221.9,33.6 222.8,32.5Q223.8,31.3 226.0,31.3L230.8,31.3Q231.2,31.3 231.4,31.1Q231.5,30.9 231.5,30.1Q231.5,29.2 231.4,29.0Q231.2,28.7 230.8,28.7L227.2,28.7Q224.9,28.7 224.2,26.6Q223.5,24.6 223.5,22.5Q223.5,18.8 226.8,18.5Q234.8,17.9 243.5,16.1Q245.2,15.7 246.2,15.7Q248.8,15.7 249.7,18.0Q250.6,20.3 250.6,22.0Q250.6,23.7 248.8,25.0Q247.0,26.2 242.8,27.6Q242.3,27.9 242.2,28.3Q242.0,28.7 242.0,29.9Q242.0,31.0 242.0,31.3Q242.1,31.5 242.3,31.5L247.6,31.5ZM239.5,57.9L239.5,53.0Q239.5,52.3 239.3,52.1Q239.1,52.0 238.5,52.0L234.3,52.0Q233.6,52.0 233.5,52.2Q233.4,52.5 233.4,53.0L233.4,57.9Q233.4,58.5 233.6,58.6Q233.7,58.8 234.3,58.8L238.5,58.8Q239.1,58.8 239.3,58.6Q239.5,58.4 239.5,57.9ZM324.8,45.0Q325.3,44.9 325.7,44.9Q328.2,44.9 329.1,46.8Q330.0,48.8 330.0,51.3Q330.0,53.9 329.0,54.9Q328.0,56.0 326.0,56.2L320.6,56.8Q320.0,56.9 320.0,57.4L320.0,62.9Q320.0,66.0 318.6,66.8Q317.3,67.6 313.1,67.6Q308.9,67.6 307.5,66.8Q306.1,66.0 306.1,62.9L306.1,59.1Q306.1,58.5 305.2,58.6L284.8,61.0Q284.3,61.1 283.8,61.1Q281.1,61.1 280.3,58.7Q279.5,56.4 279.5,54.2Q279.5,52.0 280.5,51.0Q281.5,50.0 283.5,49.8L292.8,48.6Q293.2,48.6 293.5,48.6Q293.8,48.6 294.5,48.9Q296.8,49.9 298.6,49.9Q300.5,49.9 301.9,48.0Q302.0,47.8 302.5,47.6Q302.9,47.5 304.9,47.2Q306.0,47.0 306.0,46.3L306.0,19.6Q306.0,16.8 307.5,15.9Q309.0,14.9 313.0,14.9Q316.9,14.9 318.5,15.9Q320.0,16.9 320.0,19.6L320.0,44.9Q320.0,45.5 320.6,45.4L324.8,45.0ZM298.4,32.4Q297.2,32.4 295.6,31.5Q293.9,30.7 290.9,29.2Q287.9,27.8 286.8,27.4Q285.7,26.9 285.1,26.2Q284.6,25.5 284.6,24.1Q284.6,22.7 286.1,20.1Q287.6,17.5 289.8,17.5Q290.8,17.5 292.9,18.3Q295.0,19.0 297.7,20.5Q300.5,21.9 301.5,22.6Q302.5,23.4 303.0,24.2Q303.4,24.9 303.4,25.8Q303.4,27.5 302.0,30.0Q300.6,32.4 298.4,32.4ZM298.0,47.6Q296.9,47.6 295.3,47.0Q291.3,45.3 285.9,43.3Q283.5,42.4 283.5,40.2Q283.5,38.7 284.7,36.0Q286.0,33.2 288.1,33.2Q290.3,33.2 295.2,35.1Q300.1,37.1 301.2,38.1Q302.4,39.2 302.4,40.8Q302.4,42.4 301.2,45.0Q300.0,47.6 298.0,47.6Z"/></defs><g transform="translate(0,5.5)" fill="#2B2350" stroke="#2B2350" stroke-width="17" stroke-linejoin="round"><use href="#lp1"/><use href="#lp2"/><use href="#lp3"/></g><g fill="#FFFFFF" stroke="#FFFFFF" stroke-width="15" stroke-linejoin="round"><use href="#lp1"/><use href="#lp2"/><use href="#lp3"/></g><g fill="none" stroke="#2B2350" stroke-width="6.5" stroke-linejoin="round"><use href="#lp1"/><use href="#lp2"/><use href="#lp3"/></g><use href="#lp1" fill="#4CC3FF"/><use href="#lp2" fill="#FFCB2E"/><use href="#lp3" fill="#FF6F9C"/></svg></div>
+      <div class="lobby-tools">
+        <button class="toy tool-btn" id="btn-bgm" type="button" aria-label="音乐开关" title="背景音乐">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        </button>
+        <button class="toy tool-btn" id="btn-sfx" type="button" aria-label="音效开关" title="交互音效">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>
+        </button>
+        <button class="toy tool-btn perk-btn" id="btn-perks" type="button" aria-label="粉丝解锁与奖励">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7Z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7Z"/></svg>
+          <span>福利</span>
+        </button>
+        <button class="toy tool-btn" id="btn-credits" type="button" aria-label="玩法与鸣谢">?</button>
+      </div>
+    </div>
+
+    <!-- Middle: Open S4 Red-Carpet Stage + Compact Current Loadout Pill -->
+    <div class="lobby-stage-spacer">
+      <div class="toy v3-load-pill" id="v3-load-pill" hidden>
+        <span class="v3-load-dot"></span>
+        <span id="v3-load-text">3D 伙伴登场中 0 / 9</span>
+      </div>
+      <div class="stage-pills">
+        <div class="toy hero-name-pill" id="lobby-hero-pill">
+          <button class="hero-step" id="btn-hero-prev" type="button" aria-label="上一位角色">‹</button>
+          <span class="hero-dot" id="lobby-hero-dot"></span>
+          <strong id="lobby-hero-name">DeepSeek</strong>
+          <small id="lobby-hero-sub">R1 超级大冲关 · 官方 9 AI</small>
+          <button class="hero-step" id="btn-hero-next" type="button" aria-label="下一位角色">›</button>
+        </div>
+        <button class="toy dance-pill" id="btn-lobby-dance" type="button" title="切换自由派对或全员齐舞">♪ 自由派对</button>
+      </div>
+    </div>
+
+    <!-- Bottom Compact Home Dock (Zero Scroll on EVERY viewport!) -->
+    <div class="home-dock">
+      <button class="toy go-btn" id="btn-start" type="button">
+        <span class="go-main" id="btn-start-main">开打！</span>
+        <span class="go-sub" id="btn-start-sub">1v8 · R1 三段连贯超级大冲关</span>
+      </button>
+      <div class="home-nav">
+        <button class="toy nav-card nav-level" id="btn-open-levels" type="button">
+          <span class="nc-tag" id="nav-lv-code">R1</span>
+          <strong class="nc-title">选关卡</strong>
+          <small class="nc-sub" id="nav-lv-sub">单人 / 合作</small>
+        </button>
+        <button class="toy nav-card nav-hero" id="btn-open-roster" type="button">
+          <img class="nc-av" id="nav-hero-av" alt="角色">
+          <strong class="nc-title">形象与阵容</strong>
+          <small class="nc-sub" id="nav-hero-sub">换角 / 队友 / 观战</small>
+        </button>
+        <button class="toy nav-card nav-bot" id="btn-open-bots" type="button">
+          <span class="nc-tag tag-bot">TOP9</span>
+          <strong class="nc-title">Bot 挑战榜</strong>
+          <small class="nc-sub" id="nav-bot-sub">交代码 · 滚动混战</small>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== STEP 1: TWO-LEVEL STAGE SELECTOR DRAWER ==================== -->
+  <div id="drawer-levels" class="drawer-mask" hidden>
+    <div class="toy drawer-sheet">
+      <div class="drawer-head">
+        <div>
+          <h2 class="drawer-title">第 1 步 · 选择比赛关卡</h2>
+          <p class="drawer-sub">先选单人还是团队合作，再挑想打的关卡</p>
+        </div>
+        <button class="toy close-x" data-close="drawer-levels" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="cat-tabs" role="tablist">
+        <button class="toy cat-tab active" id="cat-solo" data-cat="solo" type="button">单人乱斗 (29 关)</button>
+        <button class="toy cat-tab" id="cat-group" data-cat="group" type="button">团队合作 (5 关)</button>
+      </div>
+
+      <div class="drawer-body" id="level-card-container"></div>
+
+      <div class="drawer-foot">
+        <button class="toy btn-sky" id="btn-lv-next-roster" type="button">下一步：选形象与对手 →</button>
+        <button class="toy btn-yolk" id="btn-lv-go-now" type="button">直接开打！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== STEP 2: HERO, TEAMMATES & OPPONENT POOL DRAWER ==================== -->
+  <div id="drawer-roster" class="drawer-mask" hidden>
+    <div class="toy drawer-sheet">
+      <div class="drawer-head">
+        <div>
+          <h2 class="drawer-title">第 2 步 · 形象、队友与对手</h2>
+          <p class="drawer-sub" id="roster-unlock-hint">3 位免费首发 · 关注解锁 3 位 · 三连解锁 3 位（全部同物理属性）</p>
+        </div>
+        <button class="toy close-x" data-close="drawer-roster" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Play vs Watch Mode Switch -->
+        <div class="sec-row">
+          <span class="sec-lbl">玩法模式</span>
+          <div class="seg-pair">
+            <button class="toy seg-btn active" id="tab-play" data-mode="play" type="button">我来打 1v8</button>
+            <button class="toy seg-btn" id="tab-watch" data-mode="watch" type="button">看 AI 互撕</button>
+          </div>
+        </div>
+
+        <!-- Play Mode: Hero Skin Grid -->
+        <div id="pane-play-roster">
+          <div class="sec-row">
+            <span class="sec-lbl">选择出场形象（全部角色同物理属性）</span>
+            <button class="toy mini-btn" id="btn-refresh-unlock-roster" type="button">刷新解锁</button>
+          </div>
+          <div class="hero-grid" id="lobby-char-grid"></div>
+          <div class="toy lock-banner" id="roster-lock-banner" hidden>
+            <span id="roster-lock-msg">关注 UP 主「刘小康jwj」解锁 Astra / Opus / Sol；一键三连解锁 Kimi / Carbon / Neon！</span>
+            <div class="lock-acts">
+              <button class="toy mini-btn btn-sky" id="btn-lock-go" type="button">去解锁</button>
+              <button class="toy mini-btn btn-yolk" id="btn-try-once" type="button" hidden>试用 1 局</button>
+              <button class="toy mini-btn" id="btn-refresh-unlock-banner" type="button">刷新状态</button>
+            </div>
+          </div>
+
+          <!-- 3v3v3 Custom Teammates (visible for T1/T3) -->
+          <div class="sub-panel" id="teammate-panel" hidden>
+            <div class="sec-row">
+              <span class="sec-lbl">3v3v3 自选 2 名队友 <small id="tm-count">(随机分配)</small></span>
+              <button class="toy mini-btn" id="btn-clear-tm" type="button">恢复随机</button>
+            </div>
+            <div class="tm-chips" id="teammate-grid"></div>
+          </div>
+
+          <!-- Opponent Pool Selector -->
+          <div class="sub-panel">
+            <div class="sec-row">
+              <span class="sec-lbl">对手阵容</span>
+              <span class="sec-note" id="opp-pool-note">官方 9 家 S1 真实代码</span>
+            </div>
+            <div class="pool-pills">
+              <button class="toy pool-btn active" id="pool-official" data-pool="official" type="button">官方 9 AI</button>
+              <button class="toy pool-btn" id="pool-top8" data-pool="top8" type="button">网友前 8 强</button>
+              <button class="toy pool-btn" id="pool-custom" data-pool="custom" type="button">自选网友 Bot (<span id="custom-opp-cnt">0</span>)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Watch Mode Settings -->
+        <div id="pane-watch" hidden>
+          <div class="sec-lbl" style="margin-bottom:6px">观战阵容与种子</div>
+          <div class="seed-stack">
+            <button class="toy seed-pill active" id="seed-s06" data-seed="s06" type="button">第 6 届视频原版 9 AI</button>
+            <button class="toy seed-pill" id="seed-rand" data-seed="random" type="button">官方 9 AI 随机全新局</button>
+            <button class="toy seed-pill" id="seed-league" data-seed="league" type="button">网友滚动前 9 强混战直播</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="drawer-foot">
+        <button class="toy btn-cream" id="btn-roster-back-lv" type="button">← 换关卡</button>
+        <button class="toy btn-yolk" id="btn-roster-go" type="button">确认开打！</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== BOT CHALLENGE & ROLLING TOP-9 LEAGUE DRAWER ==================== -->
+  <div id="drawer-bots" class="drawer-mask" hidden>
+    <div class="toy drawer-sheet drawer-tall">
+      <div class="drawer-head">
+        <div>
+          <h2 class="drawer-title">Bot 挑战广场 · 前九滚动混战</h2>
+          <p class="drawer-sub" id="bot-net-status">连接 aiyundonghui.com 实时榜单中…</p>
+        </div>
+        <button class="toy close-x" data-close="drawer-bots" type="button" aria-label="关闭">×</button>
+      </div>
+
+      <div class="bot-tabs" role="tablist">
+        <button class="toy btab active" id="btab-league" data-btab="league" type="button">滚动前 9 榜</button>
+        <button class="toy btab" id="btab-all" data-btab="all" type="button">全部网友 Bot</button>
+        <button class="toy btab" id="btab-submit" data-btab="submit" type="button">提交我的 Bot</button>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Tab 1: Rolling Top-9 STS(9) Championship -->
+        <div id="bpanel-league">
+          <div class="toy league-banner" id="league-banner">
+            <div class="lb-info">
+              <strong id="league-sync-title">4 届 STS(9) 全对称前九混战（40 局）</strong>
+              <span id="league-sync-sub">主榜按 4 届千分总均分排序，前九名单变化后可即时触发互殴刷新！</span>
+            </div>
+            <div class="lb-actions">
+              <button class="toy mini-btn btn-yolk" id="btn-run-league" type="button">跑 40 局刷新前九</button>
+              <button class="toy mini-btn btn-sky" id="btn-fight-top8" type="button">1v8 踢馆前 8 强</button>
+              <button class="toy mini-btn btn-cream" id="btn-watch-top9" type="button">3D 观战前 9</button>
+            </div>
+          </div>
+          <div class="progress-box" id="league-progress-box" hidden>
+            <div class="prog-text" id="league-prog-text">准备中…</div>
+            <div class="prog-track"><div class="prog-fill" id="league-prog-fill"></div></div>
+            <button class="toy mini-btn btn-strawberry" id="btn-cancel-league" type="button">取消</button>
+          </div>
+          <div class="bot-table" id="league-table"></div>
+        </div>
+
+        <!-- Tab 2: All Submitted Community Bots (paginated + pick to fight/team) -->
+        <div id="bpanel-all" hidden>
+          <div class="sec-row" style="margin-bottom:8px">
+            <span class="sec-note" id="all-bots-meta">点「挑战」可勾选 1–8 位网友 Bot 进你的 1v8 对局</span>
+            <button class="toy mini-btn btn-yolk" id="btn-fight-picked" type="button">开打已选 (<span id="picked-cnt-btn">0</span>)</button>
+          </div>
+          <div class="bot-table" id="all-bots-table"></div>
+          <div class="pager-row" id="all-bots-pager"></div>
+        </div>
+
+        <!-- Tab 3: Submit Your Own JS Bot (Zero free-text inputs: uses Bilibili nickname + file/template import!) -->
+        <div id="bpanel-submit" hidden>
+          <div class="toy bili-profile-card">
+            <div class="bpc-row">
+              <span class="bpc-lbl">参赛署名（自动同步 B 站昵称）</span>
+              <strong class="bpc-name" id="bili-user-name">B站派对玩家</strong>
+            </div>
+            <div class="bpc-row">
+              <span class="bpc-lbl">Bot 上榜名称</span>
+              <strong class="bpc-bot" id="bot-auto-name">B站派对玩家·派对Bot</strong>
+            </div>
+            <div class="bot-title-chips" id="bot-title-chips">
+              <button class="toy bt-chip active" data-title="派对Bot" type="button">派对Bot</button>
+              <button class="toy bt-chip" data-title="冰面战神" type="button">冰面战神</button>
+              <button class="toy bt-chip" data-title="抢镜C位" type="button">抢镜C位</button>
+              <button class="toy bt-chip" data-title="推人大帝" type="button">推人大帝</button>
+              <button class="toy bt-chip" data-title="冲关狂魔" type="button">冲关狂魔</button>
+              <button class="toy bt-chip" data-title="合作劳模" type="button">合作劳模</button>
+            </div>
+          </div>
+
+          <div class="sec-row" style="margin:8px 0 6px">
+            <span class="sec-lbl">载入 Bot 代码（需含 <code>decide(state, mem)</code>，<span id="bot-code-size">未载入</span>）</span>
+            <div class="lock-acts">
+              <button class="toy mini-btn" id="btn-fill-sample" type="button">填入示例模板</button>
+              <button class="toy mini-btn" id="btn-paste-bot-code" type="button">剪贴板导入</button>
+              <label class="toy mini-btn file-lbl">导入 .js<input id="inp-bot-file" type="file" accept=".js,.txt" hidden></label>
+            </div>
+          </div>
+          <pre class="toy-code-preview" id="bot-code-preview">// 点击上方「填入示例模板」「导入 .js」或「剪贴板导入」载入你的 Bot 策略代码</pre>
+
+          <div class="progress-box" id="qual-progress-box" hidden>
+            <div class="prog-text" id="qual-prog-text">正在跑 20 局初评…</div>
+            <div class="prog-track"><div class="prog-fill" id="qual-prog-fill"></div></div>
+          </div>
+
+          <div class="toy eval-card" id="qual-result-card" hidden></div>
+
+          <div class="submit-foot">
+            <button class="toy btn-sky" id="btn-local-try-bot" type="button">先在 3D 里和我的 Bot 练一局</button>
+            <button class="toy btn-yolk" id="btn-run-qual-submit" type="button">跑 20 局初评并上传冲榜</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TWO-TIER UNLOCK / PERKS MODAL ==================== -->
+  <div id="perks-overlay" class="modal-mask" hidden>
+    <div class="toy modal-card perks-card">
+      <div class="drawer-head">
+        <h2 class="modal-title" style="margin:0">粉丝互动回礼</h2>
+        <button class="toy close-x" data-close="perks-overlay" type="button" aria-label="关闭">×</button>
+      </div>
+      <p class="perk-intro">全部 34 关、Bot 挑战与首发 3 位角色（DeepSeek / 豆包 / 千问）永久免费、零数值增益！关注与三连可解锁其余 6 位全阵容角色与专属特效：</p>
+
+      <div class="perk-tier" id="perk-tier-follow">
+        <div class="pt-head">
+          <strong>第一步 · 关注 UP 主「刘小康jwj」</strong>
+          <span class="pt-badge" id="perk-follow-status">未解锁</span>
+        </div>
+        <p>立即解锁 <strong>Astra / Opus / Sol</strong> 3 位角色 + 3v3v3 组队关自由挑选 2 名队友！</p>
+        <div class="pt-foot">
+          <span class="pt-sub" id="perk-follow-hint">点下方跳转主页关注后回来点「刷新解锁」</span>
+          <button class="toy mini-btn btn-sky" id="btn-perk-go-follow" type="button">去关注 UP 主</button>
+        </div>
+      </div>
+
+      <div class="perk-tier" id="perk-tier-video">
+        <div class="pt-head">
+          <strong>第二步 · 一键三连解锁（点赞 + 投币 + 收藏）</strong>
+          <span class="pt-badge" id="perk-video-status">进度 0/3</span>
+        </div>
+        <div class="triple-check-row" id="triple-check-row">
+          <span class="tc-chip" id="tc-like">○ 👍 点赞</span>
+          <span class="tc-chip" id="tc-coin">○ 🪙 投币</span>
+          <span class="tc-chip" id="tc-fav">○ ⭐ 收藏</span>
+        </div>
+        <p id="perk-video-desc">集齐三连立即解锁 <strong>Kimi / Carbon / Neon</strong> 3 位角色 + 彩虹星光飞扑尾迹 + 金色名牌（单项/双项也会提前点亮名牌与尾迹）！</p>
+        <div class="pt-foot">
+          <span class="pt-sub" id="perk-video-hint">支持本期配套视频或 UP 主近期视频三连</span>
+          <button class="toy mini-btn btn-strawberry" id="btn-perk-go-video" type="button">去给视频三连</button>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="toy btn-sky" id="btn-perks-refresh" type="button">刷新解锁状态</button>
+        <button class="toy btn-yolk" data-close="perks-overlay" type="button">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== PAUSE MODAL ==================== -->
+  <div id="pause-overlay" class="modal-mask" hidden>
+    <div class="toy modal-card pause-card">
+      <h2 class="modal-title">比赛暂停</h2>
+      <div class="pause-stack">
+        <button class="toy btn-yolk" id="btn-resume" type="button">继续游戏</button>
+        <button class="toy btn-sky" id="btn-pause-restart" type="button">重玩本关</button>
+        <button class="toy btn-cream" id="btn-cam" type="button">切换视角：自由追尾</button>
+        <button class="toy btn-strawberry" id="btn-mode-pill" type="button">返回大厅选关</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== STEPPED PODIUM RESULT MODAL ==================== -->
+  <div id="result-overlay" class="modal-mask" hidden>
+    <div class="toy modal-card res-card">
+      <div class="res-head">
+        <h2 class="modal-title" id="res-title">本关结算</h2>
+        <span class="toy res-badge" id="res-badge">已完成 1 关</span>
+      </div>
+      <div class="podium-stage" id="res-podium"></div>
+      <div class="res-list" id="res-list"></div>
+
+      <!-- Gentle Post-Match Follow / Video Thank-You Card (max once per day, never blocks replay!) -->
+      <div class="toy post-perk-box" id="res-perk-box" hidden>
+        <div class="ppb-txt" id="res-perk-msg">关注 UP 主刘小康，解锁其余 6 位伙伴与组队自选队友！</div>
+        <div class="ppb-acts">
+          <button class="toy mini-btn btn-sky" id="btn-res-refresh-perk" type="button">刷新状态</button>
+          <button class="toy mini-btn" id="btn-res-dismiss-perk" type="button">今日不再提示</button>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="toy btn-yolk" id="btn-next-level" type="button">下一关</button>
+        <button class="toy btn-sky" id="btn-replay-level" type="button">再来一局</button>
+        <button class="toy btn-cream" id="btn-back-lobby" type="button">回大厅</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== HELP / CREDITS MODAL ==================== -->
+  <div id="credit-overlay" class="modal-mask" hidden>
+    <div class="toy modal-card credit-card">
+      <h2 class="modal-title">玩法与开源鸣谢</h2>
+      <div class="credit-body">
+        <p><strong>怎么玩：</strong>PC 用 <code>WASD</code> / 方向键移动，<code>Space</code> 跳跃（支持跳+飞扑连招）、<code>Shift</code> 飞扑、<code>J</code> 推人、<code>K</code> 举起/扔出，鼠标拖拽转视角、滚轮缩放、<code>C</code> 切视角；手机左半屏摇杆、右半屏滑动转视角、右下角四键释放技能。</p>
+        <p><strong>9 家 AI 真实参赛代码：</strong>Claude-Opus-5.6、DeepSeek-V4.1-Flash、Coze-2.2-Turbo（豆包）、GPT-6.2-Sol、GPT-6.3-Astra、Gemini-4-Carbon、Gemini-4-Neon、Kimi-K3.1-Pro、Qwen-4-Max。</p>
+        <p><strong>Bot 滚动前九混战：</strong>网友自写 <code>decide(state, mem)</code> 经 20 局初评冲榜；前 9 名变动时执行 4 届 STS(9) 全对称 40 局互殴，按 4 届千分均分即时滚动排位。</p>
+        <p><strong>技术鸣谢：</strong>Three.js (MIT)、AI 运动会《AI 派对大乱斗》第一届原始引擎与 3D Q 版角色体系，配套官网 <code>aiyundonghui.com</code>。</p>
+      </div>
+      <div class="modal-actions">
+        <button class="toy btn-yolk" id="btn-close-credits" type="button">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CODE VIEWER MODAL ==================== -->
+  <div id="code-overlay" class="modal-mask" hidden>
+    <div class="toy modal-card code-modal">
+      <div class="drawer-head">
+        <h2 class="modal-title" id="code-modal-title" style="margin:0">Bot 源码</h2>
+        <button class="toy close-x" data-close="code-overlay" type="button" aria-label="关闭">×</button>
+      </div>
+      <pre class="code-pre" id="code-modal-pre"></pre>
+      <div class="modal-actions">
+        <button class="toy btn-sky" id="btn-copy-code" type="button">复制代码</button>
+        <button class="toy btn-yolk" data-close="code-overlay" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
