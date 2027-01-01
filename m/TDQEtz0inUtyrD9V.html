@@ -1,0 +1,2287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/TDQEtz0inUtyrD9V/70306303589376-v157978/"><script>window.__TOY_META__={"toy_id":70306303589376,"author_mid":0,"room":false};window.__TOY_SLUG__="TDQEtz0inUtyrD9V";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70306303589376;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/TDQEtz0inUtyrD9V/70306303589376-v157978/index.html");}</script>
+<script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<script>
+/* safeArea 早期占位：不等 body 末尾，尽量早点留白，避免首帧被胶囊盖住 */
+(function(){
+  function num(v){var n=Number(v);return isFinite(n)&&n>0?Math.round(n):0;}
+  function early(){
+    try{
+      var t=window.toy; if(!t||typeof t.getContainerState!=='function') return;
+      var p=t.getContainerState(); if(!p||!p.then) return;
+      p.then(function(st){
+        var sa=(st&&st.safeArea)||{}, a=num(sa.top),b=num(sa.right),c=num(sa.bottom),d=num(sa.left);
+        var r=document.documentElement.style;
+        r.setProperty('--sa-top',a+'px'); r.setProperty('--sa-right',b+'px');
+        r.setProperty('--sa-bottom',c+'px'); r.setProperty('--sa-left',d+'px');
+        if(a||b||c||d){document.body.classList.add('has-safearea');}
+      }).catch(function(){});
+    }catch(e){}
+  }
+  if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',early);}
+  else{early();}
+})();
+</script>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>我心中的2026 KPL年度TOP10选手</title>
+<style>
+  :root{
+    --bg:#0a1a33; --bg2:#0d2140; --line:rgba(120,170,255,.22);
+    --panel:rgba(18,42,74,.55); --panel2:rgba(30,58,95,.6);
+    --txt:#eaf2ff; --sub:#8fb0e0; --gold:#ffd766; --silver:#cfe4ff; --bronze:#f0b98a;
+    --blue:#3fa9ff; --cyan:#38e1ff; --accent:#2b8fff; --ok:#3fb950; --danger:#ff6b6b;
+    --card-w:140px; --radius:14px;
+    --fancy:"Inter","Barlow","Barlow Semi Condensed","Rajdhani","Oswald","Segoe UI",
+      "Helvetica Neue",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    --fancy-cn:"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Source Han Sans SC",
+      "Noto Sans CJK SC",sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;min-height:100%;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+    color:var(--txt);
+    background:
+      radial-gradient(1200px 600px at 80% -10%, rgba(56,225,255,.18), transparent 60%),
+      radial-gradient(900px 500px at 0% 100%, rgba(43,143,255,.18), transparent 55%),
+      linear-gradient(160deg,#081328,#0a1c38 55%,#07101f);
+    overflow-x:hidden;}
+  button{font-family:inherit;cursor:pointer;border:none;outline:none;color:inherit;}
+  input{font-family:inherit;}
+
+  /* ===== 顶部栏 ===== */
+  header{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:12px;
+    padding:10px 18px;background:linear-gradient(180deg,rgba(6,14,28,.92),rgba(6,14,28,.55));
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line);}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;white-space:nowrap;}
+  .brand .logo{width:26px;height:26px;border-radius:7px;
+    background:linear-gradient(135deg,#38e1ff,#2b8fff);display:flex;align-items:center;
+    justify-content:center;font-size:14px;color:#04122b;font-weight:900;}
+  .tabs{display:flex;background:rgba(10,26,48,.7);border:1px solid var(--line);
+    border-radius:999px;padding:3px;margin:0 auto;}
+  .tab{padding:6px 18px;border-radius:999px;font-size:13px;color:var(--sub);background:transparent;transition:.2s;}
+  .tab.on{background:linear-gradient(180deg,rgba(56,225,255,.25),rgba(43,143,255,.25));
+    color:#fff;box-shadow:0 0 12px rgba(56,225,255,.35) inset;}
+  .top-right{display:flex;align-items:center;gap:8px;}
+  .login-btn{background:linear-gradient(180deg,#38e1ff,#2b8fff);color:#04122b;font-weight:700;
+    border-radius:999px;padding:6px 14px;font-size:12px;}
+
+  /* ===== 页面容器 ===== */
+  main{position:relative;}
+  .page{display:none;padding:8px 16px 96px;max-width:1500px;margin:0 auto;}
+  .page.on{display:block;}
+
+  /* 标题 */
+  .hero{text-align:center;padding:14px 0 6px;}
+  .hero .bilibili{color:#00a1d6;font-weight:800;font-size:15px;letter-spacing:1px;}
+  .hero h1{margin:6px 0 0;font-size:clamp(22px,3.4vw,40px);font-weight:900;line-height:1.15;
+    background:linear-gradient(180deg,#fff 30%,#8fd6ff 70%,#ffd766 130%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:0 0 30px rgba(56,225,255,.25);}
+  .hero .kpl{color:var(--gold);}
+
+  /* ===== 排名区 ===== */
+  .board{display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px 0 4px;}
+  .row{display:flex;gap:12px;justify-content:center;align-items:flex-end;flex-wrap:wrap;}
+  .slot{position:relative;width:var(--card-w);height:188px;border-radius:14px;
+    background:linear-gradient(180deg,rgba(30,60,100,.55),rgba(12,30,56,.65));
+    border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:8px;transition:.18s;overflow:hidden;flex:0 0 auto;}
+  .slot:hover{transform:translateY(-2px);}
+  .slot:not(.r1):not(.r2):not(.r3):hover{border-color:rgba(56,225,255,.5);
+    box-shadow:0 6px 22px rgba(0,0,0,.35),0 0 14px rgba(56,225,255,.18);}
+  .slot.r1:hover{box-shadow:0 0 0 1px rgba(255,255,255,.34) inset,0 0 12px rgba(255,215,90,.55),0 0 26px rgba(255,190,40,.3),0 10px 24px rgba(0,0,0,.48);}
+  .slot.r2:hover{box-shadow:0 0 0 1px rgba(255,255,255,.26) inset,0 0 10px rgba(170,215,255,.44),0 0 20px rgba(120,180,255,.22),0 8px 20px rgba(0,0,0,.42);}
+  .slot.r3:hover{box-shadow:0 0 0 1px rgba(255,235,210,.26) inset,0 0 9px rgba(240,170,90,.4),0 0 16px rgba(210,125,45,.2),0 8px 18px rgba(0,0,0,.42);}
+  .slot .num{font-family:"Barlow","Rajdhani","Oswald","DIN Alternate","Impact",sans-serif;font-size:42px;font-weight:900;font-style:italic;
+    color:#bfe4ff;text-shadow:0 2px 8px rgba(0,0,0,.4);line-height:1;letter-spacing:1px;}
+  .slot .wm{position:absolute;top:50%;left:50%;width:96px;height:96px;transform:translate(-50%,-58%);
+    opacity:.17;pointer-events:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.35));
+    background:url('./assets/kpl_logo_white.png') center/contain no-repeat;}
+  .slot .plus{width:34px;height:34px;border-radius:50%;border:1px solid rgba(56,225,255,.6);
+    display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--cyan);
+    background:rgba(10,30,55,.5);z-index:2;}
+  .slot .label{font-size:12px;color:var(--sub);z-index:2;}
+  /* 填充态 */
+  .slot.filled .num,.slot.filled .wm,.slot.filled .plus,.slot.filled .label{display:none;}
+  .slot .filled-box{display:none;position:absolute;inset:0;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:10px;}
+  .slot.filled .filled-box{display:flex;}
+  .slot .photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:1;
+    transition:transform .45s cubic-bezier(.2,.7,.3,1),filter .3s;
+    filter:none;}
+  .slot.filled:hover .photo{transform:scale(1.045);}
+  /* 照片已改为纯智能裁切（无渐变），此处仅在名字区做一层轻压，保证文字可读 */
+  .slot .shade{position:absolute;inset:0;
+    background:linear-gradient(180deg,
+                      rgba(6,14,28,0) 0%,
+                      rgba(6,14,28,0) 74%,
+                      rgba(6,14,28,.34) 88%,
+                      rgba(6,14,28,.58) 100%);}
+  .slot .info{position:relative;z-index:2;text-align:center;padding:0 6px 2px;
+    transform:translateZ(0);transition:transform .25s;}
+  .slot.filled:hover .info{transform:translateY(-2px);}
+  .slot .fn{font-family:var(--fancy-cn),var(--fancy);font-size:23px;font-weight:800;letter-spacing:.8px;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+    text-shadow:0 2px 4px rgba(0,0,0,.75),0 0 18px rgba(90,180,255,.28);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;}
+  .slot .ft{font-size:12px;color:#cbe6ff;letter-spacing:1.6px;margin-top:3px;font-weight:600;
+    text-shadow:0 1px 3px rgba(0,0,0,.7);opacity:.92;}
+  /* 名字上方一道细亮线，和照片分层 */
+  .slot .info::before{content:"";display:block;width:26px;height:2px;margin:0 auto 6px;border-radius:2px;
+    background:linear-gradient(90deg,transparent,rgba(120,205,255,.75),transparent);}
+  .slot.r1 .fn{text-shadow:0 2px 4px rgba(0,0,0,.7),0 0 20px rgba(255,205,80,.32);}
+  .slot.r1 .info::before{background:linear-gradient(90deg,transparent,rgba(255,215,90,.85),transparent);}
+  .slot.r3 .info::before{background:linear-gradient(90deg,transparent,rgba(240,170,90,.8),transparent);}
+  .slot .chg{position:absolute;top:7px;right:7px;z-index:3;font-size:10px;color:var(--cyan);
+    border:1px solid rgba(120,205,255,.35);border-radius:6px;padding:2px 6px;
+    background:rgba(8,20,40,.62);backdrop-filter:blur(3px);opacity:0;transition:.2s;}
+  .slot.filled:hover .chg{opacity:1;}
+  @media (hover:none){.slot .chg{opacity:1;}}
+  /* 前三名：01最大 > 02 > 03，均比普通卡大 */
+  .slot.r1{width:calc(var(--card-w) * 1.34);height:238px;
+    border:2px solid rgba(255,222,120,.95);
+    box-shadow:0 0 0 1px rgba(255,255,255,.28) inset,
+               0 0 8px rgba(255,205,70,.38),
+               0 0 18px rgba(255,190,40,.2),
+               0 8px 22px rgba(0,0,0,.42);
+    background:linear-gradient(180deg,rgba(96,80,26,.42),rgba(38,29,5,.5));}
+  .slot.r1::after{content:"";position:absolute;inset:0;border-radius:12px;pointer-events:none;
+    background:linear-gradient(115deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,0) 34%);}
+  .slot.r1 .num{color:var(--gold);font-size:56px;text-shadow:0 0 7px rgba(255,205,70,.4),0 2px 6px rgba(0,0,0,.5);}
+  .slot.r2{width:calc(var(--card-w) * 1.20);height:214px;
+    border:2px solid rgba(206,228,255,.9);
+    box-shadow:0 0 0 1px rgba(255,255,255,.22) inset,
+               0 0 7px rgba(150,200,255,.32),
+               0 0 15px rgba(120,180,255,.16),
+               0 6px 18px rgba(0,0,0,.38);
+    background:linear-gradient(180deg,rgba(58,80,110,.38),rgba(21,35,55,.48));}
+  .slot.r2::after{content:"";position:absolute;inset:0;border-radius:12px;pointer-events:none;
+    background:linear-gradient(115deg,rgba(255,255,255,.13) 0%,rgba(255,255,255,0) 34%);}
+  .slot.r2 .num{color:var(--silver);font-size:48px;text-shadow:0 0 6px rgba(170,210,255,.36),0 2px 6px rgba(0,0,0,.5);}
+  .slot.r3{width:calc(var(--card-w) * 1.10);height:200px;
+    border:2px solid rgba(240,180,120,.9);
+    box-shadow:0 0 0 1px rgba(255,235,210,.2) inset,
+               0 0 6px rgba(230,150,70,.3),
+               0 0 13px rgba(210,125,45,.14),
+               0 6px 16px rgba(0,0,0,.38);
+    background:linear-gradient(180deg,rgba(92,60,26,.38),rgba(40,23,6,.46));}
+  .slot.r3::after{content:"";position:absolute;inset:0;border-radius:12px;pointer-events:none;
+    background:linear-gradient(115deg,rgba(255,255,255,.11) 0%,rgba(255,255,255,0) 34%);}
+  .slot.r3 .num{color:var(--bronze);font-size:44px;text-shadow:0 0 5px rgba(235,165,95,.34),0 2px 6px rgba(0,0,0,.5);}
+  .slot .crown{position:absolute;top:8px;right:10px;font-size:18px;color:var(--gold);z-index:3;}
+
+  /* ===== 底部操作条 ===== */
+  .dock{position:fixed;left:0;right:0;bottom:0;z-index:28;
+    display:flex;justify-content:center;padding:10px 12px;
+    background:linear-gradient(0deg,rgba(6,14,28,.92),rgba(6,14,28,.35));backdrop-filter:blur(6px);}
+  .dock-inner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;
+    background:rgba(12,30,54,.7);border:1px solid var(--line);border-radius:14px;padding:8px 12px;max-width:1100px;}
+  .dock .count{font-size:13px;color:var(--sub);white-space:nowrap;}
+  .dock .count b{color:var(--cyan);font-size:16px;}
+  .progress{display:flex;gap:3px;margin:0 4px;}
+  .progress i{width:14px;height:4px;border-radius:2px;background:rgba(120,170,255,.25);}
+  .progress i.on{background:linear-gradient(90deg,#38e1ff,#2b8fff);}
+  .dbtn{padding:8px 12px;border-radius:9px;font-size:12px;background:rgba(30,58,95,.7);
+    border:1px solid var(--line);color:var(--txt);white-space:nowrap;transition:.15s;}
+  .dbtn:active{transform:scale(.95);}
+  .dbtn.primary{background:linear-gradient(180deg,#38e1ff,#2b8fff);color:#04122b;font-weight:700;border:none;}
+  .dbtn.gold{background:linear-gradient(180deg,#ffe38a,#ffbf3f);color:#241a00;font-weight:700;border:none;}
+  .dbtn:disabled{opacity:.35;pointer-events:none;}
+  .tips{text-align:center;font-size:11px;color:var(--sub);padding:6px 0 0;}
+  .devinfo{text-align:center;font-size:12px;color:#9fc4ee;padding:8px 0 2px;letter-spacing:.5px;}
+  .devinfo b{color:#ffd75e;font-weight:700;}
+  .devnote{text-align:center;font-size:10.5px;line-height:1.7;color:rgba(150,185,225,.55);
+    padding:0 8px 10px;max-width:760px;margin:0 auto;}
+
+  /* ================= 选手热度页骨架 ================= */
+  .board-page .hero h1{font-size:clamp(20px,3vw,32px);}
+
+  /* ===== 弹层 ===== */
+  .mask{position:fixed;inset:0;background:rgba(3,8,18,.72);z-index:50;display:none;
+    align-items:center;justify-content:center;padding:18px;}
+  .mask.show{display:flex;}
+  .modal{background:linear-gradient(180deg,#0e2240,#0a1830);border:1px solid var(--line);
+    border-radius:16px;width:min(560px,94vw);max-width:100%;max-height:86vh;display:flex;flex-direction:column;box-sizing:border-box;
+    box-shadow:0 20px 60px rgba(0,0,0,.5);}
+  .modal header{background:transparent;border-bottom:1px solid var(--line);
+    padding:12px 16px;border-radius:16px 16px 0 0;}
+  .modal header h3{margin:0;font-size:15px;flex:1;}
+  .modal .body{padding:12px 16px;overflow:hidden;width:100%;box-sizing:border-box;}
+  .modal .body.sh-body{overflow-y:auto!important;overflow-x:hidden;max-height:none;flex:1 1 auto;min-height:0;}
+  .modal .foot{padding:10px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;}
+  .close-x{background:none;color:var(--sub);font-size:22px;line-height:1;padding:0 4px;}
+  .search{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line);
+    background:rgba(10,28,50,.7);color:var(--txt);font-size:14px;margin-bottom:10px;}
+  .pcard{width:158px;max-width:158px;height:160px;
+    box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+    padding:clamp(6px,1.6cqw,11px) 4px clamp(5px,1.4cqw,8px);container-type:inline-size;}
+  .pcard:active{transform:scale(.95);}
+  .pcard.dis{opacity:.3;pointer-events:none;}
+  .picker-wrap{display:flex;gap:8px;height:min(58vh,460px);align-items:stretch;width:100%;min-width:0;box-sizing:border-box;}
+
+  .team-side{width:104px;flex:0 0 104px;overflow-y:auto;padding-right:3px;
+    border-right:1px solid var(--line);margin-right:2px;}
+  .team-side::-webkit-scrollbar{width:5px;}
+  .team-side::-webkit-scrollbar-thumb{background:rgba(120,180,255,.28);border-radius:3px;}
+  .tchip{display:flex;align-items:center;gap:6px;padding:5px 6px;border-radius:9px;font-size:11px;
+    cursor:pointer;margin-bottom:4px;position:relative;
+    background:rgba(30,60,100,.32);border:1px solid rgba(120,180,255,.16);color:var(--sub);
+    transition:.15s;user-select:none;}
+  .tchip:hover{color:#dff0ff;border-color:rgba(120,180,255,.5);background:rgba(40,75,120,.42);}
+  .tchip img.tlogo{background:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.35);color:inherit;}
+  .tchip .tlogo{width:22px;height:22px;flex:0 0 22px;border-radius:6px;object-fit:contain;background:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.35);
+    display:flex;align-items:center;justify-content:center;
+    font-size:9px;font-weight:800;line-height:1;letter-spacing:.2px;
+    color:#fff;background:#2c4a6e;text-align:center;padding:1px;box-sizing:border-box;
+    font-family:var(--fancy-cn),var(--fancy);-webkit-font-smoothing:antialiased;}
+  .tchip .tname{flex:1 1 auto;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .tchip .tnum{display:none;}
+  .tchip .tnum{font-size:9px;opacity:.7;flex:0 0 auto;}
+  .tchip.on::before{content:"";position:absolute;left:-4px;top:50%;transform:translateY(-50%);
+    width:3px;height:16px;border-radius:0 3px 3px 0;background:linear-gradient(#ffe17a,#f5a418);}
+  .tchip.on{background:linear-gradient(135deg,rgba(255,205,80,.9),rgba(240,160,30,.85));
+    color:#04122b;font-weight:800;border-color:transparent;box-shadow:0 0 10px rgba(255,200,70,.35);}
+  .tchip.on .tname,.tchip.on .tnum{color:#04122b;}
+  .tchip[data-all] .tlogo,.tchip.on[data-all] .tlogo{background:#2c4a6e;color:#fff;}
+  .tchip.on .tlogo{background:rgba(4,18,43,.22);box-shadow:0 0 0 1px rgba(4,18,43,.28);color:#04122b;}
+  .tchip.on img.tlogo{background:#fff;box-shadow:0 0 0 1px rgba(4,18,43,.35);}
+  /* 右侧选手区：列容器，计数条在网格之外，避免干扰网格行高 */
+  .picker-col{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;
+    height:100%;min-height:0;position:relative;}
+  .pick-cnt{font-size:11px;color:var(--sub);flex:0 0 auto;padding-left:2px;height:18px;line-height:18px;}
+  .picker-grid{position:absolute;left:0;right:0;top:26px;bottom:0;
+    overflow-y:scroll;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+    display:grid;grid-template-columns:repeat(2,158px);justify-content:center;
+    grid-auto-rows:min-content;gap:clamp(7px,1.5vw,13px);align-content:start;
+    padding:clamp(7px,1.4vw,13px) clamp(8px,1.6vw,14px) clamp(10px,2vw,16px);box-sizing:border-box;justify-content:center;
+    scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:rgba(120,180,255,.5) rgba(8,22,40,.5);}
+  .picker-grid::-webkit-scrollbar{width:9px;}
+  .picker-grid::-webkit-scrollbar-track{background:rgba(8,22,40,.5);border-radius:5px;}
+  .picker-grid::-webkit-scrollbar-thumb{background:rgba(120,180,255,.42);border-radius:5px;}
+  .picker-grid::-webkit-scrollbar-thumb:hover{background:rgba(140,200,255,.62);}
+  .picker-col{min-width:0;}
+  .pcard{box-sizing:border-box;overflow:hidden;height:auto;width:158px;max-width:100%;}
+  .pcard .pphoto{width:72px;height:72px;flex:0 0 72px;margin-top:9px;
+border-radius:8px;object-fit:cover;display:block;}
+  .pcard .pava{width:76px;height:76px;flex:0 0 76px;margin:10px auto 0;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-weight:800;font-size:21px;line-height:1.05;color:#04122b;text-align:center;
+    padding:2px 4px;box-sizing:border-box;overflow:hidden;
+    font-family:var(--fancy-cn),var(--fancy);letter-spacing:.5px;-webkit-font-smoothing:antialiased;}
+  .pcard .pava.lng{font-size:16px;letter-spacing:.3px;}
+  .pcard .pava.xlng{font-size:13px;letter-spacing:0;}
+  .pcard .nm{flex:0 0 auto;margin-top:9px;font-family:var(--fancy-cn),var(--fancy);font-size:16px;font-weight:700;line-height:1.35;-webkit-font-smoothing:antialiased;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .pcard .nm.en,.slot .fn.en{font-family:var(--fancy);font-weight:800;letter-spacing:1.5px;text-transform:uppercase;-webkit-font-smoothing:antialiased;}
+  .pcard .tm{flex:0 0 auto;margin-top:3px;font-size:12px;line-height:1.35;letter-spacing:.3px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  /* 无照片选手：直接使用用户提供的蓝底人影原图（不做透明底处理） */
+  .pcard .psil{width:76px;height:76px;flex:0 0 76px;margin-top:10px;
+border-radius:9px;object-fit:cover;object-position:50% 20%;margin:0 0 clamp(4px,1.4cqw,8px);display:block;}
+  .slot .sil{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 18%;
+    opacity:1;pointer-events:none;z-index:1;background:#003E93;}
+  .dbtn.on{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.5);color:#bfe6ff;}
+  .nick-in{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);
+    background:rgba(10,28,50,.7);color:var(--txt);font-size:14px;}
+  .tip{font-size:11px;color:var(--sub);line-height:1.6;margin-top:8px;}
+  .toast{position:fixed;left:50%;top:22%;transform:translateX(-50%);background:rgba(3,8,18,.9);
+    color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;z-index:99;opacity:0;
+    transition:.25s;pointer-events:none;border:1px solid var(--line);}
+  .toast.show{opacity:1;}
+  .hidden-canvas{display:none;}
+  /* ===== 分享弹层 ===== */
+  .sh-modal{max-width:480px;width:100%;max-height:88vh;display:flex;flex-direction:column;}
+  .sh-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;
+    overscroll-behavior:contain;scrollbar-gutter:stable;padding:12px 14px;}
+  .sh-sec{background:rgba(20,44,76,.45);border:1px solid var(--line);border-radius:12px;
+    padding:11px;margin-bottom:10px;}
+  .sh-sec:last-child{margin-bottom:0;}
+  .sh-hd{display:flex;align-items:center;gap:9px;margin-bottom:10px;}
+  .sh-no{flex:0 0 22px;width:22px;height:22px;border-radius:7px;background:linear-gradient(180deg,#38e1ff,#2b8fff);
+    color:#04122b;font:900 12px/22px sans-serif;text-align:center;}
+  .sh-no.gold{background:linear-gradient(180deg,#ffe38a,#ffbf3f);}
+  .sh-t{font-size:13px;font-weight:700;color:#eaf2ff;line-height:1.2;}
+  .sh-d{font-size:10.5px;color:var(--sub);margin-top:2px;}
+  /* 预览区：高度由 JS 按海报比例算好写进 style，这里只管盒子表现 */
+  .sh-preview{width:100%;background:#081328;border:1px solid var(--line);border-radius:9px;
+    overflow:hidden;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+    min-height:120px;flex:0 0 auto;position:relative;}
+  .sh-preview canvas{display:block;width:100%;height:100%;object-fit:contain;}
+  .sh-modal .sh-body{overflow-y:auto!important;-webkit-overflow-scrolling:touch;}
+  @media(max-width:759px){.sh-modal{max-height:82vh!important}.sh-modal .sh-body{overflow-y:auto!important;max-height:none!important}}
+  .sh-body::-webkit-scrollbar{width:8px}
+  .sh-body::-webkit-scrollbar-thumb{background:rgba(120,180,255,.30);border-radius:4px}
+  .sh-body::-webkit-scrollbar-track{background:transparent}
+  .sh-preview.loading::after{content:"海报生成中…";color:#6f92c4;font-size:12px;}
+  .sh-preview.loading>*{display:none;}
+  /* 整张海报始终完整可见：宽度不足时按高度等比缩小，不裁切 */
+  @media (min-width:760px){.sh-modal{max-width:560px;}}
+  .sh-opt{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:9px 0 0;flex:0 0 auto;
+    font-size:11px;color:var(--sub);}
+  .sh-opt label{display:flex;align-items:center;gap:4px;cursor:pointer;}
+  .sh-opt input{accent-color:#38e1ff;width:13px;height:13px;}
+  .sh-wm{color:#6f92c4;font-size:10.5px;display:inline-flex;align-items:center;gap:3px;}
+  .sh-cnt{margin-left:auto;color:#8fb0e0;}
+  .sh-act{display:flex;gap:7px;margin-top:9px;flex:0 0 auto;}
+  .sh-dl{flex:1 1 auto;min-width:0;padding:11px;font-size:13px;white-space:nowrap;}
+    .sh-lp{display:none;margin-top:9px;padding:10px;border:1px dashed rgba(120,180,255,.35);
+    border-radius:9px;background:rgba(10,24,46,.5);}
+  .sh-lp.show{display:block;}
+  .sh-lp-tip{font-size:11px;line-height:1.6;color:#8fb0e0;margin-bottom:8px;text-align:left;}
+  .sh-lp-tip b{color:#5ec8ff;}
+  .sh-lp-img{width:100%;max-height:52vh;object-fit:contain;display:block;border-radius:6px;
+    background:#081328;-webkit-touch-callout:default;-webkit-user-select:none;user-select:none;}
+  .sh-device-pc .sh-btn-lp{display:none;}
+  .sh-device-mb .sh-btn-dl{display:none;}
+.sh-link{display:flex;gap:7px;}
+  .sh-link .nick-in{flex:1;min-width:0;font-size:11px;}
+  .sh-desc{margin-top:9px;font-size:11px;line-height:1.5;color:#8fb0e0;text-align:left;}
+    .sh-empty{padding:34px 10px;font-size:11.5px;color:#6f92c4;text-align:center;line-height:1.6;}
+
+  /* ===== 竖屏 ===== */
+  @media (orientation:portrait){
+    .hero h1{font-size:19px!important;white-space:nowrap;}
+    .hero .kpl{white-space:nowrap;}
+    /* 竖屏：卡片改按视口宽定宽（原 42% 是父容器百分比，5 张累计 210%+间距必然换行），
+       保证 01-03 一行、04-05 一行，共两行 */
+    /* 定宽：保证 01-03 一行 + 04-10 一行 = 两行；三卡宽度合计<视口宽，不再换行 */
+    :root{--card-w:76px;}
+    .row{gap:5px;flex-wrap:nowrap;}
+    .slot{height:140px;flex:0 0 auto;}
+    .slot.r1{height:184px;width:90px;}
+    .slot.r2{height:162px;width:83px;}
+    .slot.r3{height:150px;width:79px;}
+    .dock-inner{gap:5px;padding:6px 7px;flex-wrap:wrap;justify-content:center;}
+    .dbtn{padding:6px 8px;font-size:10.5px;}
+    .hero h1{font-size:23px;}
+  }
+  @media (orientation:landscape) and (min-width:1200px){
+    :root{--card-w:146px;}
+    .slot{height:196px;}
+  }
+  @media (max-width:560px){ .pcard{width:168px;height:162px;} .pcard .pphoto,.pcard .psil,.pcard .pava{flex:0 0 72px;width:72px;height:72px;max-width:none;max-height:none;} .pcard .nm{font-size:16px;} .pcard .tm{font-size:12px;}
+    .team-side{width:88px;flex:0 0 88px;}
+    .tchip{gap:4px;padding:4px 4px;font-size:10px;}
+    .tchip .tlogo{width:20px;height:20px;flex:0 0 20px;font-size:7px;background:#2c4a6e;}
+    .tchip img.tlogo{background:#fff;}
+    .picker-wrap{height:min(50vh,380px);}
+    .picker-grid{grid-template-columns:minmax(0,158px);overflow-x:hidden;justify-content:center;gap:8px;padding:2px 4px 8px 2px;}
+  }
+/* ================= 选手热度 */
+.sq-hero .sq-cnt{color:var(--gold);font-size:1.35em;font-weight:800;padding:0 2px;}
+
+/* --- 热门三选手 --- */
+.sq-hot-wrap{max-width:860px;margin:12px auto 4px;background:var(--panel);
+  border:1px solid rgba(120,180,255,.14);border-radius:14px;padding:12px 12px 14px;}
+.sq-hot-title{display:flex;align-items:baseline;gap:8px;margin-bottom:10px;}
+.sq-hot-title span{font-size:14px;font-weight:700;color:var(--txt);}
+.sq-hot-title em{font-size:11px;color:var(--sub);font-style:normal;}
+.sq-hot{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;}
+.hot-card{position:relative;border-radius:12px;padding:10px 6px 9px;text-align:center;
+  background:linear-gradient(180deg,rgba(46,78,132,.42),rgba(16,34,62,.6));
+  border:1px solid rgba(120,180,255,.16);overflow:hidden;}
+.hot-card.r1{border-color:rgba(255,215,102,.5);box-shadow:0 0 14px rgba(255,215,102,.12) inset;}
+.hot-card.r2{border-color:rgba(207,228,255,.36);}
+.hot-card.r3{border-color:rgba(240,185,138,.34);}
+.hot-medal{position:absolute;left:7px;top:5px;font-size:14px;line-height:1;}
+.hot-photo{width:60px;height:60px;margin:2px auto 6px;border-radius:10px;overflow:hidden;
+  background:linear-gradient(160deg,#2b4a7d,#132a4c);display:flex;align-items:center;justify-content:center;}
+.hot-photo img{width:100%;height:100%;object-fit:cover;object-position:top center;}
+.hot-ph-n{font-size:22px;font-weight:800;color:rgba(255,255,255,.5);}
+.hot-nm{font-size:13px;font-weight:700;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.hot-tm{font-size:10px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px;}
+.hot-cnt{font-size:10px;color:var(--gold);margin-top:3px;}
+
+/* --- 排序条 --- */
+.sq-bar{max-width:760px;margin:14px auto 0;display:flex;align-items:center;
+  justify-content:space-between;gap:10px;}
+.sq-tabs{display:flex;gap:6px;background:rgba(16,34,62,.6);padding:3px;border-radius:10px;
+  border:1px solid rgba(120,180,255,.12);}
+.sq-tab{padding:6px 14px;font-size:12.5px;border:0;border-radius:8px;cursor:pointer;
+  background:transparent;color:var(--sub);font-weight:600;transition:.15s;}
+.sq-tab.on{background:linear-gradient(180deg,#2f6fd0,#1f4f9c);color:#fff;
+  box-shadow:0 2px 8px rgba(47,111,208,.3);}
+.sq-refresh{width:30px;height:30px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  cursor:pointer;color:var(--sub);font-size:17px;border:1px solid rgba(120,180,255,.14);
+  background:rgba(16,34,62,.5);user-select:none;}
+.sq-refresh:active{transform:scale(.92);}
+
+/* --- 榜单卡片 --- */
+.square-list{max-width:760px;margin:10px auto 0;}
+.sq-card{background:var(--panel);border:1px solid rgba(120,180,255,.14);border-radius:14px;
+  padding:11px 12px 9px;margin-bottom:10px;transition:.15s;}
+.sq-card:hover{border-color:rgba(120,180,255,.3);}
+.sq-hd{display:flex;align-items:center;gap:9px;}
+.sq-av{width:34px;height:34px;border-radius:50%;flex:0 0 34px;overflow:hidden;
+  background:linear-gradient(140deg,#3b6db8,#1b375f);display:flex;align-items:center;justify-content:center;
+  font-size:14px;font-weight:800;color:#fff;}
+.sq-av img{width:100%;height:100%;object-fit:cover;}
+.sq-meta{flex:1;min-width:0;}
+.sq-nick{font-size:13.5px;font-weight:700;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.sq-time{font-size:10.5px;color:var(--sub);margin-top:1px;}
+.sq-ov{flex:0 0 auto;font-size:10.5px;color:var(--sub);background:rgba(63,169,255,.1);
+  border:1px solid rgba(63,169,255,.24);border-radius:20px;padding:3px 9px;white-space:nowrap;}
+.sq-ov b{color:var(--cyan);font-size:12.5px;font-weight:800;}
+.sq-chips{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 8px;}
+.sq-chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:3px 8px 3px 5px;
+  border-radius:6px;background:rgba(28,54,92,.6);border:1px solid rgba(120,180,255,.14);color:#c8dcfa;}
+.sq-chip em{font-style:normal;font-size:9.5px;font-weight:800;color:var(--gold);
+  background:rgba(255,215,102,.12);border-radius:4px;padding:1px 4px;}
+.sq-chip.mine{border-color:rgba(255,215,102,.45);color:var(--gold);background:rgba(255,215,102,.1);}
+.sq-empty{font-size:11px;color:var(--sub);}
+.sq-empty-box{text-align:center;padding:26px 0;font-size:12.5px;color:var(--sub);}
+.sq-ft{display:flex;align-items:center;gap:8px;border-top:1px solid rgba(120,180,255,.1);padding-top:7px;}
+.sq-like{display:inline-flex;align-items:center;gap:4px;padding:5px 11px;font-size:11.5px;cursor:pointer;
+  border-radius:8px;border:1px solid rgba(120,180,255,.18);background:rgba(16,34,62,.5);color:var(--sub);
+  font-weight:600;transition:.15s;}
+.sq-like .ic{font-size:13px;line-height:1;}
+.sq-like .cn{color:var(--cyan);font-weight:800;}
+.sq-like.on{border-color:rgba(255,107,107,.45);background:rgba(255,107,107,.1);color:#ffb3b3;}
+.sq-like.on .cn{color:#ff8f8f;}
+.sq-like:active{transform:scale(.94);}
+.sq-more{margin-left:auto;padding:5px 10px;font-size:11.5px;cursor:pointer;border:0;background:transparent;
+  color:var(--blue);font-weight:600;}
+.sq-more-wrap{text-align:center;padding:6px 0 2px;}
+.sq-more-btn{padding:7px 18px;font-size:12px;border-radius:8px;cursor:pointer;
+  border:1px solid rgba(120,180,255,.2);background:rgba(16,34,62,.5);color:var(--sub);}
+
+/* --- 详情弹层 --- */
+.sq-dt-modal{max-width:340px;}
+.dt-hd{display:flex;gap:10px;font-size:11px;color:var(--sub);margin-bottom:9px;
+  justify-content:space-around;border-bottom:1px solid rgba(120,180,255,.12);padding-bottom:8px;}
+.dt-row{display:flex;align-items:center;gap:8px;padding:5px 2px;border-bottom:1px dashed rgba(120,180,255,.09);}
+.dt-row em{font-style:normal;font-size:12px;font-weight:800;color:var(--gold);width:20px;text-align:center;}
+.dt-nm{font-size:13px;font-weight:600;color:var(--txt);}
+.dt-tm{font-size:10px;color:var(--sub);margin-left:auto;}
+
+@media (max-width:520px){
+  .sq-hot{grid-template-columns:repeat(3,1fr);gap:6px;}
+  .hot-photo{width:48px;height:48px;}
+  .hot-nm{font-size:11.5px;}
+  .hot-tm,.hot-cnt{font-size:9.5px;}
+  .sq-ov{font-size:9.5px;padding:3px 7px;}
+}
+
+/* ===== v29 关注引导：银边圆角矩形包裹「标题+正文+两个按钮」 =====
+ * 只作用于 .follow-card，不影响其他共用 .modal 的弹窗。
+ * 做法：卡片本身改圆形裁剪 + 银色描边；header 去掉底部分隔线，
+ * 让标题与正文同处一个没有内部分界的圆角面板里。 */
+.follow-card{
+  overflow:hidden;
+  border:1px solid rgba(226,238,252,.55);          /* 银色描边 */
+  border-radius:16px;
+  box-shadow:0 0 0 1px rgba(255,255,255,.12) inset,
+             0 18px 48px rgba(0,0,0,.55),
+             0 0 22px rgba(190,215,240,.14);        /* 银色微光 */
+</style>
+<style>/* v41: 隐藏“更换”按钮 */ .filled-card .chg,.chg,.slot .chg{display:none !important;}
+/* ===== v43 界面切换按钮 ===== */
+.page-switch{display:flex;justify-content:center;gap:6px;margin:10px auto 4px;
+  padding:4px;width:max-content;max-width:92vw;
+  background:rgba(10,24,44,.6);border:1px solid rgba(150,190,240,.22);border-radius:999px;
+  box-shadow:0 4px 14px rgba(0,0,0,.28);}
+.page-switch .seg{appearance:none;border:0;background:transparent;cursor:pointer;
+  font:inherit;font-size:13px;font-weight:700;letter-spacing:.5px;color:#9fb6d4;
+  padding:7px 18px;border-radius:999px;transition:all .18s;white-space:nowrap;}
+.page-switch .seg:hover{color:#dbe9ff;}
+.page-switch .seg.on{background:linear-gradient(180deg,#e8f2ff,#bcd4f2);color:#0d2138;
+  box-shadow:0 2px 8px rgba(160,200,255,.35);}
+@media (max-width:520px){ .page-switch .seg{font-size:12px;padding:6px 14px;} }
+
+/* ===== v43 首次切换引导关注：银边圆角矩形 + 金边胶囊 + 金边头像 ===== */
+#fwOnceMask{display:none;place-items:center;z-index:120;}
+#fwOnceMask.show{display:grid;}
+.fw2-card{width:min(360px,86vw);padding:18px 16px 14px;text-align:center;
+  border-radius:16px;border:1px solid rgba(226,238,252,.55);
+  background:linear-gradient(165deg,rgba(18,38,64,.97),rgba(10,22,40,.97));
+  box-shadow:0 0 0 1px rgba(255,255,255,.12) inset,0 18px 48px rgba(0,0,0,.55),
+             0 0 22px rgba(190,215,240,.14);}
+.fw2-pill{display:inline-block;max-width:100%;padding:5px 14px;border-radius:999px;
+  font-size:11.5px;font-weight:700;color:#ffe9a8;letter-spacing:.3px;
+  background:rgba(40,32,10,.55);border:1px solid rgba(240,200,90,.75);
+  box-shadow:0 0 10px rgba(240,200,90,.22) inset;}
+.fw2-avatar{width:72px;height:72px;object-fit:cover;display:block;margin:12px auto 0;
+  border-radius:14px;border:2px solid rgba(240,200,90,.9);
+  box-shadow:0 0 0 1px rgba(255,255,255,.25) inset,0 4px 14px rgba(0,0,0,.45),
+             0 0 12px rgba(240,200,90,.25);}
+.fw2-txt{margin:12px 2px 14px;font-size:13.5px;line-height:1.75;color:#dbe9ff;}
+.fw2-txt b{color:#ffd24d;font-size:15px;}
+.fw2-btns{display:flex;gap:10px;justify-content:center;}
+.fw2-btn{flex:1 1 0;max-width:140px;padding:8px 10px;border-radius:10px;cursor:pointer;
+  font:inherit;font-size:13px;font-weight:700;transition:all .16s;}
+.fw2-btn.ghost{background:rgba(255,255,255,.05);color:#a9c0de;border:1px solid rgba(170,200,240,.35);}
+.fw2-btn.ghost:hover{background:rgba(255,255,255,.1);color:#d6e6ff;}
+.fw2-btn.main{background:linear-gradient(180deg,#e8f2ff,#bcd4f2);color:#0d2138;border:1px solid #e8f2ff;}
+.fw2-btn.main:hover{filter:brightness(1.08);}
+</style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+
+<header></header>
+
+<div class="page-switch" id="pageSwitch">
+  <button class="seg on" data-tab="2026" data-sfx="tap" onclick="switchTab('2026')">26年TOP10</button>
+  <button class="seg" data-tab="all" data-sfx="tap" onclick="switchTab('all')">十大选手</button>
+</div>
+<main>
+  <!-- ========== 我的榜单 ========== -->
+  <section class="page on" id="page-mine">
+    <div class="hero">
+      <div class="bilibili">bilibili</div>
+      <h1>我心中的2026 <span class="kpl">KPL年度TOP10</span> 选手</h1>
+    </div>
+
+    <div class="board">
+      <div class="row" id="rowTop"></div>
+      <div class="row" id="rowBottom"></div>
+    </div>
+
+    <div class="dock">
+      <div class="dock-inner">
+        <div class="count">已选 <b id="cnt">0</b>/10</div>
+        <div class="progress" id="progress"></div>
+        <button class="dbtn" data-sfx="confirm" onclick="savePicks()">💾 保存</button>
+        <button class="dbtn" data-sfx="back" onclick="restorePicks()">↺ 恢复保存</button>
+        <button class="dbtn" data-sfx="back" onclick="undoPick()">↶ 撤销</button>
+        <button class="dbtn" data-sfx="back" onclick="clearAll()">🗑 清空</button>
+        
+        
+        <button class="dbtn" id="btnSfx" onclick="toggleSfx(this)" title="点击音效开关">🔊 音效</button>
+        <button class="dbtn on" id="btnBgm" onclick="toggleBgm(this)" title="背景音乐开关">🎵 音乐</button>
+      </div>
+    </div>
+    <div class="tips">点击任意排名卡选择选手 · 选满 10 人即可完成你的年度 TOP10</div>
+    <div class="devinfo">开发者：B站UP主 · <b>心火余温（KPL二路解说）</b></div>
+    <div class="devnote">本工具使用了AI工具，由于数据量过大，如果该工具出现了事实性错误，求求各位轻点骂，私信把我抓回来让我改就行</div>
+  </section>
+
+  <!-- ========== 十大选手（与 26年TOP10 一比一，仅标题不同） ========== -->
+  <section class="page" id="page-all">
+    <div class="hero">
+      <div class="bilibili">bilibili</div>
+      <h1>我心中的<span class="kpl">KPL十大选手</span></h1>
+    </div>
+
+    <div class="board">
+      <div class="row" id="rowTopAll"></div>
+      <div class="row" id="rowBottomAll"></div>
+    </div>
+
+    <div class="dock">
+      <div class="dock-inner">
+        <div class="count">已选 <b id="cntAll">0</b>/10</div>
+        <div class="progress" id="progressAll"></div>
+        <button class="dbtn" data-sfx="confirm" onclick="savePicks()">💾 保存</button>
+        <button class="dbtn" data-sfx="back" onclick="restorePicks()">↺ 恢复保存</button>
+        <button class="dbtn" data-sfx="back" onclick="undoPick()">↶ 撤销</button>
+        <button class="dbtn" data-sfx="back" onclick="clearAll()">🗑 清空</button>
+        <button class="dbtn" id="btnSfxAll" onclick="toggleSfx(this)" title="点击音效开关">🔊 音效</button>
+        <button class="dbtn on" id="btnBgmAll" onclick="toggleBgm(this)" title="背景音乐开关">🎵 音乐</button>
+      </div>
+    </div>
+    <div class="tips">点击任意排名卡选择选手 · 选满 10 人即可完成你的 KPL 十大选手</div>
+    <div class="devinfo">开发者：B站UP主 · <b>心火余温（KPL二路解说）</b></div>
+    <div class="devnote">本工具使用了AI工具，由于数据量过大，如果该工具出现了事实性错误，求求各位轻点骂，私信把我抓回来让我改就行</div>
+  </section>
+
+</main>
+
+<!-- ===== v43 首次切换界面时的引导关注（只出现一次） ===== -->
+<div class="mask" id="fwOnceMask">
+  <div class="fw2-card">
+    <div class="fw2-pill">工具作者：B站UP主 · 心火余温（KPL二路解说）</div>
+    <img class="fw2-avatar" src="assets/author_avatar.jpg?v=43" alt="心火余温" />
+    <div class="fw2-txt">作者前前后后改了<b>2632</b>遍快要累死了，<br />给作者点个关注好不好？</div>
+    <div class="fw2-btns">
+      <button class="fw2-btn ghost" data-sfx="back" data-fw2="skip">我不上道</button>
+      <button class="fw2-btn main" data-sfx="confirm" data-fw2="follow">我很上道</button>
+    </div>
+  </div>
+</div>
+<!-- ===== 选手选择弹层 ===== -->
+<div class="mask" id="pickMask">
+  <div class="modal">
+    <header>
+      <h3 id="pickTitle">选择选手</h3>
+      <button class="close-x" data-sfx="back" onclick="closeMask('pickMask')">×</button>
+    </header>
+    <div class="body">
+      <input class="search" id="pickSearch" data-sfx="tap" placeholder="搜索选手 / 战队…" />
+      <div class="picker-wrap" id="pw">
+        <div class="team-side" id="teamBar"></div>
+        <div class="picker-col">
+          <div class="pick-cnt" id="pickCnt"></div>
+          <div class="picker-grid" id="pickerGrid"></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="dbtn" onclick="closeMask('pickMask')">取消</button>
+    </div>
+  </div>
+</div>
+
+
+
+<!-- ===== 通用确认弹层（不依赖原生 confirm，避免内嵌环境被拦截） ===== -->
+<div class="mask" id="confirmMask">
+  <div class="modal" style="max-width:380px">
+    <header><h3 id="cfTitle">提示</h3><button class="close-x" data-sfx="back" onclick="closeMask('confirmMask')">×</button></header>
+    <div class="body"><div id="cfMsg" style="font-size:14px;line-height:1.7;color:#cfe0f7;"></div></div>
+    <div class="foot">
+      <button class="dbtn" onclick="closeMask('confirmMask')">取消</button>
+      <button class="dbtn primary" id="cfOk" onclick="confirmOk()">确定</button>
+    </div>
+  </div>
+</div>
+
+
+
+<div class="toast" id="toast"></div>
+
+
+<script>
+/* =========================================================
+   2026 KPL 年度 TOP10 选手评选 —— B站 Toy
+   更新：新排序 04 02 01 03 05 / 06-10；前三名尺寸 01>02>03；
+         KPL logo 白色剪影水印；去音效/科隆；修复清空；照片式卡片
+   ========================================================= */
+
+/* ---------- 选手池：img 用相对路径，放 assets/players/ ---------- */
+/* ---------- 队伍（配色 / 排序） ---------- */
+
+/* ===== v43 界面切换 + 首次切换引导关注 ===== */
+var FW_KEY='kpl_fw_shown_v43';
+var AUTHOR_HOME='https://b23.tv/kZGNl7m';  // 作者提供的主页短链
+var TABS=[
+  {id:'2026',page:'page-mine',rows:['rowTop','rowBottom'],cnt:'cnt',prog:'progress',
+   slots:function(){return picks;},set:function(v){picks=v;}},
+  {id:'all',page:'page-all',rows:['rowTopAll','rowBottomAll'],cnt:'cntAll',prog:'progressAll',
+   slots:function(){return picksAll;},set:function(v){picksAll=v;}}
+];
+var curTab='2026';
+function tabDef(id){for(var i=0;i<TABS.length;i++){if(TABS[i].id===id)return TABS[i];}return TABS[0];}
+function fwShown(){try{return localStorage.getItem(FW_KEY)==='1';}catch(e){return false;}}
+function fwMark(){try{localStorage.setItem(FW_KEY,'1');}catch(e){}}
+
+function switchTab(id){
+  var d=tabDef(id);
+  if(id!==curTab && !fwShown()){
+    pendingTab=id;
+    var m=document.getElementById('fwOnceMask');
+    if(m){m.classList.add('show');}
+    return false;
+  }
+  doSwitch(id);
+  return true;
+}
+function pendingTabGo(){
+  var id=pendingTab; pendingTab=null;
+  var m=document.getElementById('fwOnceMask'); if(m)m.classList.remove('show');
+  fwMark();
+  if(id) doSwitch(id);
+}
+var pendingTab=null;
+function doSwitch(id){
+  var d=tabDef(id);
+  curTab=id;
+  try{localStorage.setItem('kpl_tab',id);}catch(e){}
+  try{ if(typeof closeMask==='function') closeMask('pickMask'); }catch(e){}
+  document.querySelectorAll('section.page').forEach(function(sec){
+    sec.classList.toggle('on', sec.id===d.page);
+  });
+  document.querySelectorAll('#pageSwitch .seg').forEach(function(b){
+    b.classList.toggle('on', b.getAttribute('data-tab')===id);
+  });
+  if(typeof renderBoard==='function'){ try{ renderBoard(); }catch(e){} }
+}
+var AUTHOR_UID='35837321';
+function goAuthorHome(){
+  try{ if(typeof playSfx==='function') playSfx('confirm'); }catch(e){}
+  var done=false;
+  function finish(){ if(done) return; done=true; setTimeout(pendingTabGo,600); }
+  var nav=false;
+  try{ nav = !!(window.toy && typeof window.toy.navigate==='function'); }catch(e){}
+  if(nav){
+    try{
+      var r=window.toy.navigate({type:'space', id:AUTHOR_UID});
+      if(r && typeof r.then==='function') r.then(finish, function(){ fallbackHome(); finish(); });
+      else finish();
+    }catch(e){ fallbackHome(); finish(); }
+  }else{ fallbackHome(); finish(); }
+}
+function fallbackHome(){
+  try{ window.open(AUTHOR_HOME,'_blank'); }catch(e){}
+  try{ location.href=AUTHOR_HOME; }catch(e){}
+}
+document.addEventListener('DOMContentLoaded',function(){
+  var b=document.querySelectorAll('#pageSwitch .seg');
+  for(var i=0;i<b.length;i++){
+    b[i].addEventListener('click',function(){ switchTab(this.getAttribute('data-tab')); });
+  }
+  var sk=document.querySelector('#fwOnceMask [data-fw2="skip"]');
+  if(sk) sk.addEventListener('click',pendingTabGo);
+  var fl=document.querySelector('#fwOnceMask [data-fw2="follow"]');
+  if(fl) fl.addEventListener('click',goAuthorHome);
+  var m=document.getElementById('fwOnceMask');
+  if(m) m.addEventListener('click',function(e){ if(e.target===this) pendingTabGo(); });
+});
+
+const TEAMS = ["成都AG超玩会","佛山DRG","深圳DYG","上海EDG.M","武汉eStarPro","南通Hero久竞",
+  "北京JDG","KSG","重庆狼队","杭州LGD.NBW","桐乡情久","上海RNG.M","济南RW侠","无锡TCG",
+  "长沙TES.A","广州TTG","北京WB","西安WE","SYG","深圳WST"];
+const TEAM_FULL={}; TEAMS.forEach(t=>{TEAM_FULL[t]=t;});
+/* 队徽表：队名 -> 图片（相对路径）。没填的自动回退为队名缩写方块 */
+const TEAM_LOGO = {
+  "成都AG超玩会":"./assets/team/成都AG超玩会.png",
+  "佛山DRG":"./assets/team/佛山DRG.png",
+  "上海EDG.M":"./assets/team/上海EDG.M.png",
+  "武汉eStarPro":"./assets/team/武汉eStarPro.png",
+  "南通Hero久竞":"./assets/team/南通Hero久竞.png",
+  "北京JDG":"./assets/team/北京JDG.png",
+  "KSG":"./assets/team/KSG.png",
+  "重庆狼队":"./assets/team/重庆狼队.png",
+  "杭州LGD.NBW":"./assets/team/杭州LGD.NBW.png",
+  "桐乡情久":"./assets/team/桐乡情久.png",
+  "上海RNG.M":"./assets/team/上海RNG.M.png",
+  "济南RW侠":"./assets/team/济南RW侠.png",
+  "长沙TES.A":"./assets/team/长沙TES.A.png",
+  "广州TTG":"./assets/team/广州TTG.png",
+  "北京WB":"./assets/team/北京WB.png",
+  "深圳DYG":"./assets/team/深圳DYG.png",
+  "DYG":"./assets/team/DYG.png",
+  "西安WE":"./assets/team/西安WE.png",
+  "WE":"./assets/team/WE.png",
+};
+const TEAM_LOGO_TRY = {};   // 运行时缓存，避免重复拼路径探测
+const TEAM_LOGO_EXT = ["png","webp","jpg"];
+function teamLogoPath(t){const m=TEAM_LOGO&&TEAM_LOGO[t];if(m)return m;if(TEAM_LOGO_TRY[t])return TEAM_LOGO_TRY[t];for(const e of TEAM_LOGO_EXT){const u="assets/team/"+encodeURIComponent(t)+"."+e;try{const r=new XMLHttpRequest();r.open("HEAD",u,false);r.send();if(r.status>=200&&r.status<400){TEAM_LOGO_TRY[t]=u;return u;}}catch(_){}}return "";}
+function teamLogoHTML(t){
+  const short = TEAM_SHORT[t] || t;
+  const mapped = TEAM_LOGO[t];
+  if(mapped){
+    return '<img class="tlogo" src="'+mapped+'" alt="" loading="lazy" '
+      + 'onerror="this.outerHTML=\'<div class=&quot;tlogo&quot;>'+short+'</div>\'" />';
+  }
+  if(TEAM_LOGO_TRY[t]===undefined){
+    TEAM_LOGO_TRY[t]="./assets/team/"+encodeURIComponent(t)+".png";
+  }
+  return '<img class="tlogo" src="'+TEAM_LOGO_TRY[t]+'" alt="" loading="lazy" '
+    + 'onerror="this.outerHTML=\'<div class=&quot;tlogo&quot;>'+short+'</div>\'" />';
+}
+const TEAM_SHORT = {"成都AG超玩会":"AG","佛山DRG":"DRG","深圳DYG":"DYG","上海EDG.M":"EDG.M",
+  "武汉eStarPro":"eStar","南通Hero久竞":"Hero","北京JDG":"JDG","KSG":"KSG","重庆狼队":"狼队",
+  "杭州LGD.NBW":"LGD.NBW","桐乡情久":"情久","上海RNG.M":"RNG.M","济南RW侠":"RW侠",
+  "无锡TCG":"TCG","长沙TES.A":"TES.A","广州TTG":"TTG","北京WB":"WB","西安WE":"WE",
+  "SYG":"SYG","深圳WST":"WST"};
+
+/* ---------- 选手库（由 2026KPL 选手俱乐部参与赛事汇总.csv 生成，共 246 人） ----------
+   id     ：唯一标识，同时用作图片文件名（assets/players/<id>.<png|jpg|webp>）
+   name   ：卡面显示名（=选手本名，转会同名选手名字相同，靠战队区分）
+   id     ：唯一标识；同名不同队用 _2/_3 后缀区分，同时用作图片文件名
+   需要换真实照片时，只用改 IMG 表，不用动这里                                    */
+const PLAYERS = [
+  {id:"一诺",name:"一诺",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"轩染",name:"轩染",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"长生",name:"长生",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"钟意",name:"钟意",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"大帅",name:"大帅",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"北诗",name:"北诗",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"染详",name:"染详",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"小俞",name:"小俞",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"小凡",name:"小凡",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"救赎",name:"救赎",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"烈峰峰",name:"烈峰峰",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"陈穿",name:"陈穿",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"小麦",name:"小麦",team:"成都AG超玩会",short:"AG",color:"#c8102e"},
+  {id:"梦岚",name:"梦岚",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"花缘",name:"花缘",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"小小阳",name:"小小阳",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"柚子",name:"柚子",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"呆呆",name:"呆呆",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"旭旭",name:"旭旭",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"源",name:"源",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"早点",name:"早点",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"花椒",name:"花椒",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"子阳",name:"子阳",team:"佛山DRG",short:"DRG",color:"#f7941e"},
+  {id:"钎城",name:"钎城",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"小乐",name:"小乐",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"小轩",name:"小轩",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"向鱼",name:"向鱼",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"落空",name:"落空",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"栋栋",name:"栋栋",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"凌瑞",name:"凌瑞",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"星潼",name:"星潼",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"秋源",name:"秋源",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"叶凡",name:"叶凡",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"方羽",name:"方羽",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"小a",name:"小A",team:"深圳DYG",short:"DYG",color:"#7b2ff7"},
+  {id:"画卷",name:"画卷",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"涛",name:"涛",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"鸣鸣",name:"鸣鸣",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"一曲",name:"一曲",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"月秋",name:"月秋",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"小泽",name:"小泽",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"夏凌",name:"夏凌",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"凌云",name:"凌云",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"小碎",name:"小碎",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"花卷",name:"花卷",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"流星",name:"流星",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"橙果",name:"橙果",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"风箫",name:"风箫",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"绝心",name:"绝心",team:"上海EDG.M",short:"EDG.M",color:"#0b1f3a"},
+  {id:"fly",name:"Fly",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"誓约",name:"誓约",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"浅风",name:"浅风",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"小楼",name:"小楼",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"余忆",name:"余忆",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"ming",name:"Ming",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"昊昊",name:"昊昊",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"亮宇",name:"亮宇",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"紫渊",name:"紫渊",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"海棠",name:"海棠",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"鸣鸣_2",name:"鸣鸣",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"小a_2",name:"小A",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"},
+  {id:"坦然",name:"坦然",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"妖刀",name:"妖刀",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"落尘",name:"落尘",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"silver",name:"Silver",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"玖熙",name:"玖熙",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"白清",name:"白清",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"多多",name:"多多",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"绝心_2",name:"绝心",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"晨沉",name:"晨沉",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"清弦",name:"清弦",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"紫渊_2",name:"紫渊",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"极光",name:"极光",team:"南通Hero久竞",short:"Hero",color:"#3fb950"},
+  {id:"无畏",name:"无畏",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"清融",name:"清融",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"绝意",name:"绝意",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"轻语",name:"轻语",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"无双",name:"无双",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"奶龙",name:"奶龙",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"小玖",name:"小玖",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"零栩",name:"零栩",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"小寒",name:"小寒",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"小a_3",name:"小A",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"光明",name:"光明",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"昊昊_2",name:"昊昊",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"扩恬",name:"扩恬",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"花缘_2",name:"花缘",team:"北京JDG",short:"JDG",color:"#d81e06"},
+  {id:"流星_2",name:"流星",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"风萧",name:"风萧",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"无言",name:"无言",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"小屿",name:"小屿",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"句号",name:"句号",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"一笙",name:"一笙",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"流浪",name:"流浪",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"子阳_2",name:"子阳",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"风箫_2",name:"风箫",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"绝境",name:"绝境",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"青炎",name:"青炎",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"小凡_2",name:"小凡",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"晚星",name:"晚星",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"烈峰峰_2",name:"烈峰峰",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"梦岚_2",name:"梦岚",team:"KSG",short:"KSG",color:"#f85149"},
+  {id:"归期",name:"归期",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"清清",name:"清清",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"小胖",name:"小胖",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"皖皖",name:"皖皖",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"紫幻",name:"紫幻",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"道崽",name:"道崽",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"信",name:"信",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"晚星_2",name:"晚星",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"文涛",name:"文涛",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"小团",name:"小团",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"小叶",name:"小叶",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"心决",name:"心决",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"fly_2",name:"Fly",team:"重庆狼队",short:"狼队",color:"#e4212a"},
+  {id:"九尾",name:"九尾",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"小涵",name:"小涵",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"小落",name:"小落",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"小久",name:"小久",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"花花",name:"花花",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"小崽",name:"小崽",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"米苏",name:"米苏",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"冰尘",name:"冰尘",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"小名",name:"小名",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"断雨",name:"断雨",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"星尘",name:"星尘",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"赤辰",name:"赤辰",team:"杭州LGD.NBW",short:"LGD.NBW",color:"#1f6feb"},
+  {id:"无玄",name:"无玄",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"楠枫",name:"楠枫",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"深巅",name:"深巅",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"恒心",name:"恒心",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"久寒",name:"久寒",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"白衣",name:"白衣",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"陌冷",name:"陌冷",team:"桐乡情久",short:"情久",color:"#8b5a2b"},
+  {id:"久酷",name:"久酷",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"樱花",name:"樱花",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"极光_2",name:"极光",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"赤辰_2",name:"赤辰",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"雨空",name:"雨空",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"润润",name:"润润",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"小优",name:"小优",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"航航",name:"航航",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"奕雨",name:"奕雨",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"小困",name:"小困",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"壶神",name:"壶神",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"涛_2",name:"涛",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"庆安",name:"庆安",team:"上海RNG.M",short:"RNG.M",color:"#d4237a"},
+  {id:"今屿",name:"今屿",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"梦溪",name:"梦溪",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"小度",name:"小度",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"初晨",name:"初晨",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"挽墨",name:"挽墨",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"苏瞳",name:"苏瞳",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"佩恩",name:"佩恩",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"归期_2",name:"归期",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"牛牛",name:"牛牛",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"剑樱",name:"剑樱",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"小俞_2",name:"小俞",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"铃离",name:"铃离",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"早点_2",name:"早点",team:"济南RW侠",short:"RW侠",color:"#db6d28"},
+  {id:"大海",name:"大海",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"光明_2",name:"光明",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"安凉",name:"安凉",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"清弦_2",name:"清弦",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"北觅",name:"北觅",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"江雾",name:"江雾",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"数字",name:"数字",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"熙河",name:"熙河",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"青槐",name:"青槐",team:"无锡TCG",short:"TCG",color:"#00bcd4"},
+  {id:"无幻",name:"无幻",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"蓝桉",name:"蓝桉",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"安七",name:"安七",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"小小飞",name:"小小飞",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"书源",name:"书源",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"帆帆",name:"帆帆",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"景诗",name:"景诗",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"星河",name:"星河",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"七",name:"七",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"筱雨",name:"筱雨",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"玖欣",name:"玖欣",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"苏沫",name:"苏沫",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"小鹏",name:"小鹏",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"亮宇_2",name:"亮宇",team:"长沙TES.A",short:"TES.A",color:"#2f81f7"},
+  {id:"萝卜",name:"萝卜",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"佳心",name:"佳心",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"鹤辞",name:"鹤辞",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"小雪",name:"小雪",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"涵",name:"涵",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"阿豆",name:"阿豆",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"嘉宝",name:"嘉宝",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"小泽_2",name:"小泽",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"小胖_2",name:"小胖",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"月月",name:"月月",team:"广州TTG",short:"TTG",color:"#00a3e0"},
+  {id:"暖阳",name:"暖阳",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"梓墨",name:"梓墨",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"雨寂",name:"雨寂",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"丞丞",name:"丞丞",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"听悦",name:"听悦",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"果冻",name:"果冻",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"小麦_2",name:"小麦",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"乔兮",name:"乔兮",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"玖欣_2",name:"玖欣",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"樱花_2",name:"樱花",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"安凉_2",name:"安凉",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"青剑",name:"青剑",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"秋月",name:"秋月",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"昭珏",name:"昭珏",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"奕雨_2",name:"奕雨",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"一笙_2",name:"一笙",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"阿豆_2",name:"阿豆",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"涛_3",name:"涛",team:"北京WB",short:"WB",color:"#00b389"},
+  {id:"文涛_2",name:"文涛",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"子意",name:"子意",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"明崽",name:"明崽",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"昭珏_2",name:"昭珏",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"墨衍",name:"墨衍",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"九幽",name:"九幽",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"忆安",name:"忆安",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"小度_2",name:"小度",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"千云",name:"千云",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"雨晨",name:"雨晨",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"景云",name:"景云",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"绝意_2",name:"绝意",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"小念",name:"小念",team:"西安WE",short:"WE",color:"#5c6bc0"},
+  {id:"晋鱼",name:"晋鱼",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"小怜",name:"小怜",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"幻想",name:"幻想",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"星痕",name:"星痕",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"开水",name:"开水",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"小果汁",name:"小果汁",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"三岁",name:"三岁",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"夏凡",name:"夏凡",team:"SYG",short:"SYG",color:"#26c6da"},
+  {id:"安澜",name:"安澜",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"百炼",name:"百炼",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"幸运",name:"幸运",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"沉欢",name:"沉欢",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"萌元",name:"萌元",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"夕愈",name:"夕愈",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"糯米",name:"糯米",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"兰舟",name:"兰舟",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"澜崽",name:"澜崽",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"楠枫_2",name:"楠枫",team:"深圳WST",short:"WST",color:"#78909c"},
+  {id:"梦泪",name:"梦泪",team:"成都AG超玩会",short:"AG",color:"#c8102e"}
+  ,{id:"cat",name:"cat",team:"成都AG超玩会",short:"AG",color:"#c8102e"}
+  ,{id:"久诚",name:"久诚",team:"深圳DYG",short:"DYG",color:"#7b2ff7"}
+  ,{id:"花海",name:"花海",team:"武汉eStarPro",short:"eStar",color:"#ffd33d"}
+];
+
+/* 照片表：选手 -> 相对路径（务必写全扩展名，如 .jpg / .png）
+   键可用：id / 名字 / "名字|战队"（同名转会时用后者区分） */
+const IMG = {
+  "句号":"./assets/players/句号.jpg",
+  "小屿":"./assets/players/小屿.jpg",
+  "无言":"./assets/players/无言.jpg",
+  "晚星":"./assets/players/晚星.jpg",
+  "梦岚_2":"./assets/players/梦岚_2.jpg",
+  "流浪":"./assets/players/流浪.jpg",
+  "烈峰峰_2":"./assets/players/烈峰峰_2.jpg",
+  "凌云":"./assets/players/凌云.jpg",
+  "夏凌":"./assets/players/夏凌.jpg",
+  "小碎":"./assets/players/小碎.jpg",
+  "月秋":"./assets/players/月秋.jpg",
+  "流星":"./assets/players/流星.jpg",
+  "花卷":"./assets/players/花卷.jpg",
+  "风萧":"./assets/players/风萧.jpg",
+  "光明":"./assets/players/光明.jpg",
+  "小寒":"./assets/players/小寒.jpg",
+  "无双":"./assets/players/无双.jpg",
+  "无畏":"./assets/players/无畏.jpg",
+  "昊昊_2":"./assets/players/昊昊_2.jpg",
+  "清融":"./assets/players/清融.jpg",
+  "花缘_2":"./assets/players/花缘_2.jpg",
+  "一笙_2":"./assets/players/一笙_2.jpg",
+  "听悦":"./assets/players/听悦.jpg",
+  "安凉_2":"./assets/players/安凉_2.jpg",
+  "昭珏":"./assets/players/昭珏.jpg",
+  "暖阳":"./assets/players/暖阳.jpg",
+  "梓墨":"./assets/players/梓墨.jpg",
+  "涛_3":"./assets/players/涛_3.jpg",
+  "坦然":"./assets/players/坦然.jpg",
+  "妖刀":"./assets/players/妖刀.jpg",
+  "极光":"./assets/players/极光.jpg",
+  "玖熙":"./assets/players/玖熙.jpg",
+  "白清":"./assets/players/白清.jpg",
+  "紫渊_2":"./assets/players/紫渊_2.jpg",
+  "落尘":"./assets/players/落尘.jpg",
+  "小胖_2":"./assets/players/小胖_2.jpg",
+  "小雪":"./assets/players/小雪.jpg",
+  "涵":"./assets/players/涵.jpg",
+  "萝卜":"./assets/players/萝卜.jpg",
+  "鹤辞":"./assets/players/鹤辞.jpg",
+  "一诺":"./assets/players/一诺.jpg",
+  "大帅":"./assets/players/大帅.jpg",
+  "小麦":"./assets/players/小麦.jpg",
+  "染详":"./assets/players/染详.jpg",
+  "轩染":"./assets/players/轩染.jpg",
+  "钟意":"./assets/players/钟意.jpg",
+  "长生":"./assets/players/长生.jpg",
+  "九尾":"./assets/players/九尾.jpg",
+  "小久":"./assets/players/小久.jpg",
+  "小崽":"./assets/players/小崽.jpg",
+  "小落":"./assets/players/小落.jpg",
+  "断雨":"./assets/players/断雨.jpg",
+  "米苏":"./assets/players/米苏.jpg",
+  "花花":"./assets/players/花花.jpg",
+  "今屿":"./assets/players/今屿.jpg",
+  "佩恩":"./assets/players/佩恩.jpg",
+  "小俞_2":"./assets/players/小俞_2.jpg",
+  "归期_2":"./assets/players/归期_2.jpg",
+  "挽墨":"./assets/players/挽墨.jpg",
+  "早点_2":"./assets/players/早点_2.jpg",
+  "梦溪":"./assets/players/梦溪.jpg",
+  "小a":"./assets/players/小a.jpg",
+  "向鱼":"./assets/players/向鱼.jpg",
+  "小乐":"./assets/players/小乐.jpg",
+  "小轩":"./assets/players/小轩.jpg",
+  "方羽":"./assets/players/方羽.jpg",
+  "落空":"./assets/players/落空.jpg",
+  "钎城":"./assets/players/钎城.jpg",
+  "fly_2":"./assets/players/fly_2.jpg",
+  "信":"./assets/players/信.jpg",
+  "小团":"./assets/players/小团.jpg",
+  "清清":"./assets/players/清清.jpg",
+  "皖皖":"./assets/players/皖皖.jpg",
+  "紫幻":"./assets/players/紫幻.jpg",
+  "道崽":"./assets/players/道崽.jpg",
+  "七":"./assets/players/七.jpg",
+  "书源":"./assets/players/书源.jpg",
+  "亮宇_2":"./assets/players/亮宇_2.jpg",
+  "帆帆":"./assets/players/帆帆.jpg",
+  "无幻":"./assets/players/无幻.jpg",
+  "蓝桉":"./assets/players/蓝桉.jpg",
+  "梦泪":"./assets/players/梦泪.jpg",
+  "cat":"./assets/players/cat.jpg",
+  "久诚":"./assets/players/久诚.jpg",
+  "花海":"./assets/players/花海.jpg"
+};
+
+/* ---------- 点击音效 ---------- */
+const SFX={
+  enabled:true, vol:.5, _a:{},
+  list:{tap:"./assets/sfx/tap.mp3", pop:"./assets/sfx/pop.mp3",
+        confirm:"./assets/sfx/confirm.mp3", back:"./assets/sfx/back.mp3",
+        error:"./assets/sfx/error.mp3"},
+  play(n){
+    if(!this.enabled) return;
+    try{
+      const url=this.list[n]; if(!url) return;
+      let a=this._a[n];
+      if(!a){ a=new Audio(url); a.preload="auto"; a.volume=this.vol; this._a[n]=a; }
+      a.volume=this.vol;
+      const p=a.play(); if(p&&p.catch) p.catch(function(){});
+    }catch(e){}
+  }
+};
+function sfx(n){ SFX.play(n); }
+
+/* ---------- 主界面常态 BGM（全程循环） ---------- */
+const BGM={
+  el:null, enabled:true, ready:false,
+  src:"./assets/bgm/bgm.mp3", vol:0.35,
+  init(){
+    if(this.el) return this.el;
+    try{
+      const a=new Audio(this.src);
+      a.loop=true;                 /* 原生循环，无缝 */
+      a.preload="auto";
+      a.volume=this.vol;
+      a.playsInline=true;
+      try{a.setAttribute("playsinline","");a.setAttribute("webkit-playsinline","");}catch(e){}
+      const ok=()=>{ this.ready=true; };
+      a.addEventListener("canplaythrough", ok, {once:true});
+      a.addEventListener("canplay", ok, {once:true});
+      a.addEventListener("error", ()=>{ this.ready=false; }, {once:true});
+      /* 播完一轮兜底再播（部分 WebView loop 不稳定） */
+      a.addEventListener("ended", ()=>{ if(this.enabled){ try{a.currentTime=0;a.play();}catch(e){} } });
+      this.el=a;
+      return a;
+    }catch(e){ return null; }
+  },
+  play(){
+    if(!this.enabled) return;
+    const a=this.init(); if(!a) return;
+    const p=a.play();
+    if(p&&p.catch) p.catch(()=>{ this._needGesture=true; });
+  },
+  pause(){ try{ if(this.el) this.el.pause(); }catch(e){} },
+  toggle(){
+    this.enabled=!this.enabled;
+    try{ localStorage.setItem("kpl_bgm", this.enabled?"1":"0"); }catch(e){}
+    if(this.enabled){ this.play(); } else { this.pause(); }
+    return this.enabled;
+  }
+};
+/* 浏览器自动播放策略：首次任意交互补一次播放 */
+function bgmKick(){
+  if(!BGM.enabled) return;
+  BGM.play();
+  if(BGM.el && !BGM.el.paused){
+    document.removeEventListener("click", bgmKick, true);
+    document.removeEventListener("touchstart", bgmKick, true);
+    document.removeEventListener("keydown", bgmKick, true);
+  }
+}
+document.addEventListener("click", bgmKick, true);
+document.addEventListener("touchstart", bgmKick, true);
+document.addEventListener("keydown", bgmKick, true);
+/* 切后台暂停、回前台续播，省电也避免叠加 */
+document.addEventListener("visibilitychange", ()=>{
+  try{
+    if(document.hidden){ BGM.pause(); }
+    else if(BGM.enabled){ BGM.play(); }
+  }catch(e){}
+});
+try{ if(localStorage.getItem("kpl_bgm")==="0"){ BGM.enabled=false; } }catch(e){}
+/* 页面就绪后启动 */
+function startBGM(){ try{ BGM.play(); }catch(e){} }
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded", startBGM);
+else startBGM();
+function toggleBgm(btn){
+  const on=BGM.toggle();
+  if(btn){ btn.textContent=on?"🎵 音乐":"🔇 音乐"; btn.classList.toggle("on", on); }
+  try{ sfx(on?"confirm":"back"); }catch(e){}
+}
+function toggleSfx(btn){
+  SFX.enabled=!SFX.enabled;
+  try{ localStorage.setItem("kpl_sfx", SFX.enabled?"1":"0"); }catch(e){}
+  if(btn){ btn.textContent=SFX.enabled?"🔊 音效":"🔇 音效";
+    btn.classList.toggle("on", SFX.enabled); }
+  if(SFX.enabled) sfx("confirm");
+}
+/* 统一拦截：带 data-sfx 的元素自动发声 */
+document.addEventListener("click", function(e){
+  const t=e.target.closest("[data-sfx]");
+  if(t && !t.disabled) sfx(t.getAttribute("data-sfx"));
+}, true);
+try{ if(localStorage.getItem('kpl_sfx')==='0'){ document.addEventListener('DOMContentLoaded',
+  function(){var b=document.getElementById('btnSfx'); if(b){b.textContent='🔇 音效';b.classList.remove('on');}}); } }catch(e){}
+/* ---------- 照片解析：支持 id / "名字" / "名字|战队" 三种键，并容错扩展名 ---------- */
+/* ===== 实际存在的照片文件（由构建时扫描 assets/players 生成，键=文件名不含扩展名） ===== */
+const PHOTO_FILES={"wuwei": [".jpg"]};
+const IMG_EXT=[".png",".webp",".jpg",".jpeg"];
+function resolvePhoto(p){
+  if(!p) return "";
+  const keys=[p.id, p.name, p.name+"|"+p.team, p.name+"|"+(p.short||"")];
+  let v="";
+  for(let i=0;i<keys.length;i++){ if(IMG[keys[i]]!==undefined){ v=IMG[keys[i]]; break; } }
+  if(!v) return "";
+  if(/\.(png|webp|jpe?g|gif)$/i.test(v)) return v;
+  const base=v.replace(/\.[^.]+$/,"");
+  if(PHOTO_FILES[base]&&PHOTO_FILES[base].length) return base+PHOTO_FILES[base][0];
+  const lb=base.toLowerCase();
+  for(const k in PHOTO_FILES){ if(k.toLowerCase()===lb) return k+PHOTO_FILES[k][0]; }
+  return v+".png";
+}
+PLAYERS.forEach(function(p){ const u=resolvePhoto(p); if(u) p.img=u; });
+
+/* 无照片占位：显示完整 ID（自动按长度分档缩字号） */
+/* 照片加载失败时，回退为“完整ID色块” */
+function photoFallback(img){
+  var nm=(img.dataset&&img.dataset.nm)||"";
+  var cl=(img.dataset&&img.dataset.cl)||"#2b5876";
+  var n=Array.from(nm).length;
+  var fs=n>=5?40:(n>=3?46:64);
+  var cl2=n>=5?"lng":(n>=3?"":"");
+  var big=(img.classList&&img.classList.contains("photo"))?"width:100%;height:100%;":"";
+  img.outerHTML='<div class="pava '+cl2+'" style="background:'+cl+';'+big+'display:flex;align-items:center;justify-content:center;font-size:'+fs+'px;">'+nm+'</div>';
+}
+function idText(name){
+  const n=String(name||"");
+  const len=Array.from(n).length;
+  return {txt:n, cls: len>=5 ? "xlng" : (len>=3 ? "lng" : "")};
+}
+
+const MAX = 10;
+const LS_SAVE = "kpl_top10_saved";
+const LS_USER = "kpl_top10_user";
+const LS_SAVE_ALL = "kpl_top10_saved_all";
+let picks = new Array(MAX).fill(null);
+var picksAll = new Array(MAX).fill(null);
+function curPicks(){ return (typeof curTab!=="undefined"&&curTab==="all") ? picksAll : picks; }
+let undoStack = [];
+let curSlot = 0;
+let userInfo = {name:""};
+
+/* 新排序：第一行 04 02 01 03 05（下标从0计：3,1,0,2,4），第二行 06-10（5..9） */
+const ROW_TOP = [3,1,0,2,4];
+const ROW_BOTTOM = [5,6,7,8,9];
+
+/* ---------- 工具 ---------- */
+function $(id){return document.getElementById(id);}
+function toast(m){ if(/满|已满|请先|至少|没有|无法|失败|不能超过/.test(m)) sfx('error'); const t=$("toast");t.textContent=m;t.classList.add("show");
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove("show"),1600);}
+/* 通用确认框：把回调绑到确定按钮，避免原生 confirm 被拦截 */
+let __cfCb=null;
+function openConfirm(title,msg,cb){
+  $("cfTitle").textContent=title||"提示";
+  $("cfMsg").innerHTML=msg||"";
+  __cfCb=typeof cb==="function"?cb:null;
+  openMask("confirmMask");
+}
+function confirmOk(){ if(typeof __cfCb==="function"){ const f=__cfCb; __cfCb=null; f(); } else { closeMask("confirmMask"); } }
+function openMask(id){$(id).classList.add("show");
+  if(id==="shareMask"){const _li=$("linkInput");if(_li)_li.value=buildShareLink();if(typeof SH_READY!=="undefined"&&SH_READY){try{renderSharePreview();}catch(e){}}}
+}
+window.openConfirm=openConfirm; window.confirmOk=confirmOk;
+function closeMask(id){ try{ if(id&&id.indexOf('Mask')>0) sfx('back'); }catch(e){}$(id).classList.remove("show");}
+function pById(id){return PLAYERS.find(x=>x.id===id)||null;}
+function clickSfx(){ sfx('tap'); }
+
+/* ---------- 页面切换 ---------- */
+function switchPage(which){ /* v41: 单页，切换已移除 */ }
+
+/* 选手热度：周期切换 */
+/* v37: 周期切换已移除，固定总榜 */
+
+/* ---------- 渲染 10 张卡 ---------- */
+function renderBoard(){
+  var _t=tabDef(curTab);
+  var _rt=$(_t.rows[0]),_rb=$(_t.rows[1]);
+  if(_rt&&_rt.children.length){_rt.innerHTML="";_rb.innerHTML="";}
+  ROW_TOP.forEach(i=>_rt.appendChild(buildSlot(i)));
+  ROW_BOTTOM.forEach(i=>_rb.appendChild(buildSlot(i)));
+  var _c=$(_t.cnt); if(_c)_c.textContent=curPicks().filter(Boolean).length;
+  var _p=$(_t.prog); if(_p){_p.innerHTML="";for(var i=0;i<MAX;i++){var b=document.createElement("i");if(i<curPicks().filter(Boolean).length)b.className="on";_p.appendChild(b);}}
+  $("rowTop").innerHTML="";$("rowBottom").innerHTML="";
+  ROW_TOP.forEach(i=>$("rowTop").appendChild(buildSlot(i)));
+  ROW_BOTTOM.forEach(i=>$("rowBottom").appendChild(buildSlot(i)));
+  const cnt=curPicks().filter(Boolean).length;
+  $("cnt").textContent=cnt;
+  const pr=$("progress");pr.innerHTML="";
+  for(let i=0;i<MAX;i++){const b=document.createElement("i");if(i<cnt)b.className="on";pr.appendChild(b);}
+  var _li=$("linkInput"); if(_li) _li.value=buildShareLink();
+}
+function buildSlot(i){
+  const p=pById(curPicks()[i]);
+  const slot=document.createElement("div");
+  slot.className="slot"+(p?" filled":"")+(i<3?" r"+(i+1):"");
+  if(i===0) slot.innerHTML+='<div class="crown">👑</div>';
+  if(p){
+    const photo = p.img
+      ? '<img class="photo" src="'+p.img+'" alt="" data-nm="'+p.name+'" data-cl="'+p.color+'" onerror="photoFallback(this)" />'
+      : '<img class="sil" src="./assets/ui/silhouette_raw.png" alt="" />';
+    slot.innerHTML=
+      photo+'<div class="shade"></div>'+
+      '<div class="chg" data-sfx="pop" onclick="event.stopPropagation();openPicker('+i+')">更换</div>'+
+      '<div class="filled-box"><div class="info">'+
+        '<div class="fn">'+p.name+'</div><div class="ft">'+p.team+'</div>'+
+      '</div></div>';
+  }else{
+    const wm = i<3 ? '<div class="wm"></div>' : '';
+    slot.innerHTML=
+      '<div class="num">'+String(i+1).padStart(2,"0")+'</div>'+wm+
+      '<div class="plus">+</div><div class="label">选择选手</div>';
+  }
+  slot.onclick=()=>{clickSfx();openPicker(i);};
+  return slot;
+}
+
+/* ---------- 选手选择弹层 ---------- */
+function openPicker(idx){
+  sfx('pop');
+  curSlot=idx;
+  $("pickTitle").textContent="选择第 "+(idx+1)+" 名选手";
+  $("pickSearch").value="";
+  pickTeam="";
+  buildTeamBar();
+  renderPicker("");
+  openMask("pickMask");
+}
+let pickTeam="";
+function buildTeamBar(){
+  const bar=$("teamBar");bar.innerHTML="";
+  const all=document.createElement("div");
+  all.className="tchip"+(pickTeam?"":" on");all.dataset.all="1";
+  all.innerHTML='<div class="tlogo">全</div><span class="tname">全部</span>'
+    +'<span class="tnum">'+PLAYERS.length+'</span>';
+  all.onclick=()=>{pickTeam="";buildTeamBar();renderPicker($("pickSearch").value);};
+  bar.appendChild(all);
+  TEAMS.forEach(t=>{
+    const n=PLAYERS.filter(p=>p.team===t).length;
+    if(!n) return;
+    const d=document.createElement("div");
+    d.className="tchip"+(pickTeam===t?" on":"");
+    d.innerHTML=teamLogoHTML(t)+'<span class="tname">'+(TEAM_SHORT[t]||t)+'</span>'
+      +'<span class="tnum">'+n+'</span>';
+    d.title=t;
+    d.onclick=()=>{sfx('tap');pickTeam=(pickTeam===t?"":t);buildTeamBar();renderPicker($("pickSearch").value);};
+    bar.appendChild(d);
+  });
+}
+function renderPicker(kw){
+  const k=(kw||"").trim().toLowerCase();
+  const g=$("pickerGrid");g.innerHTML="";
+  const used=new Set(curPicks().filter(Boolean));
+  const list=PLAYERS.filter(p=>{
+    if(pickTeam && p.team!==pickTeam) return false;
+    if(!k) return true;
+    return p.name.toLowerCase().includes(k)||p.team.toLowerCase().includes(k)
+      ||(p.short||"").toLowerCase().includes(k);
+  });
+  const cnt=$("pickCnt");
+  if(cnt) cnt.textContent="共 "+list.length+" 人"+(pickTeam?"（"+TEAM_FULL[pickTeam]+"）":"");
+  list.forEach(p=>{
+     const dis=used.has(p.id)&&curPicks()[curSlot]!==p.id;
+     const d=document.createElement("div");
+     d.className="pcard"+(dis?" dis":"");
+     d.style.minHeight="96px";
+     const media = p.img
+       ? '<img class="pphoto" src="'+p.img.replace("/players/","/players/thumb/")+'" alt="" data-nm="'+p.name+'" data-cl="'+p.color+'" onerror="photoFallback(this)" />'
+       :'<img class="psil" src="./assets/ui/silhouette_raw.png" alt="" />';
+     d.innerHTML=media+'<div class="nm">'+p.name+'</div><div class="tm">'+(p.short||p.team)+'</div>';
+     d.onclick=()=>{if(dis)return;choosePlayer(p.id);};
+     g.appendChild(d);
+   });
+}
+$("pickSearch").addEventListener("input",e=>renderPicker(e.target.value));
+function choosePlayer(id){
+  undoStack.push({slot:curSlot,val:curPicks()[curSlot]});
+  curPicks()[curSlot]=id;
+  renderBoard();closeMask("pickMask");
+  toast("已选："+pById(id).name);
+}
+
+/* ---------- 底部操作 ---------- */
+function savePicks(){
+  if(!curPicks().some(Boolean)){toast("还没有选择");return;}
+  try{localStorage.setItem(curTab==="all"?LS_SAVE_ALL:LS_SAVE,JSON.stringify(curPicks()));}catch(e){}
+  try{ if(false && window.HotBoard){ HotBoard.submitPicks(picks.filter(Boolean)).then(function(r){ HotBoard.lastResult=r; if(r&&r.ok&&window.HotView){HotView.invalidate();HotView.reload({force:true});} }); } }catch(e){}
+  /* v37: 热度提交统一由 doPublish 提交到排行榜，这里不再双写 */
+  toast("已保存到本机");
+}
+function restorePicks(){
+  try{const s=JSON.parse(localStorage.getItem(curTab==="all"?LS_SAVE_ALL:LS_SAVE)||"[]");
+    if(!s.length){toast("本机没有保存的名单");return;}
+    curPicks().splice(0,MAX,...s.concat(new Array(MAX).fill(null)).slice(0,MAX));
+    undoStack=[];renderBoard();toast("已恢复保存的名单");
+  }catch(e){toast("恢复失败");}
+}
+function undoPick(){
+  if(!undoStack.length){toast("没有可撤销的操作");return;}
+  const last=undoStack.pop();curPicks()[last.slot]=last.val;
+  renderBoard();toast("已撤销");
+}
+/* 清空：一键把 10 个位置全部退回“未选择”的初始态 */
+function doClear(){
+  const had = curPicks().some(Boolean);
+  curPicks() && curPicks().fill(null);   // 当前页 10 个位置全部置空
+  undoStack = [];                      // 撤销栈一并清空
+  try{ localStorage.removeItem(curTab==="all"?LS_SAVE_ALL:LS_SAVE); }catch(e){}
+  renderBoard();                       // 立刻重绘为“选择选手”空态
+  closeMask("confirmMask");
+  toast(had ? "已清空，回到初始状态" : "当前已是空榜单");
+}
+function clearAll(){
+  if(!curPicks().some(Boolean)){ toast("当前已是空榜单"); renderBoard(); return; }
+  openConfirm("清空榜单","确定清空当前榜单？<br>10 个位置都会回到「未选择」状态。", doClear);
+}
+window.clearAll = clearAll;
+window.doClear  = doClear;
+
+/* ---------- 发布（必须登录 + 关注非强制） ---------- */
+function openPublish(){ toast("发布功能已移除"); }
+
+window.openPublish=openPublish;
+function showFollowAsk(){ try{
+  if(window.Gate){ Gate.askFollow(doPublish); }
+  else { doPublish(); }
+}catch(e){return;}}
+
+window.showFollowAsk=showFollowAsk;
+function refreshPubState(){
+  var box=$("pubState"); if(!box) return;
+  var api=window.ToyAPI; var u=api&&api.me(); var f=(api&&api.GateState)||null;
+  var logged=!!(u&&u.nickname), inToy=api?api.inToy():false;
+  var h="";
+  h+='<div>'+(logged?('账号：<b>'+esc(u.nickname)+'</b>'):'账号：未登录')+'</div>';
+  h+='<div>关注作者：'+(f==="following"?'<b style="color:#7fd7ff">已关注</b>':(f==="not_following"?'未关注':(inToy?'待检查':'需在B站App内')))+'</div>';
+  var btn=$("pubGoBtn");
+  if(!inToy){ h+='<div style="color:#ffb4b4">请在哔哩哔哩App内打开后发布</div>'; if(btn){btn.textContent="知道了";btn.onclick=function(){closeMask("pubMask");};} }
+  else if(!logged){ if(btn){btn.textContent="登录B站账号";btn.onclick=function(){closeMask("pubMask");openPublish();};} }
+  else if(f!=="following"){ if(btn){btn.textContent="去关注作者";btn.onclick=function(){closeMask("pubMask");openPublish();};} }
+  else { h+='<div style="color:#7fd7ff">✓ 可以发布了</div>'; if(btn){btn.textContent="确认发布";btn.onclick=doPublish;} }
+  /* 说明点按钮后会发生什么，避免「点了没反应」的误判 */
+  var nx=$("pubNext");
+  if(nx){
+    if(!inToy){ nx.textContent='提示：当前是预览环境，没有 B站登录态。发布后需在哔哩哔哩 App 内打开才能登录发布。'; }
+    else if(!logged){ nx.textContent='点下方按钮会弹出官方授权框，请点「同意」；若误点了取消，再点一次即可。'; }
+    else if(f!=="following"){ nx.textContent='点下方按钮会打开关注作者窗口，可先去作者主页关注，回来会自动复查。'; }
+    else { nx.textContent='点下方按钮将直接发布，覆盖你之前的榜单。'; }
+  }
+}
+window.refreshPubState=refreshPubState;
+/* 门禁通过后回调（Gate 点「已关注，立即发布」） */
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function doPublish(){
+  var api=window.ToyAPI;
+  if(!api){toast("组件未加载");return;}
+  if(!api.inToy()){toast("请在B站App内发布");return;}
+  var u=api.me(); if(!u||!u.nickname){toast("请先登录");return;}
+  if(curPicks().filter(Boolean).length<10){toast("先选满10人再发布");return;}
+  showConfirmPublish();
+}
+function showConfirmPublish(){ openMask("confirmPubMask"); }
+window.showConfirmPublish=showConfirmPublish;
+function doPublishForReal(){ return Promise.resolve(); }
+
+window.doPublishForReal=doPublishForReal;
+var myBoardExists=false;
+window.doPublish=doPublish;
+
+/* ---------- 分享：链接 ---------- */
+function buildShareLink(){
+  /* 只分享 Toy 主页地址，不带名单，目的是让更多人来玩这个 Toy */
+  try{
+    const o=location.origin&&location.origin!=="null"?location.origin:"";
+    if(o&&o.indexOf("http")===0) return o+location.pathname;
+  }catch(e){}
+  const u=(typeof TOY_URL!=="undefined"&&TOY_URL)?TOY_URL:"";
+  if(u) return u;
+  return "本页面地址（发布到Toy后自动读取）";
+}
+function copyLink(){
+  const inp=$("linkInput"); if(!inp)return;
+  if(!inp.value) inp.value=buildShareLink();
+  const txt=inp.value;
+  const done=()=>toast("链接已复制，快去邀请好友");
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(txt).then(done,()=>fallbackCopy(inp,done));
+    }else fallbackCopy(inp,done);
+  }catch(err){ fallbackCopy(inp,done); }
+  try{sfx("confirm");}catch(e){}
+}
+function fallbackCopy(inp,cb){
+  try{ inp.removeAttribute("readonly"); inp.focus(); inp.select();
+    inp.setSelectionRange(0,99999);
+    const ok=document.execCommand("copy"); inp.setAttribute("readonly","");
+    toast(ok?"链接已复制，快去邀请好友":"请长按链接手动复制");
+  }catch(e){ inp.setAttribute("readonly",""); toast("请长按链接手动复制"); }
+  if(cb&&false)cb();
+}
+
+/* ---------- 分享：直接截取主界面榜单 ---------- */
+function openShare(){ toast("分享功能已移除"); }
+
+function closeShare(){
+  try{ sfx("back"); }catch(e){}
+  try{ shLpClose(); }catch(e){}
+  closeMask("shareMask");
+}
+const SH_W=720, SH_SCALE=2;
+let SH_READY=false;
+const SH_WM="心火余温（KPL二路解说） · 发布于哔哩哔哩Toy";
+const FONT_CS="font-family:'WenQuanYi Micro Hei',sans-serif;";
+
+/* 克隆主界面 .board，拼成一张离线快照 */
+
+/* ===== 原生 Canvas 海报（不再用 foreignObject 克隆 DOM） =====
+   照片由 drawImage 直接绘制，规避序列化后相对路径失效导致照片消失 */
+/* 画布能力检测：只有真的建不出 2D 上下文才算不支持 */
+function shCanvasOK(){
+  try{
+    const t=document.createElement("canvas");
+    const c=t.getContext&&(t.getContext("2d")||t.getContext("experimental-webgl"));
+    return !!c;
+  }catch(e){ return false; }
+}
+let SH_TIMER=null;
+function fitSharePreview(){
+  const pv=$("shPreview"); if(!pv) return;
+  const cv=pv.querySelector("canvas");
+  const box=pv.clientWidth||320;
+  /* 预览高度 = 海报比例反推，封顶 62vh，保证整张图始终完整可见且按钮不被挤出 */
+  const H=pPosterHeight(), W=POSTER_W;
+  const maxH=Math.max(160, Math.round(window.innerHeight*0.62));
+  const h=Math.max(160, Math.min(Math.round(box*H/W), maxH));
+  pv.style.height=h+"px";
+  if(cv){ cv.style.width="100%"; cv.style.height="100%"; }
+}
+/* 窗口尺寸变化时重新算预览高度，保证整张海报始终完整可见 */
+let SH_RT=null;
+if(typeof window!=="undefined"){
+  window.addEventListener("resize",function(){
+    if(!SH_READY) return;
+    try{
+      const m=document.getElementById("shareMask");
+      if(!m||!m.classList.contains("show")) return;
+      if(SH_RT) clearTimeout(SH_RT);
+      SH_RT=setTimeout(function(){ fitSharePreview(); },160);
+    }catch(e){}
+  });
+}
+function renderSharePreview(){
+  const pv=$("shPreview"); if(!pv) return;
+  const cnt=$("shCnt"); if(cnt) cnt.textContent="已选 "+picks.filter(Boolean).length+"/10";
+  const inp=$("linkInput"); if(inp&&!inp.value) inp.value=buildShareLink();
+  pv.classList.add("loading");
+  pv.innerHTML="";
+  if(!shCanvasOK()){
+    pv.classList.remove("loading");
+    pv.innerHTML='<div class="sh-empty">当前浏览器不支持画布，可对本页截图保存</div>';
+    return;
+  }
+  fitSharePreview();
+  const cv=document.createElement("canvas");
+  cv.width=540; cv.height=Math.round(pPosterHeight()*0.5);
+  pv.appendChild(cv);
+  let painted=false;
+  const markOk=()=>{ painted=true; pv.classList.remove("loading"); };
+  try{ paintPoster(cv,picks,pById,markOk); }
+  catch(e){ pv.classList.remove("loading");
+    pv.innerHTML='<div class="sh-empty">预览生成失败，可直接点下载重试</div>'; }
+  /* 图片是异步加载的：加载完成后重绘一次，保证预览里照片齐全 */
+  try{
+    pLoadAll(picks,pById,function(){
+      try{ paintPoster(cv,picks,pById,function(){painted=true;pv.classList.remove("loading");}); }
+      catch(e){ pv.classList.remove("loading"); }
+    });
+  }catch(e){ pv.classList.remove("loading"); }
+  setTimeout(function(){ pv.classList.remove("loading"); },1200);
+}
+/* ===== 下载：v6 重构版 =====
+   旧实现链条过长（自造PNG编码→Blob→dataURI→新窗口，近190行嵌套回调），
+   在 file:// 与部分 WebView 里最终都落到"打开新窗口"，表现为
+   "受浏览器安全限制，已为您打开图片"。这里整条删除，只保留一条确定路径：
+   画一次干净画布 → toBlob → a[download]。
+   抗污染由 poster.js 的 pLoadBlob（XHR+ObjectURL）在源头保证。 */
+const SH_NAME="我的2026KPL_TOP10.png";
+function shCanvasBad(c){
+  /* 返回 true = 画布不可导出（污染/不可读）。
+     注意：getImageData 成功说明画布干净 → 返回 false。
+     上一版这里把真假写反了，导致干净画布被判成"坏"，下载必失败。 */
+  if(!c||!c.width) return true;
+  try{ const g=c.getContext("2d"); if(!g) return true; g.getImageData(0,0,1,1); return false; }
+  catch(e){ return true; }
+}
+function shTrigger(blob){
+  try{
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=u; a.download=SH_NAME; a.style.display="none";
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ try{a.remove();URL.revokeObjectURL(u);}catch(e){} },3000);
+    return true;
+  }catch(e){ return false; }
+}
+/* ============================================================
+   下载 v11 —— 推倒重写
+   旧版：async + 4 层嵌套兜底 + shCanvasBad 真假写反
+        （画布干净返回 true → 被当成"坏" → 放弃下载 → 弹新窗口）
+   新版：同步单路径，toBlob 一条路走到底，无任何 await
+   ============================================================ */
+function shIsMobile(){
+  try{ if(window.matchMedia && window.matchMedia('(pointer:coarse)').matches) return true; }catch(e){}
+  return /Android|iPhone|iPad|iPod|Mobile|MicroMessenger|BiliApp|QQ\//i.test(navigator.userAgent||'');
+}
+function shModalBox(){ const m=$('shareMask'); if(!m) return null;
+  const md=$('shModal'); if(md) return md;
+  return m.querySelector('.modal')||m; }
+function shApplyDevice(){
+  const box=shModalBox();
+  if(box) box.classList.remove('sh-device-pc','sh-device-mb'), box.classList.add(shIsMobile()?'sh-device-mb':'sh-device-pc');
+  const lp=$('shLp'); if(lp) lp.classList.remove('show');
+}
+let SH_LP_URL=null;
+function shLpClose(){
+  const lp=$('shLp'); if(lp) lp.classList.remove('show');
+  if(SH_LP_URL){ try{URL.revokeObjectURL(SH_LP_URL);}catch(e){} SH_LP_URL=null; }
+}
+function openLongPress(){
+  try{ sfx('confirm'); }catch(e){}
+  const pv=$('shPreview'), src=pv?pv.querySelector('canvas'):null;
+  if(!src||!src.width){ toast('海报还没生成，点刷新截图后重试'); return; }
+  const img=$('shLpImg'), lp=$('shLp');
+  if(!img||!lp) return;
+  const done=(url)=>{
+    if(!url){ toast('图片生成失败，点刷新截图后重试'); return; }
+    if(SH_LP_URL){ try{URL.revokeObjectURL(SH_LP_URL);}catch(e){} }
+    SH_LP_URL=url; img.src=url; lp.classList.add('show');
+    try{ lp.scrollIntoView({behavior:'smooth',block:'nearest'}); }catch(e){}
+  };
+  try{
+    if(typeof src.toBlob==='function'){
+      src.toBlob((b)=>{ if(b&&b.size>1000) done(URL.createObjectURL(b)); else done(src.toDataURL('image/png')); },'image/png');
+    } else done(src.toDataURL('image/png'));
+  }catch(e){ try{ done(src.toDataURL('image/png')); }catch(e2){ toast('图片生成失败'); } }
+}
+function dlIsClean(c){
+  try{ c.getContext('2d').getImageData(0,0,1,1); return true; }catch(e){ return false; }
+}
+function dlTrigger(blob, name){
+  try{
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=u; a.download=name; a.rel='noopener';
+    a.style.cssText='position:fixed;left:-9999px;top:0';
+    document.body.appendChild(a);
+    const ev=document.createEvent('MouseEvent');
+    ev.initMouseEvent('click',true,true,window,1,0,0,0,0,false,false,false,false,0,null);
+    a.dispatchEvent(ev);
+    setTimeout(()=>{try{a.remove();URL.revokeObjectURL(u);}catch(e){}},2000);
+    return true;
+  }catch(e){ return false; }
+}
+function dlDataURI(cv,name){
+  try{
+    const a=document.createElement('a');
+    a.href=cv.toDataURL('image/png'); a.download=name;
+    document.body.appendChild(a); a.click(); a.remove();
+    return true;
+  }catch(e){ return false; }
+}
+/* 唯一入口，同步执行 */
+function downloadBoardImage(){
+  try{ sfx('confirm'); }catch(e){}
+  const pv=document.getElementById('shPreview');
+  const cv=pv?pv.querySelector('canvas'):null;
+  if(!cv||!cv.width){ toast('海报还没生成，点刷新截图后重试'); return; }
+  if(shIsMobile()){ openLongPress(); toast('请用长按图片保存'); return; }
+  const name='我的2026KPL_TOP10.png';
+  if(!dlIsClean(cv)){
+    /* 真污染：新窗口兜底 */
+    try{
+      const w=window.open('');
+      if(w){ w.document.write('<title>长按保存图片</title><img src="'+cv.toDataURL('image/png')+'" style="max-width:100%">');
+             toast('已在新窗口打开，请长按保存'); return; }
+    }catch(e){}
+    toast('请长按预览图保存'); return;
+  }
+  if(typeof cv.toBlob==='function'){
+    try{
+      cv.toBlob(function(b){
+        if(b&&b.size>1000){ dlTrigger(b,name); toast('图片已下载'); }
+        else if(dlDataURI(cv,name)){ toast('图片已下载'); }
+        else { toast('请长按预览图保存'); }
+      },'image/png');
+      return;
+    }catch(e){}
+  }
+  if(dlDataURI(cv,name)) toast('图片已下载'); else toast('请长按预览图保存');
+}
+
+/* ---------- 选手热度 ---------- */
+
+/* ---------- 初始化 ---------- */
+(function init(){
+  try{
+    const nu=localStorage.getItem(LS_USER);if(nu){userInfo.name=nu;var _lb=$("loginBtn"); if(_lb) _lb.textContent="👤 "+nu;}
+    /* 分享链接只指向主页，不再从 URL 读取名单 */
+  }catch(e){}
+  renderBoard();
+})();
+</script>
+
+
+
+<script src="./assets/ui/safearea.js?v=23"></script>
+<script>try{window.SafeArea&&SafeArea.init();}catch(e){}</script>
+<script src="./assets/ui/toyapi.js?v=41"></script>
+<style>
+/* ---- safeArea 兜底：JS 未跑前先用 env()，跑完后被 CSS 变量覆盖 ---- */
+:root{--sa-top:0px;--sa-right:0px;--sa-bottom:0px;--sa-left:0px;}
+@supports(padding:env(safe-area-inset-top)){
+  :root{--sa-top:env(safe-area-inset-top);--sa-right:env(safe-area-inset-right);
+        --sa-bottom:env(safe-area-inset-bottom);--sa-left:env(safe-area-inset-left);}
+}
+body.has-safearea header{position:sticky;top:0;z-index:60;}
+body.has-safearea .music-fab,
+body.has-safearea .fab{bottom:calc(12px + var(--sa-bottom));}
+div.mask{padding-top:var(--sa-top);padding-bottom:var(--sa-bottom);box-sizing:border-box;}
+</style>
+
+<script src="./assets/ui/gate.js?v=23"></script>
+
+
+</body>
+</html>
+<style>
+/* ===== 竖屏窄屏微调：保证仍是两行，不被挤压换行 ===== */
+@media (orientation:portrait) and (max-width:430px){
+  :root{--card-w:70px;}
+  .row{gap:4px;}
+  .slot{height:132px;}
+  .slot.r1{width:83px;height:174px;} .slot.r2{width:76px;height:154px;} .slot.r3{width:73px;height:143px;}
+  .slot .num{font-size:32px;}
+  .slot.r1 .num{font-size:42px;}
+  .slot .fn{font-size:17px;}
+  .slot .wm{width:62px;height:62px;}
+}
+@media (orientation:portrait) and (max-width:360px){
+  .hero h1{font-size:16.5px!important;}
+  :root{--card-w:65px;}
+  .row{gap:3px;}
+  .slot{height:126px;}
+  .slot.r1{width:77px;height:166px;} .slot.r2{width:71px;height:147px;} .slot.r3{width:68px;height:137px;}
+  .slot .num{font-size:29px;}
+  .slot.r1 .num{font-size:38px;}
+  .slot .fn{font-size:15.5px;}
+  .slot .ft{font-size:10px;letter-spacing:.6px;}
+  .slot .wm{width:56px;height:56px;}
+}
+/* 底部 04-10 横条：名字与战队名加宽，避免挤成一行显示不全 */
+.hrow .hname{font-size:12.5px;max-width:9.5em;}
+.hrow .hteam{font-size:10px;max-width:7.5em;}
+
+/* ===== v29 关注引导：银边圆角矩形包裹「标题+正文+两个按钮」 =====
+ * 只作用于 .follow-card，不影响其他共用 .modal 的弹窗。
+ * 做法：卡片本身改圆形裁剪 + 银色描边；header 去掉底部分隔线，
+ * 让标题与正文同处一个没有内部分界的圆角面板里。 */
+.follow-card{
+  overflow:hidden;
+  border:1px solid rgba(226,238,252,.55);          /* 银色描边 */
+  border-radius:16px;
+  box-shadow:0 0 0 1px rgba(255,255,255,.12) inset,
+             0 18px 48px rgba(0,0,0,.55),
+             0 0 22px rgba(190,215,240,.14);        /* 银色微光 */
+</style>
