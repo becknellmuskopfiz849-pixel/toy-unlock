@@ -1,0 +1,1186 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head><base href="https://www.bilibilitoy.com/toy/whale-town-pomodoro/57827959770112-v165870/"><script>window.__TOY_META__={"toy_id":57827959770112,"author_mid":0,"room":false};window.__TOY_SLUG__="whale-town-pomodoro";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=57827959770112;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/whale-town-pomodoro/57827959770112-v165870/index.html");}</script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#8b5c35" />
+    <meta name="description" content="鲸鲸小镇的番茄钟。小旅人陪你专注，也会带一篇小镇日记回家。" />
+    <title>鲸鲸小镇 · 镇民小屋</title>
+    <link rel="preload" as="image" href="./assets/outing-cabin-vertical.3f3ce55a2a.webp" fetchpriority="high" />
+    <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./assets/outing.7088a63d37d9.css" />
+    <script src="./town.d279212ddc60.js"></script>
+    <script defer src="./catalog.00fceb2ffd93.js"></script>
+    <script defer src="./assets/sprites.e7c945da7f41.js"></script>
+    <script defer src="./assets/tailored.006436911725.js"></script>
+    <script defer src="./assets/needlework.673b1b312f4d.js"></script>
+    <script defer src="./assets/harbour.d586e96fcd40.js"></script>
+    <script defer src="./assets/config.a1f65f12a217.js"></script>
+    <script defer src="./assets/focus-sync.18ff9969f61c.js"></script>
+    <script defer src="./assets/friend-stories.eb541ec2bfea.js"></script>
+    <link rel="stylesheet" href="./assets/pet-cabin.ca48d5525fea.css" />
+    <link rel="stylesheet" href="./assets/pixel-wardrobe.3830b067eac8.css" />
+    <script defer src="./assets/suit-mirror.8f636a22f9a1.js"></script>
+    <script defer src="./assets/pixel-wardrobe.0828085cf600.js"></script>
+    <script defer src="./assets/pet-town/pelts.5970ef05aea5.js"></script>
+    <script defer src="./assets/pet-appearance.8615a71d655f.js"></script>
+    <script defer src="./assets/cabin-companionship.8f8e769c7894.js"></script>
+    <script defer src="./assets/pet-sunroom.8ec9a28c1a9f.js"></script>
+    <script defer src="./assets/pet-motion.75e07703082a.js" data-manifest="./assets/pet-town/motion-v2/motion.json"></script>
+    <script defer src="./assets/pet-cabin.ccc56d0d315a.js" data-status-catalog="./assets/cabin-status-v2.6e326f83da.json"></script>
+    <link rel="stylesheet" href="./assets/binding-guide.7574e3282d36.css" />
+    <link rel="stylesheet" href="./assets/focus-postcard.25bb5f197d9e.css" />
+    <link rel="stylesheet" href="./assets/official-rank.aa75c9e30f79.css" />
+    <script defer src="./assets/official-rank.1f3b48c8e8a5.js"></script>
+    <script defer src="./assets/postcard-qr.6da740d20056.js"></script>
+    <script defer src="./assets/postcard-storage.e20b67ae3c82.js"></script>
+    <script defer src="./assets/focus-postcard.c42e393e8ed0.js" data-manifest="./assets/focus-cg/manifest.bd616931b4.json"></script>
+    <script defer src="./assets/christmas-tree.c60dce283741.js"></script>
+    <link rel="stylesheet" href="./assets/seed-packet.0719a0599f1b.css" />
+    <script defer src="./assets/seed-art.a317900a3b50.js"></script>
+    <script defer src="./assets/seed-packet.b20f4c4de741.js"></script>
+    <script defer src="./assets/town-bulletin.6bf283a08674.js"></script>
+<script defer src="./assets/cabin-rewards.df2eb1903457.js"></script>
+    <script defer src="./assets/town-tone.72168d2a1ab2.js"></script>
+    <link rel="stylesheet" href="./assets/cabin-status.c4c4e13904af.css" />
+    <link rel="stylesheet" href="./assets/winter-desk.344abc484cf5.css" />
+    <script defer src="./assets/winter-desk.99b934f2df47.js"></script>
+    <script defer src="./assets/outing.ef84e479692b.js"></script>
+    <link rel="stylesheet" href="./assets/card-portal.a6bc41373ec8.css" />
+    <script defer data-card-portal="on" src="./assets/card-portal.3c2402b5c2d2.js"></script>
+    <link rel="stylesheet" href="./assets/harbour.cf030cba6fd0.css">
+    <link rel="stylesheet" href="./assets/resident.5b7105c83396.css">
+    <script defer src="./assets/resident.59eee5a03cf0.js"></script>
+    <link rel="stylesheet" href="./assets/atelier.0caa1d8e50b5.css">
+    <script defer src="./assets/bead-board.018a5f2d6ee9.js"></script>
+    <script defer src="./assets/thread-paper.543011d57afd.js"></script>
+    <script defer src="./assets/thread-library.e27c3dd10318.js"></script>
+    <script defer src="./assets/atelier.e6ec66594143.js"></script>
+    <script defer src="./assets/everyday-sets.a0664ab5a32c.js"></script>
+    <script defer src="./assets/veranda.b10a0c4657d0.js"></script>
+  <style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+  <body>
+    <canvas id="tideline" aria-hidden="true"></canvas>
+    <aside id="town-title" aria-label="鲸鲸小镇"></aside>
+    <main class="outing-app" id="outing-main">
+      <section class="world" id="world" aria-label="小旅人的小屋">
+        <div class="room-view" id="room-view">
+          <div class="harbour-arrival" role="status">
+            <svg viewBox="0 0 76 50" aria-hidden="true" shape-rendering="crispEdges">
+              <path fill="#ffedb5" d="M12 14h2v2h2v2h-2v2h-2v-2h-2v-2h2zm46-9h2v2h-2zm6 14h2v2h-2zM23 6h2v2h-2z"/>
+              <path fill="#3d7982" d="M6 34h12v-3h11v3h19v-4h10v2h9v3h7v4H2v-3h4z"/>
+              <path fill="#17495b" d="M14 36h45v4H14zM6 40h18v2H6zM42 43h22v2H42z"/>
+              <path fill="#472f37" d="M20 22h4v-4h4v-4h4v-4h9v4h4v-3h6v11h4v4h-4v10H24V26h-4z"/>
+              <path fill="#e4865c" d="M23 22h4v-4h4v-4h5v-2h3v2h3v4h4v4h5v2H23zM47 13h2v5h-2z"/>
+              <path fill="#ffcd80" d="M25 22h2v-4h4v-4h5v2h-3v4h-4v4h-4zM26 26h23v9H26z"/>
+              <path fill="#805040" d="M28 27h7v8h-7zm10 0h9v6h-9z"/>
+              <path fill="#fff1a1" d="M39 28h3v4h-3zm5 0h2v4h-2zM33 31h1v1h-1zM28 39h11v1H28zM32 42h10v1H32zM35 45h5v1h-5z"/>
+              <path fill="#d6e9d7" d="M46 6h3v3h-3zm3-4h4v2h-4z"/>
+              <path fill="#87c7b7" d="M8 35h6v1H8zm50 3h11v1H58zM19 44h5v1h-5zm30 3h8v1h-8z"/>
+            </svg>
+            <span>正在推开小屋的门…</span>
+          </div>
+          <div class="room-stage" id="room-stage">
+          <img class="room-art" fetchpriority="high" src="./assets/outing-cabin-vertical.3f3ce55a2a.webp" width="940" height="1672" alt="完整竖屏像素小屋，床、厨房、书桌、书架、木门和装饰清晰可见" fetchpriority="high" />
+          <img class="room-art phase-layer" data-phase-art="room" data-phase-slot="0" width="940" height="1672" alt="" aria-hidden="true" />
+          <img class="room-art phase-layer" data-phase-art="room" data-phase-slot="1" width="940" height="1672" alt="" aria-hidden="true" />
+          <canvas id="handmade-wall" hidden aria-label="我裱挂的手作"></canvas>
+          <div class="room-light" aria-hidden="true"></div>
+          <div class="room-shade" aria-hidden="true"></div>
+          <div class="room-night-lights" aria-hidden="true"></div>
+          <div class="window-weather" aria-hidden="true"><span class="weather-tint"></span><span class="weather-orb"></span><span class="weather-moon"></span><span class="weather-haze"></span><span class="weather-rain"></span><span class="weather-droplets"></span><span class="weather-snow"></span><img class="weather-snowbank" id="room-window-snow-caps" data-src="./assets/room-window-snow-caps.997f1ff3a9.png" alt="" /><span class="weather-stars"></span></div>
+          <div class="weather-doll">
+            <img src="./assets/sunny-doll.52917f0d9a.png" width="32" height="40" alt="" />
+            <button class="scene-object" id="weather-button" type="button" aria-label="查看窗外天气"></button>
+          </div>
+          <div class="door-transition" id="door-transition" aria-hidden="true">
+            <div class="door-interior"></div>
+            <div class="door-leaf"><img class="door-panel" src="./assets/door-panel.e20ae8d4ab.webp" alt="" /><img class="door-panel phase-layer" data-phase-art="door" data-phase-slot="0" alt="" /><img class="door-panel phase-layer" data-phase-art="door" data-phase-slot="1" alt="" /></div>
+          </div>
+          <button class="scene-object front-door" id="door-button" type="button" aria-label="查看鲸鲸小镇直播入口"><span hidden>其他入口</span></button>
+          <button class="scene-object album-shelf" data-open="gallery-dialog" data-tab="keepsakes" type="button" aria-label="打开书柜里的回忆画廊"></button>
+          <button class="scene-object writing-desk" data-open="collection-dialog" type="button" aria-label="打开书桌上的日记集"></button>
+          <button class="scene-object bed" id="bed-button" type="button" aria-label="自定义装扮"></button>
+          <div id="cabin-room-object" class="cabin-room-object" hidden aria-hidden="true"></div>
+          <button class="scene-object kitchen" id="kitchen-button" type="button" aria-label="看看小厨房"></button>
+          <button type="button" id="rug-pet" aria-controls="pet-dialog" aria-haspopup="dialog" hidden></button>
+          <div class="traveler traveler-home" id="home-traveler">
+            <canvas class="traveler-sprite" id="home-sprite" width="48" height="96" data-src="./assets/game-character-r01-life.a1a2be68ca.png" data-action="idle" aria-hidden="true"></canvas>
+            <span id="home-reward-title" class="cabin-reward-title" hidden>星光领航员</span>
+            <span id="home-helper-title" class="cabin-reward-title" hidden></span>
+            <button id="home-outfit-button" type="button" aria-label="点我换装" aria-haspopup="dialog" aria-controls="wardrobe-dialog">
+              <span class="home-outfit-hint" aria-hidden="true">点我换装</span>
+            </button>
+            <button id="cabin-status-home" class="cabin-status-home" type="button" aria-haspopup="dialog" aria-controls="pet-dialog">
+              <span id="cabin-status-home-label">设个状态</span>
+            </button>
+          </div>
+          <div class="furniture-foreground" aria-hidden="true"><img src="./assets/outing-cabin-vertical.3f3ce55a2a.webp" alt="" /><img class="phase-layer" data-phase-art="room" data-phase-slot="0" alt="" /><img class="phase-layer" data-phase-art="room" data-phase-slot="1" alt="" /></div>
+          </div>
+        </div>
+        <div class="courtyard-view" id="courtyard-view" hidden>
+          <div class="room-stage courtyard-stage" id="courtyard-stage">
+          <img class="courtyard-art" loading="lazy" fetchpriority="low" src="./assets/outing-courtyard.e5b07ba563.webp" width="940" height="1672" alt="小院里的玻璃花房，有格窗、植物、软垫和猫窝" loading="lazy" />
+          <img class="courtyard-art phase-layer" data-phase-art="courtyard" data-phase-slot="0" width="940" height="1672" alt="" aria-hidden="true" />
+          <img class="courtyard-art phase-layer" data-phase-art="courtyard" data-phase-slot="1" width="940" height="1672" alt="" aria-hidden="true" />
+          <div class="courtyard-shade" aria-hidden="true"></div>
+          <div class="courtyard-atmosphere" aria-hidden="true"><div class="courtyard-glass-weather"><span class="courtyard-weather-rain"></span><span class="courtyard-rain-beads"></span><span class="courtyard-weather-snow"></span><span class="courtyard-stars"></span></div><img class="courtyard-snow-caps" id="courtyard-snow-caps" data-src="./assets/sunroom-snow-caps.b1fb5376af.png" alt="" /></div>
+          <div id="cabin-yard-pets" data-paused="true"></div>
+          </div>
+        </div>
+        <section id="bulletin-view" class="bulletin-view" aria-labelledby="bulletin-title" hidden>
+          <div class="correspondence"><h1 id="bulletin-title"><span class="cabin-glyph glyph-mail" aria-hidden="true"></span>小镇公告栏</h1></div>
+          <div class="bulletin-tabs" role="tablist" aria-label="小屋信箱分类">
+            <button type="button" role="tab" id="bulletin-activities-tab" aria-selected="true" aria-controls="bulletin-activities">活动</button>
+            <button type="button" role="tab" id="bulletin-records-tab" tabindex="-1" aria-selected="false" aria-controls="bulletin-records">信箱</button>
+          </div>
+          <p id="bulletin-status" role="status" hidden></p>
+          <section id="bulletin-activities" role="tabpanel" aria-labelledby="bulletin-activities-tab" tabindex="0">
+            <button type="button" id="make-resident-card" data-sea-page="resident" aria-haspopup="dialog" aria-controls="resident-desk">
+              <span class="door-art" aria-hidden="true"></span><span class="door-copy"><b>我的镇民卡</b><small>测测你是小镇里的谁</small></span>
+              <span class="door-state" aria-live="polite">同步中</span><span class="door-more" aria-hidden="true">›</span>
+            </button>
+            <article id="christmas-card" class="christmas-card" hidden>
+              <div class="christmas-scene"><img id="christmas-picture" data-preview="./assets/christmas-tree/preview.54786d59f3.webp" data-frames="./assets/christmas-tree/step-0.e08329e10e.webp ./assets/christmas-tree/step-1.c36907be2c.webp ./assets/christmas-tree/step-2.fb1750eec6.webp ./assets/christmas-tree/step-3.808970a15f.webp ./assets/christmas-tree/step-4.83ae76acf8.webp ./assets/christmas-tree/step-5.b1d5bca851.webp ./assets/christmas-tree/step-6.f4c0cced6b.webp" alt="雪夜的港口挂起星灯，面包师正把鲸鱼姜饼递给镇上的孩子" /><span id="christmas-phase">圣诞预告</span></div>
+              <div class="christmas-letter">
+                <h2>一起点亮小镇圣诞树</h2>
+                <p id="christmas-dates"></p>
+                <p id="christmas-summary"></p>
+                <p id="christmas-close"></p>
+                <p id="christmas-tally" hidden></p>
+                <p id="christmas-sync" hidden></p>
+                <button type="button" id="christmas-live" class="cabin-post-visit">查看直播入口</button>
+              </div>
+            </article>
+            <div id="bulletin-activity-list"></div>
+          </section>
+          <section id="bulletin-records" role="tabpanel" aria-labelledby="bulletin-records-tab" tabindex="0" hidden>
+            <article class="cabin-post-letter">
+              <p id="bulletin-observed" class="cabin-post-date"></p>
+              <h2>小屋进展</h2>
+              <p id="bulletin-tone" hidden></p>
+              <p id="bulletin-town-copy">正在等小镇捎来消息。</p>
+              <section id="seed-packet" aria-labelledby="seed-title">
+                <header class="seed-heading">
+                  <h3 id="seed-title">明天种什么</h3>
+                  <button id="seed-reload" type="button" aria-label="刷新选种进展">刷新</button>
+                </header>
+                <p id="seed-when" hidden></p>
+                <div id="seed-zones" role="group" aria-label="选一处地" hidden></div>
+                <div id="seed-list" role="group" aria-label="候选种子" hidden></div>
+                <p id="seed-detail" hidden></p>
+                <button id="seed-send" type="button" hidden></button>
+                <button id="seed-bind" type="button" data-bind-from="" hidden>绑定直播身份再选种</button>
+                <p id="seed-status" role="status" aria-live="polite">打开信箱后读取选种进展。</p>
+              </section>
+              <section class="cabin-post-receipt" aria-labelledby="bulletin-receipt-title">
+                <h3 id="bulletin-receipt-title">我的建设回执</h3>
+                <p id="bulletin-receipt" role="status"></p>
+                <button class="text-action" id="bulletin-receipt-retry" type="button" hidden>刷新建设回执</button>
+                <button class="text-action" id="bulletin-bind" data-bind-from="" type="button" hidden>绑定直播身份</button>
+              </section>
+              <button class="cabin-post-visit" id="bulletin-visit" type="button">快来直播间看看吧</button>
+            </article>
+            <div id="bulletin-record-list"></div>
+            <button class="text-action" id="bulletin-npc-letters" type="button">伙伴来信</button>
+          </section>
+        </section>
+        <div class="journey-view" id="journey-view" hidden>
+          <img class="journey-art" loading="lazy" fetchpriority="low" src="./assets/outing-journey.2c672cc750.webp" width="1200" height="900" alt="小旅人沿着海边小路出行" loading="lazy" />
+          <div class="journey-shade" aria-hidden="true"></div><div id="cabin-focus-pet" class="cabin-focus-pet" hidden></div>
+          <div class="traveler traveler-walking" aria-label="小旅人正在出行"><canvas class="traveler-sprite" id="journey-sprite" width="48" height="96" data-src="./assets/game-character-r01-life.a1a2be68ca.png" data-action="walk"></canvas></div>
+        </div>
+        <div class="cabin-tools" role="group" aria-label="小屋工具">
+          <button class="corner-button" id="card-lobby-button" type="button" aria-label="打开镇民卡册「拆开今天」" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM5 7h14M5 17h14M12 9l3 3-3 3-3-3z"/></svg><span>去卡册</span></button>
+          <button class="corner-button" id="leaderboard-button" type="button" aria-label="打开积分榜" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20v-6h5v6m0 0V5h6v15m0 0V10h5v10M3 20h18" /></svg><span>积分榜</span></button>
+          <button class="corner-button" id="settings-button" type="button" aria-label="打开设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M16 7h4M4 17h3M11 17h9M14 4v6M9 14v6" /></svg></button>
+        </div>
+        <button class="focus-control" id="focus-button" type="button" aria-label="开工或查看专注">
+          <span class="focus-hourglass" aria-hidden="true"></span>
+          <span class="focus-copy"><strong id="focus-label">开工吧！</strong><time id="focus-time" datetime="PT25M">25:00</time></span>
+        </button>
+        <button class="shop-control" id="shop-button" type="button" aria-label="积分兑换"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM12 4v16M9 11v2m6-2v2" /></svg><span>积分兑换</span></button>
+        <button class="shop-control" id="pet-button" type="button" data-sea-page="pet" aria-haspopup="dialog" hidden>伙伴玻璃房</button>
+        <nav class="cabin-nav" id="cabin-nav" aria-label="镇民小屋导航">
+          <button type="button" data-cabin-scene="bulletin" aria-controls="bulletin-view">
+            <span class="cabin-nav-symbol" aria-hidden="true"><span class="cabin-glyph glyph-mail"></span></span><span id="mail-destination">活动</span><span id="mail-invite" aria-hidden="true" hidden></span>
+          </button>
+          <button type="button" data-cabin-scene="home" aria-controls="room-view" aria-current="page">
+            <span class="cabin-nav-symbol" aria-hidden="true"><span class="cabin-glyph glyph-home"></span></span><span>小屋</span>
+          </button>
+          <button type="button" data-cabin-scene="courtyard" aria-label="小院，伙伴玻璃房" aria-controls="courtyard-view">
+            <span class="cabin-nav-symbol" aria-hidden="true"><span class="cabin-glyph glyph-yard"></span></span><span>小院</span>
+          </button>
+        </nav>
+        <video id="focus-wake-video" data-src="./assets/focus-screen-black.d5b04ad609.mp4" playsinline preload="none" disablepictureinpicture disableremoteplayback aria-hidden="true" hidden></video>
+        <div class="dark-screen" id="dark-screen" hidden>
+          <div class="dark-timer" id="dark-timer" role="timer" aria-label="专注剩余时间">
+            <svg viewBox="0 0 128 128" aria-hidden="true"><circle class="dark-ring-track" cx="64" cy="64" r="54" /><circle class="dark-ring-progress" id="dark-ring-progress" cx="64" cy="64" r="54" /></svg>
+            <time id="dark-time" datetime="PT25M">25:00</time>
+          </div>
+          <p class="dark-mode" id="dark-mode" hidden></p>
+          <div id="cabin-focus-companion" class="cabin-focus-companion" hidden></div>
+          <div class="dark-actions"><button id="dark-pause" type="button">暂停</button><button id="dark-end" type="button">结束</button></div>
+          <div class="dark-footer">
+            <p id="focus-departure" class="dark-mode" hidden></p>
+            <p id="dark-quick-note" hidden></p>
+            <p id="dark-sync-note" role="status" hidden></p>
+            <p id="dark-display-note" role="status"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <dialog class="sheet focus-sheet" id="focus-dialog" aria-labelledby="focus-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><div><small>小屋的小时钟</small><h1 id="focus-title">准备开工</h1></div><button class="close-button" data-close="focus-dialog" type="button" aria-label="关闭">×</button></header>
+      <div id="focus-running">
+        <div class="running-work"><span id="running-work-mark" aria-hidden="true"></span><p><small>小旅人正在</small><strong id="running-work-name">码头钓鱼</strong></p></div>
+        <time class="running-time" id="running-time" datetime="PT25M">25:00</time>
+        <div class="running-track" aria-hidden="true"><span id="running-track-fill"></span></div>
+        <div class="running-actions"><button class="wood-button" id="pause-focus" type="button">暂停</button><button class="wood-button danger" id="finish-focus" type="button">提前回家</button></div>
+        <p class="sheet-note" id="focus-state-note">暂停不会丢失已经专注的时间。</p>
+      </div>
+    </dialog>
+
+    <dialog class="sheet work-sheet" id="work-dialog" aria-labelledby="work-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><h1 id="work-title">这轮怎么专注？</h1><button class="close-button" data-close="work-dialog" type="button" aria-label="关闭">×</button></header>
+      <p class="work-lead">工种决定小旅人去哪里，你做自己手上的事。</p><p id="cabin-work-companion" class="work-lead" hidden></p>
+      <button class="cabin-bind-card" data-bind-callout data-bind-from="work-dialog" type="button" hidden>
+        <span class="cabin-bind-emblem" aria-hidden="true"><span class="cabin-glyph glyph-resident"></span></span>
+        <span class="cabin-bind-copy"><strong>绑定直播身份</strong><small>绑定后，前台每专注满 5 分钟记 1 分。</small></span>
+      </button>
+      <p class="work-lead" id="help-affinity-note" hidden>绑定后，和缇缇、米妮或珂珞单轮前台专注满 25 分钟，农场积累 +1。积累能让田里长出异色作物。</p>
+      <div class="work-tabs" role="tablist" aria-label="出行类型"><button id="free-tab" role="tab" aria-selected="true" aria-controls="free-panel" type="button">自由出行</button><button id="help-tab" role="tab" aria-selected="false" aria-controls="help-panel" type="button">帮帮伙伴</button></div>
+      <div class="work-options">
+        <div id="free-panel" role="tabpanel" aria-labelledby="free-tab"><div class="work-grid" id="free-work-list"></div></div>
+        <div id="help-panel" role="tabpanel" aria-labelledby="help-tab" hidden><div class="work-grid" id="help-work-list"></div></div>
+      </div>
+      <div class="work-footer">
+        <div class="focus-mode-options" role="group" aria-label="计时方式">
+          <button type="button" data-focus-mode="countdown" aria-pressed="true">倒计时</button>
+          <button type="button" data-focus-mode="countup" aria-pressed="false">正计时</button>
+        </div>
+        <div class="work-quick-duration" id="work-quick-duration" role="group" aria-label="常用时长">
+          <button type="button" data-duration="5">5 分钟</button>
+          <button type="button" data-duration="15">15 分钟</button>
+          <button type="button" data-duration="25">25 分钟</button>
+        </div>
+        <p class="countup-rule" id="work-countup-rule" hidden>从 0 开始。满 25 分钟后收工，小旅人就会带回故事。</p>
+        <div class="work-fields" id="work-fields">
+          <label class="work-duration" id="work-duration-field" for="work-duration-number">时长（分钟） <input id="work-duration-number" type="number" inputmode="numeric" min="1" max="120" value="25" /></label>
+          <label class="work-duration" for="focus-music">背景音乐 <select id="focus-music"><option value="">静音</option><option value="classic">经典白天</option><option value="night">小镇夜晚</option></select></label>
+        </div>
+        <button class="wood-button primary" id="start-focus" type="button">开始专注</button>
+      </div>
+    </dialog>
+
+    <dialog class="sheet collection-sheet" id="collection-dialog" aria-labelledby="collection-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><div><small>书桌</small><h1 id="collection-title">我的日记</h1></div><button class="close-button" data-close="collection-dialog" type="button" aria-label="关闭">×</button></header>
+      <section class="focus-calendar" id="focus-calendar" aria-labelledby="calendar-month" hidden>
+        <div class="calendar-heading">
+          <div><h2 id="calendar-month" aria-live="polite"></h2><p id="calendar-month-total"></p></div>
+          <div class="calendar-month-buttons"><button id="calendar-today" type="button">今天</button><button id="calendar-prev" type="button" aria-label="上个月">‹</button><button id="calendar-next" type="button" aria-label="下个月">›</button></div>
+        </div>
+        <p class="calendar-today-points" id="calendar-today-points" hidden></p>
+        <div class="calendar-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+        <div class="calendar-days" id="calendar-days" role="group" aria-label="日期"></div>
+        <ul class="calendar-legend"><li><i class="calendar-diary-mark" aria-hidden="true"></i>有小镇日记</li><li><i class="calendar-mark" aria-hidden="true"></i>有积分入账</li></ul>
+        <p class="calendar-caption">按北京时间记录。点日期，翻那天的日记。</p>
+        <p class="sheet-note calendar-sync-note" id="calendar-sync-note" role="status" hidden></p>
+      </section>
+      <div class="collection-content" id="diaries-panel">
+        <div class="calendar-filter" id="calendar-filter" hidden><div aria-live="polite"><strong id="calendar-filter-date"></strong><span class="calendar-day-points" id="calendar-filter-points" hidden></span><small id="calendar-filter-summary"></small></div><button type="button" id="calendar-clear-filter">看全部日记</button></div>
+        <ol class="diary-list" id="diary-list"></ol><div class="empty-collection" id="diary-empty"><p>第一篇日记，还在路上。</p><small>完成一轮专注后，来这里翻看你的日记。</small><button class="wood-button" id="diary-empty-action" type="button" hidden>去开工</button></div>
+      </div>
+    </dialog>
+
+    <dialog class="sheet collection-sheet" id="gallery-dialog" aria-labelledby="gallery-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><div><small>书柜</small><h1 id="gallery-title">回忆画廊</h1></div><button class="close-button" data-close="gallery-dialog" type="button" aria-label="关闭">×</button></header>
+      <div class="collection-tabs" role="tablist" aria-label="画廊分类"><button id="keepsakes-tab" role="tab" aria-selected="true" data-gallery-tab="keepsakes" type="button">小纪念</button><button id="medals-tab" role="tab" aria-selected="false" data-gallery-tab="medals" type="button">勋章</button><button id="friends-tab" role="tab" aria-selected="false" data-gallery-tab="friends" type="button">伙伴</button></div>
+      <div class="collection-content" id="keepsakes-panel" role="tabpanel" aria-labelledby="keepsakes-tab"><div id="keepsake-list"></div><section id="cabin-memory-list" aria-label="小院纪念"></section><div class="empty-collection" id="keepsake-empty"><p>暂时没有小纪念</p><small>这里会收好你的直播纪念。</small></div></div>
+      <div class="collection-content" id="medals-panel" role="tabpanel" aria-labelledby="medals-tab" hidden><div class="medal-list" id="medal-list"></div><div class="empty-collection" id="medal-empty" hidden><p>登录后查看勋章</p><small>登录后查看专注记录、勋章条件和获得进度。</small></div></div>
+      <div class="collection-content" id="friends-panel" role="tabpanel" aria-labelledby="friends-tab" hidden><p class="friends-note">帮伙伴完成一轮专注，或在直播间完成有结算的伙伴事件，可以积累友爱度。</p><p class="sheet-note" id="friends-sync-note" role="status" hidden></p><button class="wood-button" id="friends-bind" type="button" hidden>绑定直播身份</button><div class="friend-list" id="friend-list"></div><div class="empty-collection" id="friends-empty" hidden><p>登录后查看伙伴</p><small>同行记录、友爱度与伙伴内容将在登录后显示。</small></div></div>
+    </dialog>
+
+    <dialog class="friend-reading-page" id="friend-reading-dialog" aria-labelledby="friend-reading-name">
+      <header class="friend-reading-nav"><button class="wood-button" id="friend-reading-back" type="button"><span aria-hidden="true">‹</span> 返回伙伴</button></header>
+      <div class="friend-reading-scroll" id="friend-reading-scroll">
+        <div class="friend-reading-heading">
+          <div id="friend-reading-avatar" aria-hidden="true"></div>
+          <div><h1 id="friend-reading-name"></h1><p id="friend-reading-points"></p></div>
+        </div>
+        <label class="friend-reading-choice"><span id="friend-reading-progress">篇目</span><select id="friend-reading-chapter"></select></label>
+        <article class="friend-reading-story" id="friend-reading-story" hidden aria-labelledby="friend-reading-title">
+          <h2 id="friend-reading-title"></h2>
+          <p class="friend-reading-trait" id="friend-reading-trait"></p>
+          <div id="friend-reading-text"></div>
+        </article>
+        <p class="friend-reading-unlock" id="friend-reading-unlock"></p>
+        <button class="wood-button" id="friend-reading-poster" type="button" hidden>看纪念海报</button>
+      </div>
+    </dialog>
+
+    <dialog class="return-dialog" id="return-dialog" aria-labelledby="return-title">
+      <article class="diary-card">
+        <div class="paper-clip" aria-hidden="true"></div>
+        <div class="diary-meta"><span id="return-location">码头 · 25 分钟</span><span id="return-weather">天气待同步</span></div>
+        <h1 id="return-title">今天的小小日记</h1>
+        <p class="diary-date" id="return-date"></p>
+        <p class="diary-text" id="return-story"></p>
+        <p class="return-points" id="return-points" role="status" hidden></p>
+        <button class="text-action" id="return-binding" type="button" hidden>绑定直播身份</button>
+        <p class="return-points" id="return-affinity" role="status" hidden></p>
+        <p class="return-login-note" id="return-login-note" hidden>本次专注已完成。登录后查看出行日记与账户收获。</p>
+        <button type="button" class="diary-share-link" id="postcard-open">查看这轮分享卡</button>
+        <button type="button" class="diary-share-link" id="cabin-status-from-return" aria-haspopup="dialog" aria-controls="pet-dialog">设个小屋状态</button>
+        <section class="focus-share" id="focus-share" hidden>
+          <button class="text-action" id="focus-share-open" type="button" aria-controls="focus-share-options" aria-expanded="false">分享近况</button>
+          <div id="focus-share-options" hidden>
+            <fieldset id="focus-share-kinds">
+              <legend>刚才在做什么？</legend>
+              <div class="focus-share-kinds">
+                <label><input type="radio" name="focus-share-kind" value="study"><span>学习</span></label>
+                <label><input type="radio" name="focus-share-kind" value="create"><span>创作</span></label>
+                <label><input type="radio" name="focus-share-kind" value="organize"><span>整理</span></label>
+                <label><input type="radio" name="focus-share-kind" value="other"><span>其他</span></label>
+              </div>
+            </fieldset>
+            <p class="sheet-note">分享内容只有你选的分类。</p>
+            <div class="focus-share-actions">
+              <button class="wood-button" id="focus-share-cancel" type="button">取消</button>
+              <button class="wood-button primary" id="focus-share-send" type="button" disabled>分享给直播间</button>
+            </div>
+          </div>
+          <p class="sheet-note" id="focus-share-note" role="status" hidden></p>
+        </section>
+        <div class="return-actions"><button class="wood-button primary" id="save-diary" type="button">打开日记</button><button class="wood-button" id="close-return" type="button">回小屋</button></div>
+        <div class="return-actions return-ranks">
+          <button class="wood-button" id="return-leaderboard" type="button" hidden>小屋前五名</button>
+          <button class="wood-button" id="return-official-rank" type="button" hidden>完整积分榜</button>
+        </div>
+      </article>
+    </dialog>
+
+    <dialog class="sheet leaderboard-sheet" id="leaderboard-dialog" aria-labelledby="leaderboard-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><h2 id="leaderboard-title">小屋积分榜</h2><button class="close-button" data-close="leaderboard-dialog" type="button" aria-label="关闭积分榜">×</button></header>
+      <p class="sheet-note">小屋内显示前 5 名，完整名次由 Toy 官方榜单提供。</p>
+      <div class="leaderboard-periods" role="group" aria-label="榜单周期">
+        <button class="wood-button" type="button" data-leaderboard-period="day" aria-pressed="true">日榜</button>
+        <button class="wood-button" type="button" data-leaderboard-period="week" aria-pressed="false">周榜</button>
+        <button class="wood-button" type="button" data-leaderboard-period="total" aria-pressed="false">总榜</button>
+      </div>
+      <p class="sheet-note leaderboard-period-label" id="leaderboard-period">今日积分</p>
+      <ol class="leaderboard-rows" id="leaderboard-rows" aria-label="日榜" role="list"></ol>
+      <p class="sheet-note" id="leaderboard-note" role="status"></p>
+      <button class="wood-button" id="leaderboard-retry" type="button" hidden>重试</button>
+      <div class="leaderboard-balance"><span>我的可用积分</span><strong id="leaderboard-balance">待查询</strong></div>
+      <button class="wood-button primary official-rank-open" id="official-rank-open" type="button">查看完整榜单 · 官方</button>
+    </dialog>
+
+    <dialog class="sheet official-rank-sheet" id="official-rank-dialog" aria-labelledby="official-rank-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><h2 id="official-rank-title">镇民积分榜</h2><button class="close-button" id="official-rank-close" type="button" aria-label="关闭完整榜单">×</button></header>
+      <p class="sheet-note">排名由 Toy 官方榜单提供。绑定直播身份后，小屋里已确认的积分会同步到这里。</p>
+      <div class="leaderboard-periods" role="group" aria-label="官方榜单周期">
+        <button class="wood-button" type="button" data-official-rank-period="day" aria-pressed="true">日榜</button>
+        <button class="wood-button" type="button" data-official-rank-period="week" aria-pressed="false">周榜</button>
+        <button class="wood-button" type="button" data-official-rank-period="total" aria-pressed="false">总榜</button>
+      </div>
+      <p class="sheet-note official-rank-summary" id="official-rank-summary" role="status">正在读取官方榜单…</p>
+      <p class="sheet-note official-rank-sync" id="official-rank-sync" role="status"></p>
+      <ol class="official-rank-rows" id="official-rank-rows" aria-label="官方完整榜单" role="list"></ol>
+      <button class="wood-button" id="official-rank-retry" type="button" hidden>重新读取</button>
+      <div class="leaderboard-balance official-rank-mine"><span>我的官方名次</span><strong id="official-rank-mine">登录后查看</strong></div>
+      <button class="wood-button" id="official-rank-refresh" type="button">刷新并同步我的贡献</button>
+    </dialog>
+
+    <dialog class="confirm-dialog" id="live-retry-dialog" aria-labelledby="live-retry-title" aria-describedby="live-room-note">
+      <div class="sheet-heading"><h2 id="live-retry-title">在 B 站找到小镇</h2><button class="close-button" data-close="live-retry-dialog" type="button" aria-label="关闭">×</button></div>
+      <p class="sheet-note" role="status" id="live-room-note" aria-live="polite"></p>
+      <div class="live-room-number">
+        <span>房间号</span><strong id="live-room-id"></strong>
+        <button id="live-room-copy" type="button" aria-label="复制直播间房间号">复制</button>
+      </div>
+      <div class="dialog-actions door-destinations">
+        <button class="wood-button primary" id="live-retry" type="button" hidden>再试一次</button>
+        <button class="wood-button" id="live-via-home" type="button" hidden>去鲸鲸主页</button>
+        <button class="wood-button" id="live-web" type="button">留在小屋</button>
+      </div>
+    </dialog>
+
+    <dialog class="confirm-dialog" id="card-lobby" aria-labelledby="card-lobby-title">
+      <header class="sheet-heading"><h2 id="card-lobby-title">镇民卡册</h2><button type="button" class="close-button" id="card-lobby-close" aria-label="关闭卡册入口">×</button></header>
+      <div id="card-lobby-content" aria-live="polite"></div>
+    </dialog>
+    <dialog class="confirm-dialog" id="door-dialog" aria-labelledby="door-title">
+      <div class="sheet-heading"><h2 id="door-title">去鲸鲸小镇</h2><button class="close-button" data-close="door-dialog" type="button" aria-label="关闭">×</button></div>
+      <p id="door-status" role="status">直播状态暂未确认。</p>
+      <div class="dialog-actions door-destinations">
+        <button class="wood-button" id="door-home-link" type="button">主播主页</button>
+        <button class="wood-button primary" id="door-room-link" type="button">直播间</button>
+      </div>
+    </dialog>
+
+    <dialog id="pet-dialog" class="sheet cabin-drawer" aria-labelledby="cabin-panel-title">
+      <header class="sheet-heading cabin-head"><h1 id="cabin-panel-title">宠物小院</h1><span id="cabin-wallet"></span><button class="close-button" id="cabin-back" type="button" aria-label="关闭">×</button></header>
+      <nav id="cabin-tabs" aria-label="小院导航"></nav>
+      <div id="cabin-content" tabindex="-1"></div>
+      <footer id="cabin-feedback" role="status" aria-live="polite" hidden></footer>
+    </dialog>
+    <dialog id="cabin-foster" aria-labelledby="cabin-foster-title">
+      <h2 id="cabin-foster-title"></h2>
+      <div id="cabin-foster-stage" aria-hidden="true"></div>
+      <p id="cabin-foster-goodbye"></p>
+      <p>鲸鲸会好好照顾它。你们一起留下的纪念还会收在小屋里。</p>
+      <p id="cabin-foster-status" role="status" hidden></p>
+      <div class="cabin-foster-actions">
+        <button id="cabin-foster-cancel" class="cabin-button" type="button">再陪一会儿</button>
+        <button id="cabin-foster-confirm" class="cabin-button primary" type="button">确认送养</button>
+      </div>
+    </dialog>
+    <dialog id="cabin-memory" aria-labelledby="cabin-memory-title">
+      <h2 id="cabin-memory-title"></h2><div id="cabin-cg" role="img"><div id="cabin-cg-owner" hidden></div><div id="cabin-cg-pet"></div></div>
+      <p id="cabin-memory-caption"></p><button id="cabin-memory-retry" type="button" class="wood-button" hidden>重新读取装扮</button><button id="cabin-memory-close" type="button" class="wood-button">跳过</button>
+    </dialog>
+
+    <dialog class="confirm-dialog" id="weather-dialog" aria-labelledby="weather-title">
+      <h2 id="weather-title">窗外天气</h2><p id="weather-status">等待小镇天气同步</p><p id="weather-observed" hidden></p>
+      <div class="weather-preview-controls" id="weather-preview-controls" hidden><p>仅作者预览可切换</p><div><button type="button" data-weather-preview="clear-day">晴天·白天</button><button type="button" data-weather-preview="clear-night">晴天·夜晚</button><button type="button" data-weather-preview="rain-night">雨天·夜晚</button><button type="button" data-weather-preview="snow-day">雪天·白天</button><button class="daylight-flow-button" id="daylight-flow-button" type="button">流动昼夜 · 从早到晚</button></div></div>
+      <button class="wood-button" data-close="weather-dialog" type="button">回到小屋</button>
+    </dialog>
+
+    <dialog class="sheet" id="mail-dialog" aria-labelledby="mail-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><h1 id="mail-title">小镇信箱</h1><button class="close-button" data-close="mail-dialog" type="button" aria-label="关闭">×</button></header>
+      <div class="mail-tabs" role="tablist" aria-label="信箱分类"><button data-mail-tab="events" role="tab" aria-selected="true" type="button">小镇预告</button><button data-mail-tab="letters" role="tab" aria-selected="false" type="button">伙伴来信</button></div>
+      <section id="mail-events-panel" role="tabpanel">
+        <section class="construction-notice" aria-labelledby="construction-heading">
+          <h2 id="construction-heading">建设进展</h2>
+          <p id="construction-status" class="friends-note">正在等小镇的建设消息。</p>
+
+          <article class="mail-item" id="construction-update" hidden>
+            <dl class="construction-summary">
+              <div><dt>建设目标</dt><dd id="construction-name"></dd></div>
+              <div id="construction-stage-count-row"><dt>总阶段数</dt><dd id="construction-stage-count"></dd></div>
+              <div id="construction-stage-row"><dt>当前进度</dt><dd id="construction-stage"></dd></div>
+            </dl>
+          </article>
+        </section>
+        <section id="postcard-activity" hidden><h2>小镇现场</h2><div id="postcard-event-list"></div><p role="status" id="postcard-event-status"></p><button class="wood-button" id="postcard-event-live" type="button">查看直播入口</button></section>
+        <ol class="mail-list" id="mail-list"></ol>
+        <div class="empty-collection" id="mail-empty"><p>等待小镇预告同步</p><small>收到后台公告后，会按时间显示在这里。</small></div>
+      </section>
+      <section id="mail-letters-panel" role="tabpanel" hidden>
+        <details class="mail-help-progress" id="mail-help-progress" hidden>
+          <summary>今日伙伴帮工</summary>
+          <p id="mail-help-rules"></p>
+          <p id="mail-help-status"></p>
+          <ul id="mail-help-list" aria-label="今天各位伙伴的已结算帮工"></ul>
+        </details>
+        <ol class="mail-list" id="letters-list"></ol>
+        <div class="empty-collection" id="letters-empty"><p>正在同步伙伴来信</p><small>来信会在帮工结算后送到这里。</small></div>
+      </section>
+    </dialog>
+
+
+
+    <dialog class="confirm-dialog welcome-dialog" id="welcome-dialog" aria-labelledby="welcome-title">
+      <h2 id="welcome-title">欢迎来镇民小屋</h2>
+      <p class="welcome-lead">读两页书，或做一件手边的小事。小旅人陪你专注 5 分钟。</p>
+      <p class="welcome-note" id="welcome-focus-note">不用绑定就能开始。暂停或刷新后，可以在这里接着计时。</p>
+      <div class="welcome-identity">
+        <button class="cabin-bind-card" id="welcome-bind" data-bind-from="welcome-dialog" type="button" disabled>
+          <span class="cabin-bind-emblem" aria-hidden="true"><span class="cabin-glyph glyph-resident"></span></span>
+          <span class="cabin-bind-copy"><strong>绑定直播身份</strong><small>把专注积分和穿搭记到镇民账号。</small></span>
+        </button>
+        <span id="welcome-status" role="status"></span>
+      </div>
+      <div class="welcome-actions">
+        <button class="wood-button primary" id="welcome-close" type="button" aria-describedby="welcome-focus-note">开始 5 分钟</button>
+        <button class="wood-button" id="welcome-wardrobe" type="button">给小人换装</button>
+        <button class="wood-button" id="welcome-look" type="button">先逛逛</button>
+      </div>
+      <div class="welcome-news">
+        <small id="guide-project" hidden></small>
+        <small>去「活动」里的信箱看看明天种什么。</small>
+      </div>
+    </dialog>
+
+    <dialog class="sheet wardrobe-sheet" id="wardrobe-dialog" aria-labelledby="wardrobe-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><h2 id="wardrobe-title">普通衣柜</h2><button class="close-button" data-close="wardrobe-dialog" type="button" aria-label="关闭衣柜">×</button></header>
+      <div class="wardrobe-points"><span id="wardrobe-balance-label" hidden>可用 <strong id="wardrobe-balance"></strong> 积分</span><span id="wardrobe-preview-label" hidden></span><button id="wardrobe-go-focus" type="button">去开工</button></div>
+      <div class="wardrobe-fitting">
+        <div class="wardrobe-stage" data-awaiting="true">
+          <svg class="wardrobe-hanger" viewBox="0 0 48 40" width="42" height="35" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">
+            <path d="M19 10a5 5 0 1 1 7 4.6q-2 .9-2 3V20M24 20 5 30q-3 3 1 4h36q4-1 1-4L24 20Z"/>
+          </svg>
+          <canvas id="wardrobe-sprite" width="48" height="96" data-src="./assets/game-character-r01-life.a1a2be68ca.png" data-action="idle" aria-label="小人穿搭预览"></canvas>
+        </div>
+        <div class="wardrobe-current"><span id="wardrobe-equipped-label">小屋衣柜</span><strong id="wardrobe-equipped-name">正在核对穿搭…</strong>
+          <p id="wardrobe-fitting-status" role="status"></p>
+          <div class="wardrobe-fitting-actions">
+            <button class="wood-button primary" id="wardrobe-save" type="button" hidden>保存穿搭</button>
+            <button class="wood-button" id="wardrobe-reset" type="button" hidden>恢复当前穿搭</button>
+            <button class="wood-button" data-sea-page="atelier" type="button">拼豆衣坊</button>
+            <button class="wood-button" id="wardrobe-sets" type="button" hidden>常用搭配</button>
+            <button class="wood-button" id="wardrobe-designer" type="button" hidden>整套自绘</button>
+          </div>
+        </div>
+      </div>
+      <nav class="reward-tabs" aria-label="衣柜分类">
+        <button type="button" aria-pressed="true" data-reward-tab="outfit">服装</button><button type="button" aria-pressed="false" data-reward-tab="hat">帽子</button><button type="button" aria-pressed="false" data-reward-tab="hair">发型</button>
+        <button type="button" aria-pressed="false" data-reward-tab="effects">特效</button>
+      </nav>
+      <section id="wardrobe-contents" hidden>
+        <div class="wardrobe-grid-scroll" tabindex="0" aria-label="已拥有的部件">
+          <div class="wardrobe-grid" id="wardrobe-outfit" data-reward-panel="outfit" role="group" aria-label="已拥有的服装"></div>
+          <div class="wardrobe-grid" id="wardrobe-hair" data-reward-panel="hair" role="group" aria-label="已拥有的发型" hidden></div>
+          <div class="wardrobe-grid" id="wardrobe-hat" data-reward-panel="hat" role="group" aria-label="已拥有的帽子" hidden></div>
+        </div>
+      </section>
+      <section id="wardrobe-effects" class="wardrobe-effects" aria-labelledby="wardrobe-effects-title" hidden>
+        <h3 id="wardrobe-effects-title">入场与移动拖尾</h3>
+        <div id="cabin-trail-options" role="group" aria-labelledby="wardrobe-effects-title"></div>
+        <p>每天每得 10 分进化一档，满 100 分获得「星光领航员」。选用后，小人会在小屋里演示。</p>
+      </section>
+      <section id="wardrobe-samples" class="wardrobe-samples" aria-labelledby="wardrobe-samples-title">
+        <h3 id="wardrobe-samples-title">试试这几件</h3>
+        <div class="wardrobe-grid" id="wardrobe-samples-grid" role="group" aria-labelledby="wardrobe-samples-title"></div>
+      </section>
+      <section class="wardrobe-exchange" id="wardrobe-exchange" aria-label="兑换新部件" hidden>
+        <button class="wood-button primary" id="wardrobe-draw" type="button" aria-describedby="wardrobe-draw-note" disabled>抽取服装</button>
+        <p id="wardrobe-draw-note">随机获得未拥有的服装。</p>
+      </section>
+      <button type="button" class="text-action" id="wardrobe-shop-link">去积分兑换抽新衣服 ›</button>
+      <section class="wardrobe-binding" id="wardrobe-binding" hidden>
+        <button class="wood-button primary" id="wardrobe-bind" type="button">绑定直播身份</button>
+      </section>
+      <button class="wood-button" id="wardrobe-login" type="button" hidden>登录 B 站</button>
+      <p class="wardrobe-message" id="wardrobe-message" role="status"></p>
+      <p class="wardrobe-notice" id="wardrobe-reveal" role="status" hidden></p>
+    </dialog>
+
+    <dialog class="sheet pixel-wardrobe" id="pixel-wardrobe" aria-labelledby="pixel-wardrobe-title">
+      <header class="sheet-heading">
+        <h2 id="pixel-wardrobe-title">自绘套装</h2>
+        <button id="pixel-close" class="close-button" type="button" aria-label="返回衣柜">×</button>
+      </header>
+      <div class="pixel-wardrobe-scroll">
+        <details class="pixel-closet" id="pixel-closet" hidden>
+          <summary id="pixel-closet-title">已保存的套装</summary>
+          <ul id="pixel-suits"></ul>
+        </details>
+        <div class="pixel-draft-tools">
+          <span>新套装 · 2000 积分</span>
+          <button id="pixel-new" class="text-action" type="button">从空白画</button>
+        </div>
+        <div class="pixel-look">
+          <div class="pixel-preview">
+            <canvas id="pixel-preview" width="48" height="96" aria-label="实际小人预览"></canvas>
+            <button id="pixel-motion" type="button" class="text-action" aria-pressed="false">看走路</button>
+          </div>
+          <details class="pixel-face" open>
+            <summary>面部与发色</summary>
+            <div class="pixel-color"><label>肤色 <input id="pixel-skin" type="color" value="#ffcbb0"></label><button type="button" data-original-color="skin" class="text-action">原色</button></div>
+            <div class="pixel-color"><label>瞳色 <input id="pixel-eyes" type="color" value="#674d49"></label><button type="button" data-original-color="eyes" class="text-action">原色</button></div>
+            <div class="pixel-color"><label>发色 <input id="pixel-hair" type="color" value="#b37b3f"></label><button type="button" data-original-color="hair" class="text-action">原色</button></div>
+          </details>
+        </div>
+        <div class="pixel-choices" role="group" aria-label="图案方向" id="pixel-directions">
+          <button type="button" data-side="front">正面</button><button type="button" data-side="right">右侧</button>
+          <button type="button" data-side="back">背面</button><button type="button" data-side="left">左侧</button>
+        </div>
+        <div class="pixel-choices" role="group" aria-label="自绘服装画层" id="pixel-layers">
+          <button type="button" data-layer="head">头饰</button><button type="button" data-layer="top">衣身</button>
+          <button type="button" data-layer="bottom">下装与鞋</button>
+          <button type="button" id="pixel-full" aria-pressed="false">全身格</button>
+        </div>
+        <canvas id="pixel-board" width="320" height="640" tabindex="0"
+                aria-label="自绘服装画板，方向键移动，空格落笔"></canvas>
+        <div id="pixel-palette" role="group" aria-label="选择拼豆颜色">
+          <label class="pixel-custom-ink">自选 <input id="pixel-ink" type="color" value="#c46360"></label>
+        </div>
+        <div class="pixel-tools">
+          <button id="pixel-erase" type="button" class="wood-button" aria-pressed="false">橡皮</button>
+          <button id="pixel-undo" type="button" class="wood-button">撤销</button>
+          <button id="pixel-redo" type="button" class="wood-button">重做</button>
+          <button id="pixel-template" type="button" class="wood-button">填个底稿</button>
+          <button id="pixel-clear" type="button" class="wood-button">清空当前层</button>
+        </div>
+      </div>
+      <footer class="pixel-footer">
+        <p id="pixel-status" role="status"></p>
+        <button id="pixel-take-off" class="wood-button" type="button" hidden>换回日常</button>
+        <button id="pixel-save" class="wood-button primary" type="button">保存新套装</button>
+      </footer>
+    </dialog>
+
+    <dialog class="sheet binding-sheet" id="binding-dialog" aria-labelledby="binding-title">
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <header class="sheet-heading"><h2 id="binding-title">绑定直播身份</h2><button class="close-button" data-close="binding-dialog" type="button" aria-label="关闭账号绑定">×</button></header>
+      <p class="binding-intro" id="binding-intro">用当前 B 站账号把绑定码发到直播间。</p>
+      <p id="binding-account" class="binding-account" hidden></p>
+      <div class="binding-actions">
+        <button class="wood-button primary" id="binding-login" type="button" hidden>在 B 站登录</button>
+        <button class="wood-button primary" id="binding-retry" type="button" hidden>重试连接</button>
+        <button class="wood-button primary" id="binding-start" type="button" hidden>生成绑定指令</button>
+        <button class="wood-button primary" id="binding-done" type="button" hidden>完成</button>
+        
+        
+        <button class="wood-button primary" id="binding-wardrobe" type="button" hidden>查看我的衣柜</button>
+      </div>
+      <p id="binding-message" class="binding-message" role="status"></p>
+      <section class="binding-ticket" id="binding-ticket" aria-label="发送绑定码" hidden>
+        <p id="binding-send-instructions">先复制完整指令。</p>
+        <div class="binding-copy-line"><code id="binding-command"></code><button class="wood-button" id="binding-copy" type="button">复制指令</button></div>
+        <time id="binding-expires" aria-live="off"></time>
+        <p class="binding-route-label" id="binding-routes">选择一种发送方式</p>
+        <button class="wood-button primary" id="binding-live" type="button">在 B 站找到小镇发弹幕</button>
+        <button class="wood-button" id="binding-dm" type="button" hidden>私信鲸鲸镇长</button>
+        <p class="binding-next">第 3 步 · 发完回到这页，会自动查询。也可以点下方按钮立即查结果。</p>
+        <button class="wood-button" id="binding-check" type="button">我已发送，查询绑定结果</button>
+      </section>
+      <p class="binding-privacy">绑定会在服务器保存小屋账号与直播身份的关联。日记正文留在这台设备。</p>
+    </dialog>
+
+    <dialog class="settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
+      <form method="dialog">
+        <div class="sheet-heading"><h2 id="settings-title">显示设置</h2><button class="close-button" value="close" aria-label="关闭设置">×</button></div>
+        <div class="duration-heading"><label for="focus-duration">默认开工时长</label><output id="duration-output" for="focus-duration focus-duration-number">25 分钟</output></div>
+        <div class="duration-entry"><input id="focus-duration" type="range" min="1" max="120" value="25" /><input id="focus-duration-number" type="number" min="1" max="120" value="25" aria-label="开工分钟，1 到 120" /></div>
+        <div class="identity-setting"><img id="identity-avatar" alt="" hidden /><div><strong id="identity-title">未登录</strong><small id="identity-note">当前仅开放番茄时钟，登录后查看小镇数据。</small></div><button class="wood-button" id="identity-login" type="button">登录</button></div>
+        <div class="binding-setting" id="binding-setting" hidden><span><strong>直播身份</strong><small id="binding-setting-status" aria-live="polite"></small></span><button class="wood-button" id="settings-binding" type="button">账号绑定</button></div>
+        <button class="wood-button" id="card-sync-button" type="button" aria-haspopup="dialog" aria-controls="card-lobby" hidden>卡包兑换</button>
+        <label class="motion-setting"><input id="reduce-motion" type="checkbox" /><span><strong>减少动态效果</strong><small>停下光影、微光和角色动画</small></span></label>
+        <button class="wood-button" id="settings-guide" type="button">小屋怎么玩</button>
+        <p>开始专注时会尝试保持亮屏。暂停会保留进度，锁屏后倒计时会继续。<span data-focus-points hidden>小屋在前台时才累计积分。</span></p>
+      </form>
+    </dialog>
+    <dialog class="sheet postcard-dialog" id="postcard-dialog" aria-labelledby="postcard-title">
+      <header class="postcard-head"><h2 id="postcard-title">分享卡</h2><button class="close-button" id="postcard-close" type="button" aria-label="返回">×</button></header>
+      <div class="postcard-body">
+        <select id="postcard-kind" aria-label="卡片类型" hidden></select>
+        <div class="postcard-kinds" id="postcard-kinds" role="group" aria-label="卡片类型" hidden></div>
+        <label id="postcard-opt-in" hidden><input type="checkbox" id="postcard-show-points"> 在卡片上显示今日已到账积分</label>
+        <fieldset id="postcard-invite-fields" hidden>
+          <legend>邀请设置</legend>
+          <label>专注时长（分钟）<input id="postcard-minutes" type="number" min="1" max="120" step="1"></label>
+          <label>邀请语<select id="postcard-phrase"><option value="quiet">来安静坐一会儿</option><option value="together">一起专注吧</option><option value="relay">下一段交给你</option></select></label>
+        </fieldset>
+        <label id="postcard-archive-label" hidden>历史卡片<select id="postcard-archive"></select></label>
+        <div class="postcard-art" id="postcard-art">
+          <img id="postcard-preview" width="800" height="960" alt="" hidden />
+          <p id="postcard-placeholder" aria-hidden="true">正在绘制明信片…</p>
+        </div>
+        <p role="status" id="postcard-status"></p>
+      </div>
+      <footer class="postcard-footer">
+        <div class="postcard-controls">
+          <button type="button" class="wood-button primary" id="postcard-share-picture" hidden>分享图片</button>
+          <button type="button" class="wood-button" id="postcard-download">保存图片</button>
+          <button type="button" class="text-action" id="postcard-share-link">复制链接</button>
+          <button type="button" class="text-action" id="postcard-refresh" hidden>重新生成</button>
+        </div>
+        <input id="postcard-link" type="url" aria-label="可手动复制的小屋链接" readonly hidden />
+      </footer>
+    </dialog>
+    <dialog class="sheet postcard-invite" id="postcard-incoming" aria-labelledby="postcard-incoming-title"><header><h2 id="postcard-incoming-title">小镇的专注邀请</h2></header><p id="postcard-incoming-note" role="status"></p><button class="wood-button primary" id="postcard-join" type="button">开始这轮专注</button><button class="wood-button" id="postcard-leave" type="button">先逛小屋</button></dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <noscript>需要启用 JavaScript 才能使用小镇出行。</noscript>
+  </body>
+</html>
