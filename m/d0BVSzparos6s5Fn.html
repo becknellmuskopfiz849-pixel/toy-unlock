@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/d0BVSzparos6s5Fn/69548178947072-v152470/"><script>window.__TOY_META__={"toy_id":69548178947072,"author_mid":0,"room":false};window.__TOY_SLUG__="d0BVSzparos6s5Fn";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=69548178947072;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/d0BVSzparos6s5Fn/69548178947072-v152470/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Momotalk 暴走中！</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <meta name="description" content="纯静态 BA 同人轻量小游戏：同时端水 4 个暴走的 Momotalk 聊天窗口，撑过 60 秒修罗场。" />
+  <meta name="theme-color" content="#f06795" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/effects.css" />
+  <!-- B 站 Toy 容器 SDK：用于读取安全区，避开宿主顶部返回/分享按钮；其它环境加载失败不影响运行 -->
+  <script async id="toySdk" src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="page-decor" aria-hidden="true">
+  <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+  <g transform="translate(150 760) rotate(20)">
+    <ellipse rx="420" ry="150" fill="none" stroke="#1687f2" stroke-opacity=".18" stroke-width="3.2"/>
+    <ellipse rx="386" ry="138" fill="none" stroke="#f06795" stroke-opacity=".30" stroke-width="2.4" stroke-dasharray="14 12"/>
+    <ellipse rx="442" ry="158" fill="none" stroke="#f0ae00" stroke-opacity=".16" stroke-width="2"/>
+    <g stroke="#1687f2" stroke-opacity="0.26" stroke-width="2.4" stroke-linecap="round"><line x1="442.0" y1="0.0" x2="458.0" y2="0.0"/><line x1="432.3" y1="32.9" x2="439.2" y2="36.9"/><line x1="403.8" y1="64.3" x2="408.8" y2="70.5"/><line x1="357.6" y1="92.9" x2="364.6" y2="107.2"/><line x1="295.8" y1="117.4" x2="298.2" y2="125.0"/><line x1="221.0" y1="136.8" x2="222.6" y2="144.7"/><line x1="136.6" y1="150.3" x2="138.4" y2="166.2"/><line x1="46.2" y1="157.1" x2="46.5" y2="165.1"/><line x1="-46.2" y1="157.1" x2="-46.5" y2="165.1"/><line x1="-136.6" y1="150.3" x2="-138.4" y2="166.2"/><line x1="-221.0" y1="136.8" x2="-222.6" y2="144.7"/><line x1="-295.8" y1="117.4" x2="-298.2" y2="125.0"/><line x1="-357.6" y1="92.9" x2="-364.6" y2="107.2"/><line x1="-403.8" y1="64.3" x2="-408.8" y2="70.5"/><line x1="-432.3" y1="32.9" x2="-439.2" y2="36.9"/><line x1="-442.0" y1="0.0" x2="-458.0" y2="0.0"/><line x1="-432.3" y1="-32.9" x2="-439.2" y2="-36.9"/><line x1="-403.8" y1="-64.3" x2="-408.8" y2="-70.5"/><line x1="-357.6" y1="-92.9" x2="-364.6" y2="-107.2"/><line x1="-295.8" y1="-117.4" x2="-298.2" y2="-125.0"/><line x1="-221.0" y1="-136.8" x2="-222.6" y2="-144.7"/><line x1="-136.6" y1="-150.3" x2="-138.4" y2="-166.2"/><line x1="-46.2" y1="-157.1" x2="-46.5" y2="-165.1"/><line x1="46.2" y1="-157.1" x2="46.5" y2="-165.1"/><line x1="136.6" y1="-150.3" x2="138.4" y2="-166.2"/><line x1="221.0" y1="-136.8" x2="222.6" y2="-144.7"/><line x1="295.8" y1="-117.4" x2="298.2" y2="-125.0"/><line x1="357.6" y1="-92.9" x2="364.6" y2="-107.2"/><line x1="403.8" y1="-64.3" x2="408.8" y2="-70.5"/><line x1="432.3" y1="-32.9" x2="439.2" y2="-36.9"/></g>
+  </g>
+  <g transform="translate(1470 130) rotate(-22)">
+    <ellipse rx="380" ry="136" fill="none" stroke="#1687f2" stroke-opacity=".18" stroke-width="3.2"/>
+    <ellipse rx="346" ry="124" fill="none" stroke="#f06795" stroke-opacity=".30" stroke-width="2.4" stroke-dasharray="14 12"/>
+    <ellipse rx="402" ry="144" fill="none" stroke="#f0ae00" stroke-opacity=".16" stroke-width="2"/>
+    <g stroke="#1687f2" stroke-opacity="0.26" stroke-width="2.4" stroke-linecap="round"><line x1="402.0" y1="0.0" x2="418.0" y2="0.0"/><line x1="393.2" y1="29.9" x2="400.1" y2="34.0"/><line x1="367.2" y1="58.6" x2="372.3" y2="64.8"/><line x1="325.2" y1="84.6" x2="332.3" y2="99.0"/><line x1="269.0" y1="107.0" x2="271.4" y2="114.6"/><line x1="201.0" y1="124.7" x2="202.6" y2="132.5"/><line x1="124.2" y1="137.0" x2="126.1" y2="152.8"/><line x1="42.0" y1="143.2" x2="42.3" y2="151.2"/><line x1="-42.0" y1="143.2" x2="-42.3" y2="151.2"/><line x1="-124.2" y1="137.0" x2="-126.1" y2="152.8"/><line x1="-201.0" y1="124.7" x2="-202.6" y2="132.5"/><line x1="-269.0" y1="107.0" x2="-271.4" y2="114.6"/><line x1="-325.2" y1="84.6" x2="-332.3" y2="99.0"/><line x1="-367.2" y1="58.6" x2="-372.3" y2="64.8"/><line x1="-393.2" y1="29.9" x2="-400.1" y2="34.0"/><line x1="-402.0" y1="0.0" x2="-418.0" y2="0.0"/><line x1="-393.2" y1="-29.9" x2="-400.1" y2="-34.0"/><line x1="-367.2" y1="-58.6" x2="-372.3" y2="-64.8"/><line x1="-325.2" y1="-84.6" x2="-332.3" y2="-99.0"/><line x1="-269.0" y1="-107.0" x2="-271.4" y2="-114.6"/><line x1="-201.0" y1="-124.7" x2="-202.6" y2="-132.5"/><line x1="-124.2" y1="-137.0" x2="-126.1" y2="-152.8"/><line x1="-42.0" y1="-143.2" x2="-42.3" y2="-151.2"/><line x1="42.0" y1="-143.2" x2="42.3" y2="-151.2"/><line x1="124.2" y1="-137.0" x2="126.1" y2="-152.8"/><line x1="201.0" y1="-124.7" x2="202.6" y2="-132.5"/><line x1="269.0" y1="-107.0" x2="271.4" y2="-114.6"/><line x1="325.2" y1="-84.6" x2="332.3" y2="-99.0"/><line x1="367.2" y1="-58.6" x2="372.3" y2="-64.8"/><line x1="393.2" y1="-29.9" x2="400.1" y2="-34.0"/></g>
+  </g>
+  <g><polygon points="1535.5,619.5 1535.5,660.5 1500.0,681.0 1464.5,660.5 1464.5,619.5 1500.0,599.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="1611.7,619.5 1611.7,660.5 1576.2,681.0 1540.7,660.5 1540.7,619.5 1576.2,599.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="1573.6,685.5 1573.6,726.5 1538.1,747.0 1502.6,726.5 1502.6,685.5 1538.1,665.0" fill="#f0679522" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="1497.4,685.5 1497.4,726.5 1461.9,747.0 1426.4,726.5 1426.4,685.5 1461.9,665.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="1649.8,685.5 1649.8,726.5 1614.3,747.0 1578.8,726.5 1578.8,685.5 1614.3,665.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="1535.5,751.5 1535.5,792.5 1500.0,813.0 1464.5,792.5 1464.5,751.5 1500.0,731.0" fill="#1687f21c" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/></g>
+  <g><polygon points="105.5,159.5 105.5,200.5 70.0,221.0 34.5,200.5 34.5,159.5 70.0,139.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="181.7,159.5 181.7,200.5 146.2,221.0 110.7,200.5 110.7,159.5 146.2,139.0" fill="#f0679522" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="143.6,225.5 143.6,266.5 108.1,287.0 72.6,266.5 72.6,225.5 108.1,205.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="67.4,225.5 67.4,266.5 31.9,287.0 -3.6,266.5 -3.6,225.5 31.9,205.0" fill="#1687f21c" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="219.8,225.5 219.8,266.5 184.3,287.0 148.8,266.5 148.8,225.5 184.3,205.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="105.5,291.5 105.5,332.5 70.0,353.0 34.5,332.5 34.5,291.5 70.0,271.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/></g>
+  <g transform="translate(250 360) rotate(-9)" fill="none" stroke="#f06795" stroke-opacity="0.22" stroke-width="3.2" stroke-linejoin="round"><rect width="110" height="64" rx="20"/><path d="M22 64L13 87L42 64"/><circle cx="35" cy="32" r="3.4" fill="#f06795" fill-opacity="0.22"/><circle cx="55" cy="32" r="3.4" fill="#f06795" fill-opacity="0.22"/><circle cx="75" cy="32" r="3.4" fill="#f06795" fill-opacity="0.22"/></g>
+  <g transform="translate(1330 440) rotate(8)" fill="none" stroke="#1687f2" stroke-opacity="0.22" stroke-width="3.2" stroke-linejoin="round"><rect width="110" height="64" rx="20"/><path d="M22 64L13 87L42 64"/><circle cx="35" cy="32" r="3.4" fill="#1687f2" fill-opacity="0.22"/><circle cx="55" cy="32" r="3.4" fill="#1687f2" fill-opacity="0.22"/><circle cx="75" cy="32" r="3.4" fill="#1687f2" fill-opacity="0.22"/></g>
+  <g transform="translate(60 420) rotate(0)" stroke="#1687f2" stroke-opacity="0.4" stroke-width="3.2" stroke-linecap="round"><path d="M-10 0H10M0 -10V10"/></g><g transform="translate(1540 330) rotate(14)" stroke="#f06795" stroke-opacity="0.42" stroke-width="3.2" stroke-linecap="round"><path d="M-10 0H10M0 -10V10"/></g><g transform="translate(210 600) rotate(22)" stroke="#f06795" stroke-opacity="0.4" stroke-width="3.2" stroke-linecap="round"><path d="M-8 0H8M0 -8V8"/></g>
+  <g transform="translate(1380 800) rotate(0)" stroke="#1687f2" stroke-opacity="0.38" stroke-width="3.2" stroke-linecap="round"><path d="M-9 0H9M0 -9V9"/></g><g transform="translate(330 90) rotate(18)" stroke="#1687f2" stroke-opacity="0.38" stroke-width="3.2" stroke-linecap="round"><path d="M-8 0H8M0 -8V8"/></g><g transform="translate(1250 60) rotate(0)" stroke="#f06795" stroke-opacity="0.4" stroke-width="3.2" stroke-linecap="round"><path d="M-8 0H8M0 -8V8"/></g>
+  <circle cx="40" cy="820" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="58" cy="820" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="76" cy="820" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="94" cy="820" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="112" cy="820" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="130" cy="820" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="40" cy="838" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="58" cy="838" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="76" cy="838" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="94" cy="838" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="112" cy="838" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="130" cy="838" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="40" cy="856" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="58" cy="856" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="76" cy="856" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="94" cy="856" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="112" cy="856" r="2.4" fill="#1687f2" fill-opacity="0.34"/><circle cx="130" cy="856" r="2.4" fill="#1687f2" fill-opacity="0.34"/>
+  <circle cx="1470" cy="90" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1488" cy="90" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1506" cy="90" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1524" cy="90" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1542" cy="90" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1470" cy="108" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1488" cy="108" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1506" cy="108" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1524" cy="108" r="2.4" fill="#f06795" fill-opacity="0.34"/><circle cx="1542" cy="108" r="2.4" fill="#f06795" fill-opacity="0.34"/>
+  </svg>
+</div>
+  <div class="app-shell" id="appShell" data-screen="title">
+    <!-- Top Momotalk Bar -->
+    <header class="topbar">
+      <button type="button" class="brand" id="btnBrandHome" aria-label="返回标题">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path
+              d="M5 6.5C5 5.1 6.1 4 7.5 4h9C17.9 4 19 5.1 19 6.5v7c0 1.4-1.1 2.5-2.5 2.5H11l-4 4v-4h-.5C5.6 16 5 15.4 5 14.5v-8z"
+              fill="currentColor"
+            />
+            <circle cx="9.2" cy="10" r="1.2" fill="#ffffff" />
+            <circle cx="12" cy="10" r="1.2" fill="#ffffff" />
+            <circle cx="14.8" cy="10" r="1.2" fill="#ffffff" />
+          </svg>
+        </span>
+        <span class="brand-text">Momotalk 暴走中！</span>
+      </button>
+
+      <!-- Live HUD (only shown in gameplay) -->
+      <div class="hud-strip" aria-live="polite">
+        <span class="hud-pill tabular" id="hudTimer">60.0s</span>
+        <span class="hud-pill tabular" id="hudScore">0</span>
+        <span class="hud-pill" id="hudComboPill"><span id="hudCombo">0 连击</span></span>
+        <span class="hud-pill hud-wave-pill" id="hudWavePill" hidden></span>
+        <span class="hud-pill hearts-row" id="hudHearts" aria-label="剩余精力"></span>
+      </div>
+
+      <nav class="topbar-nav" aria-label="顶部操作">
+        <button type="button" class="nav-btn nav-idle-only" id="btnOpenRoster">图鉴</button>
+        <button type="button" class="nav-btn nav-idle-only" id="btnOpenRules">规则</button>
+        <button type="button" class="nav-btn nav-idle-only" id="btnOpenRank">排行</button>
+        <button type="button" class="nav-btn nav-play-only" id="btnPause">暂停</button>
+        <button type="button" class="nav-btn" id="btnMute">音效</button>
+      </nav>
+    </header>
+
+    <!-- Title Screen -->
+    <main class="screen title-screen active" id="screenTitle">
+      <div class="title-decor" aria-hidden="true">
+  <svg viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="tdStripe" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(-60)"><rect width="18" height="40" fill="#f06795" fill-opacity=".10"/></pattern>
+  </defs>
+  <polygon points="0,0 400,0 0,170" fill="url(#tdStripe)"/>
+  <polygon points="1200,700 1200,540 960,700" fill="url(#tdStripe)"/>
+  <g transform="translate(930 330) rotate(-16)">
+    <ellipse rx="330" ry="118" fill="none" stroke="#1687f2" stroke-opacity=".18" stroke-width="3.2"/>
+    <ellipse rx="296" ry="106" fill="none" stroke="#f06795" stroke-opacity=".30" stroke-width="2.4" stroke-dasharray="14 12" class="d-march"/>
+    <ellipse rx="352" ry="126" fill="none" stroke="#f0ae00" stroke-opacity=".16" stroke-width="2"/>
+    <g stroke="#1687f2" stroke-opacity="0.26" stroke-width="2.4" stroke-linecap="round"><line x1="352.0" y1="0.0" x2="368.0" y2="0.0"/><line x1="344.3" y1="26.2" x2="351.2" y2="30.3"/><line x1="321.6" y1="51.2" x2="326.6" y2="57.5"/><line x1="284.8" y1="74.1" x2="291.8" y2="88.4"/><line x1="235.5" y1="93.6" x2="238.0" y2="101.3"/><line x1="176.0" y1="109.1" x2="177.6" y2="117.0"/><line x1="108.8" y1="119.8" x2="110.6" y2="135.7"/><line x1="36.8" y1="125.3" x2="37.1" y2="133.3"/><line x1="-36.8" y1="125.3" x2="-37.1" y2="133.3"/><line x1="-108.8" y1="119.8" x2="-110.6" y2="135.7"/><line x1="-176.0" y1="109.1" x2="-177.6" y2="117.0"/><line x1="-235.5" y1="93.6" x2="-238.0" y2="101.3"/><line x1="-284.8" y1="74.1" x2="-291.8" y2="88.4"/><line x1="-321.6" y1="51.2" x2="-326.6" y2="57.5"/><line x1="-344.3" y1="26.2" x2="-351.2" y2="30.3"/><line x1="-352.0" y1="0.0" x2="-368.0" y2="0.0"/><line x1="-344.3" y1="-26.2" x2="-351.2" y2="-30.3"/><line x1="-321.6" y1="-51.2" x2="-326.6" y2="-57.5"/><line x1="-284.8" y1="-74.1" x2="-291.8" y2="-88.4"/><line x1="-235.5" y1="-93.6" x2="-238.0" y2="-101.3"/><line x1="-176.0" y1="-109.1" x2="-177.6" y2="-117.0"/><line x1="-108.8" y1="-119.8" x2="-110.6" y2="-135.7"/><line x1="-36.8" y1="-125.3" x2="-37.1" y2="-133.3"/><line x1="36.8" y1="-125.3" x2="37.1" y2="-133.3"/><line x1="108.8" y1="-119.8" x2="110.6" y2="-135.7"/><line x1="176.0" y1="-109.1" x2="177.6" y2="-117.0"/><line x1="235.5" y1="-93.6" x2="238.0" y2="-101.3"/><line x1="284.8" y1="-74.1" x2="291.8" y2="-88.4"/><line x1="321.6" y1="-51.2" x2="326.6" y2="-57.5"/><line x1="344.3" y1="-26.2" x2="351.2" y2="-30.3"/></g>
+  </g>
+  <g>
+    <polygon points="133.2,498.5 133.2,541.5 96.0,563.0 58.8,541.5 58.8,498.5 96.0,477.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="212.9,498.5 212.9,541.5 175.7,563.0 138.4,541.5 138.4,498.5 175.7,477.0" fill="#f067951f" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="173.1,567.5 173.1,610.5 135.8,632.0 98.6,610.5 98.6,567.5 135.8,546.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="93.4,567.5 93.4,610.5 56.2,632.0 18.9,610.5 18.9,567.5 56.2,546.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="252.8,567.5 252.8,610.5 215.5,632.0 178.3,610.5 178.3,567.5 215.5,546.0" fill="#1687f21a" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="133.2,636.5 133.2,679.5 96.0,701.0 58.8,679.5 58.8,636.5 96.0,615.0" fill="none" stroke="#1687f2" stroke-opacity=".24" stroke-width="2.4" stroke-linejoin="round"/>
+  </g>
+  <g transform="translate(520 54) rotate(-8)" fill="none" stroke="#f06795" stroke-opacity="0.2" stroke-width="3.2" stroke-linejoin="round"><rect width="96" height="56" rx="18"/><path d="M19 56L12 76L36 56"/><circle cx="31" cy="28" r="3.4" fill="#f06795" fill-opacity="0.2"/><circle cx="48" cy="28" r="3.4" fill="#f06795" fill-opacity="0.2"/><circle cx="65" cy="28" r="3.4" fill="#f06795" fill-opacity="0.2"/></g>
+  <g transform="translate(1010 560) rotate(7)" fill="none" stroke="#1687f2" stroke-opacity="0.18" stroke-width="3.2" stroke-linejoin="round"><rect width="120" height="70" rx="22"/><path d="M24 70L14 95L46 70"/><circle cx="38" cy="35" r="3.4" fill="#1687f2" fill-opacity="0.18"/><circle cx="60" cy="35" r="3.4" fill="#1687f2" fill-opacity="0.18"/><circle cx="82" cy="35" r="3.4" fill="#1687f2" fill-opacity="0.18"/></g>
+  <g transform="translate(470 150) rotate(0)" stroke="#1687f2" stroke-opacity="0.38" stroke-width="3.2" stroke-linecap="round"><path d="M-10 0H10M0 -10V10"/></g><g transform="translate(640 640) rotate(15)" stroke="#f06795" stroke-opacity="0.4" stroke-width="3.2" stroke-linecap="round"><path d="M-9 0H9M0 -9V9"/></g><g transform="translate(260 640) rotate(20)" stroke="#1687f2" stroke-opacity="0.34" stroke-width="3.2" stroke-linecap="round"><path d="M-8 0H8M0 -8V8"/></g>
+  <g transform="translate(1120 150) rotate(0)" stroke="#f06795" stroke-opacity="0.38" stroke-width="3.2" stroke-linecap="round"><path d="M-9 0H9M0 -9V9"/></g><g transform="translate(70 330) rotate(12)" stroke="#1687f2" stroke-opacity="0.32" stroke-width="3.2" stroke-linecap="round"><path d="M-8 0H8M0 -8V8"/></g><g transform="translate(720 60) rotate(30)" stroke="#f06795" stroke-opacity="0.36" stroke-width="3.2" stroke-linecap="round"><path d="M-7 0H7M0 -7V7"/></g>
+  <circle cx="1040" cy="610" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1058" cy="610" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1076" cy="610" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1094" cy="610" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1112" cy="610" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1130" cy="610" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1040" cy="628" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1058" cy="628" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1076" cy="628" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1094" cy="628" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1112" cy="628" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1130" cy="628" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1040" cy="646" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1058" cy="646" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1076" cy="646" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1094" cy="646" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1112" cy="646" r="2.4" fill="#1687f2" fill-opacity="0.32"/><circle cx="1130" cy="646" r="2.4" fill="#1687f2" fill-opacity="0.32"/>
+  <circle cx="300" cy="76" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="318" cy="76" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="336" cy="76" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="354" cy="76" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="372" cy="76" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="300" cy="94" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="318" cy="94" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="336" cy="94" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="354" cy="94" r="2.4" fill="#f06795" fill-opacity="0.32"/><circle cx="372" cy="94" r="2.4" fill="#f06795" fill-opacity="0.32"/>
+  <path d="M0 640L260 700M0 600L330 700" stroke="#1687f2" stroke-opacity=".10" stroke-width="2"/>
+  </svg>
+</div>
+      <div class="title-grid">
+        <section class="title-copy">
+          <div class="title-badge"><span>蔚蓝档案同人小游戏</span></div>
+          <h1 class="title-heading">你能同时稳住 4 个<br />暴走的 Momotalk 窗口吗</h1>
+          <p class="title-desc">
+            阿露在银行门口吹牛，优香在追查游戏机发票，小春正准备喊「死刑！」，爱丽丝已经摸到了红按钮。在倒计时结束前选出最能救火的回复，别让任何窗口炸群。
+          </p>
+
+          <div class="mode-switch" role="group" aria-label="选择模式">
+            <button type="button" class="mode-option active" data-mode="60s">60秒挑战</button>
+            <button type="button" class="mode-option" data-mode="daily">每日值班</button>
+            <button type="button" class="mode-option" data-mode="endless">无尽修罗场</button>
+          </div>
+
+          <div class="mode-context" id="modeContext" hidden>
+            <div class="mode-hint-bar" id="modeHintBar" hidden></div>
+          </div>
+
+          <div class="title-actions">
+            <button type="button" class="btn-primary" id="btnStart">开始救火</button>
+            <button type="button" class="btn-secondary" id="btnTitleRules">查看玩法</button>
+          </div>
+
+          <div class="title-best">
+            <span>60秒最高：<strong class="tabular" id="best60Val">0</strong></span>
+            <span>今日值班：<strong class="tabular" id="bestDailyVal">0</strong></span>
+            <span>无尽最高：<strong class="tabular" id="bestEndlessVal">0</strong></span>
+          </div>
+        </section>
+
+        <section class="title-preview" aria-label="界面预览">
+          <div class="preview-device">
+            <div class="preview-header">
+              <span>Momotalk 未读群消息</span>
+              <span class="preview-status">4 个会话暴走中</span>
+            </div>
+            <div class="preview-feed" id="previewFeed"></div>
+            <div class="preview-footer">
+              <span></span>
+              <span class="preview-tag">预计血压升高指数：1000%</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Gameplay Arena Screen -->
+    <main class="screen play-screen" id="screenPlay">
+      <div class="arena-grid" id="arenaGrid"></div>
+      <div class="chaos-layer" id="chaosLayer" aria-live="assertive"></div>
+
+      <footer class="sticker-dock" aria-label="救命贴纸栏">
+        <div class="dock-hint" id="dockHint">点击贴纸后再点窗口释放；键盘 Z / X 贴纸，Space 暂停</div>
+        <div class="sticker-row" id="stickerRow"></div>
+      </footer>
+    </main>
+
+    <!-- Result Screen -->
+    <main class="screen result-screen" id="screenResult">
+      <article class="report-card">
+        <div class="report-head">
+          <h2>夏莱事故通报书</h2>
+          <span class="report-mode" id="reportMode">60秒挑战</span>
+        </div>
+        <div class="report-body">
+          <div class="rank-row">
+            <div>
+              <div class="rank-title" id="reportTitle">合格为师</div>
+              <div class="rank-desc" id="reportDesc">勉强保住了夏莱的体面。</div>
+            </div>
+            <div class="rank-grade" id="reportGrade">B</div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <div class="stat-val tabular" id="statScore">0</div>
+              <div class="stat-label">总得分</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val tabular" id="statTime">0.0s</div>
+              <div class="stat-label">存活时长</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val tabular" id="statHandled">0</div>
+              <div class="stat-label" id="statHandledLabel">成功安抚</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val tabular" id="statCombo">0</div>
+              <div class="stat-label">最高连击</div>
+            </div>
+          </div>
+
+          <div class="nemesis-box" id="nemesisBox">
+            <div id="nemesisAvatar"></div>
+            <div class="nemesis-text" id="nemesisText"></div>
+          </div>
+
+          <div class="report-rank" id="reportRank" hidden>
+            <div class="report-rank-icon" aria-hidden="true">榜</div>
+            <div class="report-rank-text" id="reportRankText"></div>
+          </div>
+        </div>
+      </article>
+
+      <div class="report-actions">
+        <button type="button" class="btn-primary" id="btnRetry">再来一局</button>
+        <button type="button" class="btn-pink" id="btnOpenRankFromResult">查看排行榜</button>
+        <button type="button" class="btn-secondary" id="btnDownloadCard">下载通报书 PNG</button>
+        <button type="button" class="btn-secondary btn-wide" id="btnToTitle">返回标题</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Guide & Roster Modal -->
+  <div class="modal-backdrop" id="modalGuide" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <span id="guideTitle">玩法规则与学生图鉴</span>
+        <button type="button" class="modal-close" id="btnCloseGuide" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-tabs" role="tablist">
+          <button type="button" class="modal-tab active" data-tab="rules">玩法规则</button>
+          <button type="button" class="modal-tab" data-tab="roster">学生图鉴（24）</button>
+        </div>
+
+        <div class="rules-list" id="tabRules">
+          <div class="rule-row">
+            <strong>核心目标：</strong>开局同时弹出 2 个窗口，20 秒解锁第 3 个，42 秒解锁第 4 个。常规消息有 2 个简短选项，倒计时归零触发「已读不回」扣 1 颗精力。
+          </div>
+          <div class="rule-row">
+            <strong>特殊互动：</strong>除了二选一，还会遇到「摸摸头（连点 3 下）」、「火速撤回（趁早点击拿快手加分）」、「长语音条（点开听完即可回复）」。
+          </div>
+          <div class="rule-row">
+            <strong>多种模式：</strong>「每日值班」每天固定同题顺序，适合群友比拼；「无尽修罗场」每 30 秒弹出「夏莱午休」补给三选一并切换波次词条。
+          </div>
+          <div class="rule-row">
+            <strong>连击 Fever：</strong>连续 5 次选对触发 Fever 模式（无尽强化可降至 3～4 次），倒计时放慢且得分翻倍。
+          </div>
+          <div class="rule-row warn">
+            <strong>连锁干扰：</strong>选错会触发专属事故——小春「死刑！」打码（连点 3 下驱散）、爱丽丝红按钮（选项左右对调 3.5 秒）、优香突击查账、全群转发小幅加速。
+          </div>
+          <div class="rule-row">
+            <strong>救命贴纸：</strong>「莫慌」冻结单窗 6 秒；「佩洛洛」直接安抚单窗（对日富美触发双倍加分）。
+          </div>
+        </div>
+
+        <div id="tabRoster" style="display: none;">
+          <div class="roster-grid" id="rosterGrid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Modal -->
+  <div class="modal-backdrop" id="modalPause" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="modal-card compact">
+      <div class="modal-head">
+        <span id="pauseTitle">已暂停</span>
+      </div>
+      <div class="modal-body" style="align-items: stretch;">
+        <button type="button" class="btn-primary" id="btnResume">继续救火</button>
+        <button type="button" class="btn-secondary" id="btnRestartFromPause">重新开局</button>
+        <button type="button" class="btn-secondary" id="btnQuitFromPause">返回标题</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shiroko Random Popup -->
+  <div class="modal-backdrop" id="modalShiroko" role="dialog" aria-modal="true" aria-labelledby="shirokoTitle">
+    <div class="modal-card compact">
+      <div class="modal-head">
+        <span id="shirokoTitle">白子的突然私信</span>
+      </div>
+      <div class="modal-body shiroko-popup-body">
+        <div id="shirokoAvatarHost"></div>
+        <p style="font-size: 15px; font-weight: 700;">嗯。头套和自行车都准备好了，要一起出发吗？</p>
+        <p style="font-size: 12px; color: var(--ink-muted);">点击任意按钮结束插播，并减少所有贴纸 5 秒冷却。</p>
+        <div class="shiroko-actions">
+          <button type="button" class="btn-primary" id="btnShirokoYes1">去骑车</button>
+          <button type="button" class="btn-pink" id="btnShirokoYes2">还是去吧</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Leaderboard Modal (B 站 Toy 排行榜) -->
+  <div class="modal-backdrop" id="modalRank" role="dialog" aria-modal="true" aria-labelledby="rankTitle">
+    <div class="modal-card rank-card">
+      <div class="modal-head">
+        <span id="rankTitle">端水排行榜</span>
+        <button type="button" class="modal-close" id="btnCloseRank" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body rank-body">
+        <div class="rank-mode-tabs" role="tablist" aria-label="选择排行榜模式">
+          <button type="button" class="rank-tab active" data-rank-mode="60s" role="tab">60秒挑战榜</button>
+          <button type="button" class="rank-tab" data-rank-mode="endless" role="tab">无尽修罗场榜</button>
+        </div>
+        <div class="rank-toolbar">
+          <div class="rank-period-switch" role="group" aria-label="榜单周期">
+            <button type="button" class="period-option active" data-period="all">总榜</button>
+            <button type="button" class="period-option" data-period="week">周榜</button>
+          </div>
+          <button type="button" class="rank-refresh-btn" id="btnRankRefresh">刷新</button>
+        </div>
+        <div class="rank-my" id="rankMy"></div>
+        <div class="rank-list" id="rankList" aria-live="polite"></div>
+        <div class="rank-footer">
+          <div class="rank-tip" id="rankTip"></div>
+          <button type="button" class="btn-secondary rank-close-btn" id="btnCloseRankBottom">返回</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Endless Roguelike Draft Modal -->
+  <div class="modal-backdrop" id="modalRogue" role="dialog" aria-modal="true" aria-labelledby="rogueTitle">
+    <div class="modal-card rogue-modal">
+      <div class="modal-head">
+        <span id="rogueTitle">夏莱午休 · 补给三选一</span>
+      </div>
+      <div class="modal-body rogue-body">
+        <div class="rogue-wave-info" id="rogueWaveInfo"></div>
+        <div class="rogue-card-grid" id="rogueCardGrid"></div>
+        <div class="rogue-hint">点击卡片或按键盘 1 / 2 / 3 选择强化，选完立即进入下一波</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Static Classic Scripts (works both over HTTP and direct file:// open) -->
+  <script src="data/students.js"></script>
+  <script src="data/events.js"></script>
+  <script src="data/events_pack2.js"></script>
+  <script src="data/stages.js"></script>
+  <script src="data/events_pack3.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/toy.js"></script>
+  <script src="js/rank.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/avatars.js"></script>
+  <script src="js/card.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/fx.js"></script>
+</body>
+</html>
