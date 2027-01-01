@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/5d79f2XWCDFmDsUg/70298875485184-v158448/"><script>window.__TOY_META__={"toy_id":70298875485184,"author_mid":0,"room":false};window.__TOY_SLUG__="5d79f2XWCDFmDsUg";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70298875485184;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/5d79f2XWCDFmDsUg/70298875485184-v158448/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
+<title>银狼 LV.999 · 以太飞刃｜黑塔空间站 · 贝洛伯格 · 仙舟罗浮 · 匹诺康尼 · 翁法罗斯 · 二相乐园</title>
+<meta name="description" content="银狼 LV.999 · 以太飞刃，六章 24 关，追击六大首领，集齐 108 枚芯片和 18 个回声。">
+<link rel="icon" href="mark.png">
+<link rel="stylesheet" href="shell-3c3e4b1c95e.css">
+<script id="sdk" async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<main id="gate">
+  <header>
+    <h1><img src="mark.png" alt="" width="32" height="32">银狼 LV.999<span>以太飞刃</span></h1>
+    <div class="totals" aria-label="六章合计"><span><b>108</b> 枚芯片</span><span><b>18</b> 个回声</span><span><b>6</b> 场首领战</span></div>
+  </header>
+  <section class="splash" aria-labelledby="chapterTitle">
+    <div class="keyart"><img src="cover-six-3f32ccc295c.jpg" width="1448" height="1086" fetchpriority="high" alt="银狼 LV.999 · 以太飞刃，六章 24 关。大黑塔举起金钥匙，银狼向前射出逆时钩锁。"></div>
+    <div class="copy">
+      <div class="part"><span>CHAPTER 01</span><i></i>全章免费<span class="phoneHelp">横竖屏均可玩</span></div>
+      <h2 id="chapterTitle">黑塔空间站</h2>
+      <p class="premise">接住大黑塔的逆时钩锁，飞越星轨，<br>把末日兽的彗星打回去。</p>
+      <div class="challenge">
+        <div>空间站纪录 <b>02:24.975</b></div>
+        <small>神秘玩家<span>一击必死</span>18 枚芯片</small>
+      </div>
+      <div class="launch">
+        <button id="enter" type="button">免费玩空间站　›</button>
+        <button id="full" type="button">已关注 · 验证续玩</button>
+      </div>
+      <p id="notice" role="status">无需关注，空间站全章可反复挑战。<br>关注 UP 主后按进度续玩第 2 至 6 章。</p>
+    </div>
+  </section>
+  <div class="subhead"><h2>二相乐园 · 午夜双人票</h2><span>PLANARCADIA　/　06</span></div>
+  <section class="cards" aria-label="二相乐园航线">
+    <article><img loading="lazy" width="512" height="288" src="comic.jpg" alt="二维市霓虹漫画街"><h3><b>01</b>　漫画飞车</h3><p>钩住笑脸穿进漫画墙，金星亮起时跳上快线。连斩积累笑点，满格发动六秒阿哈时刻。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="broadcast.jpg" alt="海原电视塔与巨花"><h3><b>02</b>　花塔与坠星列车</h3><p>借电视跳板冲上高塔，穿越镜中庭院。被吞噬时连斩六次或弹反礼物锤，夺回速度。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="madmoon.jpg" alt="点星船与贪欢的神颅"><h3><b>03</b>　点星船 · 贪欢的神颅</h3><p>掌心亮金时点斩，红弹横移避开，金弹看蓝圈弹回。裂月后连钩笑脸，走进光柱踩拍。</p></article>
+  </section>
+  <div class="subhead"><h2>翁法罗斯 · 永恒之地</h2><span>AMPHOREUS　/　05</span></div>
+  <section class="cards" aria-label="翁法罗斯航线">
+    <article><img loading="lazy" width="512" height="288" src="okhema.jpg" alt="奥赫玛与黎明机器"><h3><b>01</b>　黎明与悬锋</h3><p>挥刀或出钩点亮日晷。白昼踏上浮阶，永夜借风起飞，连破四杆金矛击倒疯王。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="janus.jpg" alt="千门神谕折跃"><h3><b>02</b>　千门与黑潮</h3><p>借下坠的速度穿过千门。迎战盗火行者时，等光圈合拢再挥刀，三次拼刀后追击。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="tomb.jpg" alt="铁墓巨像苏醒"><h3><b>03</b>　铁墓 · 灵知的葬仪</h3><p>钩近双子，等蓝圈亮起再点斩。裂界时横移到对侧蓝区，攒四枚星火发动支援。</p></article>
+  </section>
+  <div class="subhead"><h2>匹诺康尼 · 午夜加映</h2><span>PENACONY　/　04</span></div>
+  <section class="cards" aria-label="匹诺康尼航线">
+    <article><img loading="lazy" width="512" height="288" src="neon.jpg" alt="黄金不夜城的霓虹街道"><h3><b>01</b>　黄金不夜城</h3><p>击败幻胧，收下大剧院第十九座的票。钩住圆幕先生换回笑脸，冲进金环，跟着弹珠轨道飞越夜空。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="clock.jpg" alt="倒悬梦境的空中路线"><h3><b>02</b>　倒悬梦境与流梦礁</h3><p>穿过梦泡，踩着天花板向前跑。连钩钟面时别错过身后的第三个。到了流梦礁，按住减速让幻桥显形。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="choir.jpg" alt="匹诺康尼大剧院的神主日"><h3><b>03</b>　神主日 · 齐响诗班</h3><p>钩住声部，看圈色跳跃或点斩，钩近核心后补刀。七日之内攒够三层护盾，登上星轨，出轨后斩破梦境。</p></article>
+  </section>
+  <div class="subhead"><h2>仙舟罗浮 · 昨日船票</h2><span>LUOFU　/　03</span></div>
+  <section class="cards" aria-label="罗浮航线">
+    <article><img loading="lazy" width="512" height="288" src="skiff.jpg" alt="银狼在流云渡钩向星槎的封缆"><h3><b>01</b>　云港星槎线</h3><p>十八张票都验过了，星槎靠岸时却空无一人。钩上下一艘飞舟，按序斩断流云渡的两道封缆。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="matrix.jpg" alt="银狼在太卜司回身连钩阵星"><h3><b>02</b>　穷观阵与建木</h3><p>连钩四星，第二颗后记得向左回身。穿过光桥，沿金轨滑向建木，钩住根结再补一刀。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="lotus.jpg" alt="鳞渊境的幻胧面前落下神君巨剑"><h3><b>03</b>　鳞渊境 · 幻胧</h3><p>收刀弹回风刃，钩莲心后青圈冲刺、紫圈起跳。神君落剑后只有六秒，滑上剑身，跃起钩穿星核。</p></article>
+  </section>
+  <div class="subhead"><h2>贝洛伯格 · 永冬长夜</h2><span>JARILO - VI　/　02</span></div>
+  <section class="cards">
+    <article><img loading="lazy" width="512" height="288" src="roofs.jpg" alt="雪城上层区的钟楼和钢索"><h3><b>01</b>　雪城防线</h3><p>在屋顶和战壕之间切换路线。留意高处的金色芯片，击破守卫后穿过封锁线。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="mine.jpg" alt="矿井巨轮、轨道与芯片"><h3><b>02</b>　矿区与回廊</h3><p>滑铲触发金阀，飞起后斩击金轮再次喷射。抓住齿轮边缘的吊钩，借风越过断层。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="hill.jpg" alt="永冬岭的可可利亚与造物引擎"><h3><b>03</b>　永冬岭决战</h3><p>躲红枪、迎击金枪，借高低冰镜反射光束。冰封时先松手，三轮分别用冲、斩、冲后斩。</p></article>
+  </section>
+  <div class="subhead"><h2>黑塔空间站 · 行动手册</h2><span>HERTA　/　01</span></div>
+  <section class="cards">
+    <article><img loading="lazy" width="512" height="288" src="deck.jpg" alt="相位桥上方的六连风环"><h3><b>01</b>　六连风环</h3><p>弹回金球，按住攀墙键连过三座星门。进入相位桥后突进穿过风环，连续刷新突进。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="rail.jpg" alt="星轨快线"><h3><b>02</b>　星轨快线</h3><p>站稳后松开方向键，滑铲躲过障碍。想抄近路就朝前长按跳跃，借车速跃上高架。</p></article>
+    <article><img loading="lazy" width="512" height="288" src="vault.jpg" alt="星尘暗河空中连斩"><h3><b>03</b>　星尘暗河</h3><p>跳起斩蓝印，滑铲斩金印。暗河上连钩四敌可关闭激光。面对逆光镜时连续弹反三次，长按跳跃躲开红潮。</p></article>
+  </section>
+  <footer>
+    连续出钩引来断索预警时，斩击或冲刺就能脱身。沿发光连线找到守卫，击破它能改变前方机关。首领战暂停时可看当前招式的破解方法。<br>
+    <span class="phoneHelp">手机可直接游玩，建议横屏。方向键滑到中间可停步，从「钩」下滑到「斩」可追击。暂停点「自定义」可拖动换位和调大小。首领战的虚线圈表示准备，金圈亮时出招。</span><span class="pcHelp">操作与设置 → 自定义键位　 /　 默认 A / D 移动　 空格 跳跃　 E 钩锁　 C 攀墙　 J 斩击　 Shift 突进　 Q 减速　 F 回溯 / 支援 / 阿哈</span><br>
+    标题页点「选择关卡」可续关。想上榜，须从该章首段开始完整挑战。剧情、转场和暂停不计时，重开和死亡计时。<br>
+    完整通关后可自愿提交成绩。榜单使用 B 站昵称，成绩说明通过内容检测后才会上传。<br>
+    二相乐园《Sideways City》　·　贪欢的神颅战《Boss Fight》　/　CC0 1.0<br>
+    翁法罗斯《金血的战曲》（BV1iKAPeKEnK）　·　铁墓战《苦难汇聚成河》（BV13X1WBNEg5）<br>
+    匹诺康尼《黄金的时刻》（BV1Nu4m1N7xP）　·　神主日战《第八日》（BV16n4y1o7SE）<br>
+    罗浮航线《仙骸有终》（BV19u411L7fJ）　·　幻胧战《蝉喓歌》（BV1Gk4y157G4）<br>
+    非官方同人作品　 ·　 <a href="credits.txt" target="_blank" rel="noopener">制作与许可</a>
+  </footer>
+</main>
+<canvas id="canvas" width="1280" height="720" tabindex="0" aria-label="以太飞刃游戏画面">请使用支持 WebGL 2 的浏览器</canvas>
+<section id="mobile" aria-label="触屏操作台">
+  <div id="rotate"><span>以太飞刃 <i> / </i> 触屏版</span><button id="landscape" type="button">↻　切换横屏</button></div>
+  <div id="layoutBar" hidden role="group" aria-label="编辑触控布局">
+    <strong id="layoutTitle">自定义键位</strong>
+    <button type="button" data-op="minus" aria-label="缩小选中键">−</button>
+    <button type="button" data-op="plus" aria-label="放大选中键">＋</button>
+    <button type="button" data-op="undo">撤销</button>
+    <button type="button" data-op="reset">默认</button>
+    <button type="button" data-op="cancel">取消</button>
+    <button type="button" data-op="save">保存</button>
+  </div>
+  <div id="layoutNote" hidden role="status"></div>
+  <div id="console">
+    <div id="strip"><b>AR</b><span id="panelTitle"></span><span class="line"></span><i></i><i></i><i></i></div>
+    <p id="touchTip"></p>
+    <div id="keySize" role="group" aria-label="触屏按键设置">
+      <button id="customize" type="button">自定义</button>
+      <button type="button" data-size="normal" aria-pressed="false">标准</button>
+      <button type="button" data-size="large" aria-pressed="true">大</button>
+      <button type="button" data-size="xl" aria-pressed="false">特大</button>
+      <button id="pairToggle" type="button" aria-label="切换钩斩排布" aria-pressed="true">⇅ 钩斩同列</button>
+    </div>
+    <div id="selection"></div><div id="counter"></div>
+    <div id="battleTip" hidden><span></span><b></b></div>
+    <div id="nav" aria-label="菜单操作">
+      <button data-key="KeyW">上移</button><button data-key="KeyS">下移</button>
+      <button data-key="Escape">返回</button><button data-key="Enter">确认</button>
+    </div>
+    <div id="pad">
+      <div class="walk"><button data-key="KeyA" aria-label="向左移动"></button><button data-key="KeyD" aria-label="向右移动"></button></div>
+      <div class="skills"><button data-key="KeyF">回溯</button><button data-key="KeyQ">减速</button><button data-key="KeyS">下穿</button></div>
+      <div class="fight">
+        <button data-key="KeyC">攀</button><button data-key="ShiftLeft">冲</button><button data-key="KeyE">钩</button>
+        <button data-key="KeyJ">斩</button><button data-key="Space">跳</button>
+      </div>
+      <div class="demo"><button data-key="Space">慢放</button><button data-key="Enter">接管</button></div>
+      <button class="pause" data-key="Escape" aria-label="暂停">Ⅱ</button>
+    </div>
+  </div>
+</section>
+
+
+<script src="runner-3c979703c8d.js"></script>
+</body>
+</html>
