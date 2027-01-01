@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/WDG2wXrMqseu85IS/70351094568960-v152320/"><script>window.__TOY_META__={"toy_id":70351094568960,"author_mid":0,"room":false};window.__TOY_SLUG__="WDG2wXrMqseu85IS";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70351094568960;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/WDG2wXrMqseu85IS/70351094568960-v152320/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>幻影台球王 3D · 哔哩哔哩 Toy 版</title>
+  <link rel="stylesheet" href="./assets/app.css" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app">
+    
+    <canvas id="pool-canvas"></canvas>
+
+    
+    
+
+    
+    <div id="screen-menu" class="wx-lobby">
+      <div class="wx-top-wrap">
+        
+        <header class="wx-top-bar">
+          <div class="wx-profile-pill">
+            <span id="menu-rank-dot" class="wx-avatar-dot">王</span>
+            <div class="wx-profile-meta">
+              <strong id="menu-rank-name">青铜学徒</strong>
+              <span id="menu-record">0胜 0负</span>
+            </div>
+          </div>
+
+          <div class="wx-currency-group">
+            <div class="wx-pill-chip">
+              <span class="chip-icon coin-ic">¥</span>
+              <strong id="menu-coins">220</strong>
+            </div>
+            <div class="wx-pill-chip">
+              <span class="chip-icon star-ic">★</span>
+              <strong id="menu-stars">0/150</strong>
+            </div>
+          </div>
+        </header>
+
+        
+        <div id="lobby-ticker" class="wx-ticker hidden">
+          <span class="ticker-tag">公告</span>
+          <span id="lobby-ticker-text" class="ticker-text">欢迎来到幻影台球王 3D！</span>
+        </div>
+      </div>
+
+      
+      <aside class="wx-side-rail">
+        <button id="btn-open-lighting" class="wx-rail-btn" title="实时调节 3D 光影与氛围">
+          <span class="rail-ico amber">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </span>
+          <span>光影</span>
+        </button>
+
+        <button id="btn-open-shop" class="wx-rail-btn" title="3D 球杆库">
+          <span class="rail-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="20" x2="20" y2="4"/><circle cx="19" cy="5" r="2"/><path d="M11 13l2 2"/></svg>
+          </span>
+          <span>球杆</span>
+        </button>
+
+        <button id="btn-open-gift" class="wx-rail-btn" title="每日签到福利">
+          <span class="rail-ico red">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+          </span>
+          <span>福利</span>
+        </button>
+
+        <button id="btn-sound-menu" class="wx-rail-btn" title="切换声音">
+          <span class="rail-ico">
+            <svg id="menu-ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <svg id="menu-ico-sound-off" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </span>
+          <span id="menu-sound-label">音效</span>
+        </button>
+      </aside>
+
+      
+      <footer class="wx-lobby-footer">
+        <div class="wx-title-plate">
+          <div class="wx-title-row">
+            <span class="wx-game-badge">3D 锦标赛</span>
+            <h1 class="wx-game-title">幻影台球王</h1>
+          </div>
+          <p class="wx-game-sub">50关黑八闯关 · 正统斯诺克 · 实时在线PK · PBR 赛事女裁判</p>
+        </div>
+
+        <div class="wx-cta-stack">
+          <button id="btn-quick-stage" class="wx-btn-hero">
+            <div class="hero-main">
+              <span class="hero-title" id="hero-stage-title">开始闯关 · 第 1 关</span>
+              <span class="hero-sub" id="hero-stage-sub">迎宾双星阵 · 对手 街角小凯</span>
+            </div>
+            <span class="hero-go">立即开球</span>
+          </button>
+
+          
+          <div class="wx-mode-grid">
+            <button id="btn-open-pk" class="wx-sub-card card-pk">
+              <div class="sub-card-top">
+                <span class="sub-tag red">在线 PK</span>
+                <span class="online-dot"><i></i><em id="pk-online-count">2486</em>在线</span>
+              </div>
+              <div class="sub-card-title">真人排位对战</div>
+            </button>
+
+            <button id="btn-open-snooker" class="wx-sub-card card-snooker">
+              <div class="sub-card-top">
+                <span class="sub-tag blue">正统赛事</span>
+                <span class="sub-prog">红彩计分</span>
+              </div>
+              <div class="sub-card-title">3D 斯诺克</div>
+            </button>
+
+            <button id="btn-open-stages" class="wx-sub-card card-map">
+              <div class="sub-card-top">
+                <span class="sub-tag green">50 关地图</span>
+                <span id="menu-stage-prog" class="sub-prog">已通 0/50</span>
+              </div>
+              <div class="sub-card-title">5大章节选关</div>
+            </button>
+
+            <button id="btn-mode-rush" class="wx-sub-card card-rush">
+              <div class="sub-card-top">
+                <span class="sub-tag amber">极速解压</span>
+                <span id="menu-rush-best" class="sub-prog">最高 0 分</span>
+              </div>
+              <div class="sub-card-title">120秒清台</div>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    
+    <div id="hud" class="hidden">
+      <header class="match-top-bar">
+        <div class="mt-left">
+          <button id="btn-pause" class="wx-round-btn" title="暂停 / 菜单" aria-label="暂停">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="5" y1="7" x2="19" y2="7"/><line x1="5" y1="12" x2="19" y2="12"/><line x1="5" y1="17" x2="19" y2="17"/></svg>
+          </button>
+          <button id="btn-sound-hud" class="wx-round-btn" title="音效开关" aria-label="音效">
+            <svg id="ico-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <svg id="ico-sound-off" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          </button>
+        </div>
+
+        
+        <div id="board-stage" class="wx-vs-card hidden">
+          <div class="vs-side" id="side-player">
+            <div class="vs-avatar me">我</div>
+            <div class="vs-info">
+              <div class="vs-name-row">
+                <span class="vs-name">我方</span>
+                <span id="player-group-tag" class="suit-pill">开放</span>
+              </div>
+              <div id="player-balls-rack" class="ball-rack"></div>
+            </div>
+          </div>
+
+          <div class="vs-center">
+            <div id="turn-badge" class="turn-chip my-turn">我方出杆</div>
+            <div id="stage-sub-label" class="vs-stage-tag">第1关 · 迎宾双星阵</div>
+          </div>
+
+          <div class="vs-side vs-right" id="side-ai">
+            <div class="vs-info right">
+              <div class="vs-name-row">
+                <span id="pk-ping-chip" class="ping-pill hidden">26ms</span>
+                <span id="ai-group-tag" class="suit-pill">开放</span>
+                <span id="ai-name-label" class="vs-name">小凯</span>
+              </div>
+              <div id="ai-balls-rack" class="ball-rack right"></div>
+            </div>
+            <div id="ai-avatar-ring" class="vs-avatar ai">凯</div>
+          </div>
+        </div>
+
+        
+        <div id="board-snooker" class="wx-snooker-card hidden">
+          <div class="snk-side" id="snk-side-me">
+            <span class="snk-name">我方</span>
+            <strong id="snk-score-me" class="snk-score">0</strong>
+          </div>
+          <div class="snk-mid">
+            <div id="snk-target-pill" class="snk-target">目标：红球 (1分)</div>
+            <div class="snk-meta">
+              <span id="snk-break">单杆 0</span>
+              <span>·</span>
+              <span id="snk-reds-left">剩 6 红</span>
+              <span id="snk-turn-timer" class="hidden">· 30s</span>
+            </div>
+          </div>
+          <div class="snk-side right" id="snk-side-ai">
+            <strong id="snk-score-ai" class="snk-score">0</strong>
+            <span id="snk-ai-name" class="snk-name">斯诺克名将</span>
+          </div>
+        </div>
+
+        
+        <div id="board-rush" class="wx-rush-card hidden">
+          <span id="rush-timer" class="rush-time">02:00</span>
+          <span class="rush-sep"></span>
+          <span class="rush-stat">得分 <strong id="rush-score">0</strong></span>
+          <span id="rush-combo" class="rush-combo hidden">x2</span>
+        </div>
+
+        <div class="mt-right">
+          <button id="btn-hud-lighting" class="wx-round-btn" title="调节实时 3D 光影" aria-label="光影">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg>
+          </button>
+          <button id="btn-hud-stages" class="wx-stage-jump-btn" title="切换关卡">选关</button>
+        </div>
+      </header>
+
+      
+      <div id="ai-speech" class="wx-speech hidden"></div>
+      <div id="toast-banner" class="wx-toast hidden">
+        <strong id="toast-title"></strong>
+        <span id="toast-msg"></span>
+      </div>
+
+      
+      <aside id="pitch-dock" class="pitch-dock" title="上下拖动独立调节 3D 视角高低">
+        <div id="pitch-deg-label" class="rail-val">26°</div>
+        <div class="pitch-slider-wrap">
+          <input id="pitch-slider" class="pitch-slider" type="range" min="13" max="128" value="45" orient="vertical" aria-label="视角高低" />
+        </div>
+        <button id="btn-reset-pitch" class="rail-mini-btn" title="恢复标准俯仰角">视角</button>
+      </aside>
+
+      
+      <aside id="power-dock" class="power-dock">
+        <div id="power-pct" class="rail-val">0%</div>
+        <div id="power-track" class="power-tube" title="向下拉动球杆蓄力，松手击球，拉回顶部取消">
+          <div class="cancel-zone">取消</div>
+          <div id="power-fill" class="power-fill"></div>
+          <div id="power-cue-handle" class="power-cue">
+            <div class="cue-tip"></div>
+            <div class="cue-ferrule"></div>
+            <div class="cue-wood"></div>
+          </div>
+        </div>
+        <div class="rail-foot">下拉击球</div>
+      </aside>
+
+      
+      <div id="bih-bar" class="wx-bih-bar hidden">
+        <span>拖动白球至台面空位摆放</span>
+        <button id="btn-confirm-bih" class="wx-btn-green-sm">放好白球</button>
+      </div>
+
+      
+      <div id="spin-popover" class="wx-spin-pop hidden">
+        <div class="spin-pop-head">
+          <span>母球击球点</span>
+          <button id="btn-reset-spin" class="spin-reset-btn">归中</button>
+        </div>
+        <div id="spin-ball" class="spin-ball">
+          <div class="spin-axis-h"></div>
+          <div class="spin-axis-v"></div>
+          <div id="spin-dot" class="spin-dot"></div>
+        </div>
+        <div id="spin-label" class="spin-status">中杆定球</div>
+      </div>
+
+      
+      <div id="chat-popover" class="wx-chat-pop hidden"></div>
+
+      
+      <div id="shot-guide-bar" class="wx-shot-guide hidden">
+        <div class="sg-steps">
+          <span><strong>①</strong> 划屏瞄准 · 点球锁球</span>
+          <span><strong>②</strong> 左侧滑条调 3D 视角</span>
+          <span><strong>③</strong> 右侧下拉球杆出杆</span>
+        </div>
+        <button id="btn-dismiss-guide" class="sg-close" type="button" aria-label="关闭操作提示">知道了</button>
+      </div>
+
+      
+      <nav class="match-bottom-dock">
+        <div class="nudge-group">
+          <button id="btn-nudge-left" class="nudge-btn" title="向左微调" aria-label="向左微调">◀</button>
+          <button id="btn-nudge-right" class="nudge-btn" title="向右微调" aria-label="向右微调">▶</button>
+        </div>
+
+        <button id="btn-aim-guide" class="wx-dock-pill" title="快捷键 G：开关瞄准辅助线">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>
+          <span id="aim-guide-text">辅助线: 关</span>
+        </button>
+
+        <button id="btn-camera" class="wx-dock-pill" title="快捷键 V：切换 3D / 俯视">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+          <span id="cam-btn-text">3D视角</span>
+        </button>
+
+        <button id="btn-spin-toggle" class="wx-dock-ball" title="设置高杆 / 低杆 / 左右塞">
+          <span class="mini-cue-ball"><span id="mini-spin-dot" class="mini-spin-dot"></span></span>
+          <span id="mini-spin-text">中杆</span>
+        </button>
+
+        <button id="btn-pk-chat" class="wx-dock-pill hidden" title="快捷聊天互动">💬</button>
+      </nav>
+    </div>
+
+    
+    <aside id="drawer-lighting" class="wx-lighting-drawer hidden">
+      <div class="ld-head">
+        <div>
+          <strong>3D 光影工坊 · 实时调校</strong>
+          <span>拖动滑条立即预览球桌与裁判光影变化</span>
+        </div>
+        <div class="ld-head-r">
+          <button id="btn-lighting-reset" class="ld-mini-btn">恢复默认</button>
+          <button id="btn-lighting-close" class="ld-close-btn">完成</button>
+        </div>
+      </div>
+
+      <div id="lighting-presets" class="ld-presets"></div>
+
+      <div class="ld-sliders">
+        <label class="ld-row"><span>整体曝光</span><input id="sl-exposure" type="range" min="70" max="155" value="114" /><em id="val-exposure">1.14</em></label>
+        <label class="ld-row"><span>主灯强度</span><input id="sl-key" type="range" min="60" max="320" value="205" /><em id="val-key">2.05</em></label>
+        <label class="ld-row"><span>色温冷暖</span><input id="sl-temp" type="range" min="0" max="100" value="36" /><em id="val-temp">暖金</em></label>
+        <label class="ld-row"><span>环境补光</span><input id="sl-ambient" type="range" min="20" max="180" value="88" /><em id="val-ambient">0.88</em></label>
+        <label class="ld-row"><span>氛围轮廓光</span><input id="sl-rim" type="range" min="0" max="260" value="90" /><em id="val-rim">0.90</em></label>
+        <label class="ld-row"><span>阴影浓淡</span><input id="sl-shadow" type="range" min="15" max="100" value="82" /><em id="val-shadow">82%</em></label>
+        <label class="ld-row"><span>球面清漆</span><input id="sl-gloss" type="range" min="25" max="100" value="96" /><em id="val-gloss">96%</em></label>
+      </div>
+    </aside>
+
+    
+    <section id="page-pk" class="wx-page hidden">
+      <header class="wx-page-nav">
+        <button class="wx-nav-back" data-close-page="page-pk">‹ 返回</button>
+        <div class="wx-nav-title">在线 PK 排位大厅</div>
+        <div class="wx-nav-stat coin-stat">¥ <span id="pk-coins">220</span></div>
+      </header>
+
+      <div class="wx-page-body">
+        <div class="pk-mode-switch">
+          <button id="pk-sub-b8" class="pk-seg active">🎱 经典黑八 PK</button>
+          <button id="pk-sub-snk" class="pk-seg">🔴 正统斯诺克 PK</button>
+        </div>
+
+        <div class="wx-shop-tip">智能匹配全国实力相近的在线球友，支持 30 秒倒计时出杆与局内快捷互动！</div>
+        <div id="pk-tiers-grid" class="wx-tiers-grid"></div>
+      </div>
+    </section>
+
+    
+    <div id="modal-matching" class="wx-modal-mask hidden">
+      <div class="wx-dialog match-dlg">
+        <div id="match-radar-box" class="radar-box">
+          <div class="radar-ring r1"></div>
+          <div class="radar-ring r2"></div>
+          <div class="radar-core">🎱</div>
+        </div>
+        <h2 id="match-status-title" class="dlg-title">正在匹配全国在线球友…</h2>
+        <p id="match-status-sub" class="dlg-sub">黄金排位场 · 正在连接华东/华南节点</p>
+
+        <div id="match-vs-card" class="match-vs-preview hidden">
+          <div class="mv-player">
+            <div class="vs-avatar me lg">我</div>
+            <strong>我方</strong>
+            <span id="mv-me-rank">青铜学徒</span>
+          </div>
+          <div class="mv-vs">VS</div>
+          <div class="mv-player">
+            <div id="mv-opp-avatar" class="vs-avatar ai lg">杰</div>
+            <strong id="mv-opp-name">上海·杆神阿杰</strong>
+            <span id="mv-opp-meta">胜率 63.4% · 26ms</span>
+          </div>
+        </div>
+
+        <button id="btn-cancel-match" class="wx-btn-light full" style="margin-top:14px;">取消匹配</button>
+      </div>
+    </div>
+
+    
+    <section id="page-snooker" class="wx-page hidden">
+      <header class="wx-page-nav">
+        <button class="wx-nav-back" data-close-page="page-snooker">‹ 返回</button>
+        <div class="wx-nav-title">3D 斯诺克锦标赛</div>
+        <div class="wx-nav-stat">胜场 <span id="snk-wins-stat">0</span></div>
+      </header>
+
+      <div class="wx-page-body">
+        <div class="wx-shop-tip">正统斯诺克规则：红球(1分)与彩球(黄2/绿3/棕4/蓝5/粉6/黑7)交替击打，彩球自动复位；红球清完后按黄→黑顺序清彩，犯规罚 4~7 分！</div>
+
+        <div class="snk-config-card">
+          <h3>选择球局规格</h3>
+          <div class="pk-mode-switch" style="margin-top:8px;">
+            <button id="snk-opt-6" class="pk-seg active">🔴 6 红球快节奏精英赛（推荐）</button>
+            <button id="snk-opt-10" class="pk-seg">🔴 10 红球经典标准赛</button>
+          </div>
+        </div>
+
+        <div id="snooker-opps-grid" class="wx-tiers-grid" style="margin-top:12px;"></div>
+      </div>
+    </section>
+
+    
+    <section id="page-stages" class="wx-page hidden">
+      <header class="wx-page-nav">
+        <button class="wx-nav-back" data-close-page="page-stages">‹ 返回</button>
+        <div class="wx-nav-title">球王闯关 · 共50关</div>
+        <div class="wx-nav-stat">★ <span id="map-total-stars">0</span>/150</div>
+      </header>
+
+      <div id="chapter-tabs" class="wx-chapter-tabs"></div>
+
+      <div class="wx-page-body">
+        <div id="chapter-banner" class="wx-chapter-banner"></div>
+        <div id="stages-grid" class="wx-stages-grid"></div>
+      </div>
+    </section>
+
+    
+    <section id="page-shop" class="wx-page hidden">
+      <header class="wx-page-nav">
+        <button class="wx-nav-back" data-close-page="page-shop">‹ 返回</button>
+        <div class="wx-nav-title">3D 专属球杆库</div>
+        <div class="wx-nav-stat coin-stat">¥ <span id="shop-coins">220</span></div>
+      </header>
+
+      <div class="wx-page-body">
+        <div class="wx-shop-tip">装备即实时更换 3D 球杆模型，提升力量、旋转与辅助线长度</div>
+        <div id="cues-grid" class="wx-cues-grid"></div>
+      </div>
+    </section>
+
+    
+    <div id="modal-gift" class="wx-modal-mask hidden">
+      <div class="wx-dialog narrow">
+        <h2 class="dlg-title">每日签到福利</h2>
+        <p class="dlg-sub">全玩法免费畅玩，无任何门槛，每日签到即可领取球杆金币</p>
+        <div class="gift-input-row">
+          <button id="btn-toy-daily" class="wx-btn-green full" type="button">🎁 每日签到领 +150 金币</button>
+        </div>
+        <div id="redeem-msg" class="redeem-msg hidden"></div>
+
+        <div class="dlg-divider"></div>
+        <div class="dlg-stack">
+          <button id="btn-restore-ref" class="wx-btn-light full" type="button">刷新 PBR 赛事女裁判状态</button>
+          <button class="wx-btn-text full" type="button" data-close-modal="modal-gift">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    
+    <div id="modal-pause" class="wx-modal-mask hidden">
+      <div class="wx-dialog narrow">
+        <h2 class="dlg-title">对局暂停</h2>
+        <p class="dlg-sub">左右滑屏精确瞄准 · 轻点任意目标球快速锁球 · 左侧滑条独立调视角高低</p>
+        <div class="dlg-stack">
+          <button id="btn-resume" class="wx-btn-green full">继续对局</button>
+          <button id="btn-pause-lighting" class="wx-btn-light full">3D 光影工坊</button>
+          <button id="btn-restart" class="wx-btn-light full">重开本局</button>
+          <button id="btn-pause-stages" class="wx-btn-light full">切换 50 关关卡</button>
+          <button id="btn-open-shop-mid" class="wx-btn-light full">更换 3D 球杆</button>
+          <button id="btn-to-menu" class="wx-btn-text full">返回主大厅</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-result" class="wx-modal-mask hidden">
+      <div class="wx-dialog result-dlg">
+        <div id="res-badge" class="res-badge">通关结算</div>
+        <h2 id="res-title" class="res-title">第 1 关通关成功</h2>
+        <div id="res-stars" class="res-stars hidden">★★★</div>
+        <p id="res-msg" class="res-msg"></p>
+        <div id="res-stats" class="res-stats"></div>
+        <div class="res-actions">
+          <button id="btn-res-next" class="wx-btn-green full">挑战下一关</button>
+          <div class="res-row-2">
+            <button id="btn-res-again" class="wx-btn-light full">再来一局</button>
+            <button id="btn-res-menu" class="wx-btn-light full">返回大厅</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>window.__GAME_CHANNEL__='bilibili_toy';window.__REFEREE_MODEL_URL__='./models/referee.glb';</script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>
