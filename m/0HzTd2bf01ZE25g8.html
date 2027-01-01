@@ -1,0 +1,761 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/0HzTd2bf01ZE25g8/70699804802048-v164727/"><script>window.__TOY_META__={"toy_id":70699804802048,"author_mid":0,"room":false};window.__TOY_SLUG__="0HzTd2bf01ZE25g8";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70699804802048;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/0HzTd2bf01ZE25g8/70699804802048-v164727/index.html");}</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>拯救 2.5 条悟 · 新宿决战</title>
+  <link rel="preload" href="assets/cover.webp" as="image">
+  <link rel="preload" href="assets/logotype.webp" as="image">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="challenge.css">
+  <link rel="stylesheet" href="social.css">
+  <link rel="stylesheet" href="pvp/duel.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <defs>
+      <filter id="ink-cyan" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+        <feColorMatrix type="matrix" values="0 0 0 0 0.04   0 0 0 0 .86   0 0 0 0 1   -3.4 1.8 1.6 0 -.23"/>
+      </filter>
+      <filter id="ink-red" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+        <feColorMatrix type="matrix" values="0 0 0 0 1   0 0 0 0 .12   0 0 0 0 .04   1.8 -.9 -.9 0 -.35"/>
+      </filter>
+      <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zM16 9q3 3 0 6M19 5q6 7 0 14"/></symbol>
+      <symbol id="silent" viewBox="0 0 24 24"><path d="M3 9v6h4l6 5V4L7 9zM16 9l6 6m0-6-6 6"/></symbol>
+      <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 5h5m4 0h9M3 12h11m4 0h3M3 19h4m4 0h10"/><circle cx="10" cy="5" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="19" r="2"/></symbol>
+      <symbol id="book" viewBox="0 0 24 24"><path d="M12 6v14c-2-2-6-2-10-2V4c4 0 8 0 10 2 2-2 6-2 10-2v14c-4 0-8 0-10 2z"/></symbol>
+      <symbol id="chev" viewBox="0 0 24 24"><path d="m4 4 7 8-7 8m9-16 7 8-7 8" stroke-width="3"/></symbol>
+      <symbol id="turn" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
+      <symbol id="bolt" viewBox="0 0 24 24"><path fill="currentColor" d="M14 2 4 14h7l-1 8L20 9h-7z"/></symbol>
+      <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+      <symbol id="cup" viewBox="0 0 24 24"><path d="M6 4h12v5c0 5-3 8-6 8s-6-3-6-8zM6 6H2v2c0 3 2 5 5 5m11-7h4v2c0 3-2 5-5 5m-5 4v4m-4 0h8"/></symbol>
+      <symbol id="save" viewBox="0 0 24 24"><path d="M12 2v13m-6-6 6 6 6-6M3 15v6h18v-6"/></symbol>
+      <symbol id="up-tv" viewBox="0 0 24 24">
+        <path d="m6 2 4 4m8-4-4 4M5 6h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3Z" stroke-width="2.4"/>
+        <path d="m7 12 1.8-1m8.2 1-1.8-1M9 15c0 2 2 2 3 .3 1 1.7 3 1.7 3-.3"/>
+      </symbol>
+      <symbol id="podium" viewBox="0 0 24 24">
+        <path d="M2 21V10h6m0 11V4h8v17m0-8h6v8H2M12 7v3" stroke-width="2.1"/>
+      </symbol>
+    </defs>
+  </svg>
+  <div id="app" data-scene="START">
+    <main class="stage">
+      <canvas id="game-canvas" aria-label="新宿决战拼图，拖动碎片回到虚线框内"></canvas>
+      <div id="start-overlay">
+        <div class="cover-art"><canvas id="cover-fx" aria-hidden="true"></canvas></div>
+        <div class="brand"><strong>新宿决战</strong><span>SHINJUKU SHOWDOWN</span></div>
+        <h1><img src="assets/logotype.webp" alt="拯救 2.5 条悟"></h1>
+        <div class="start-actions">
+          <button id="btn-start-game" class="cta" disabled><span>一定会赢的！</span><svg><use href="#chev"/></svg></button>
+          <button id="btn-guide"><svg><use href="#book"/></svg>玩法说明</button>
+          <button type="button" id="btn-leaderboard" commandfor="challenge-ranking" command="show-modal" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#podium"/></svg>排行榜</button>
+        </div>
+      </div>
+      <div id="gojo-quip" role="status" aria-label="五条悟">
+        <svg width="1" height="1" aria-hidden="true"><path/></svg>
+        <span></span>
+      </div>
+      <header class="battle-head">
+        <div class="wave-block"><b id="wave-badge"></b><span id="boss-skill-name"></span></div>
+        <div id="hud-timer-box" class="hidden">
+          <div class="timer-label">缝 合 倒 计 时</div>
+          <b id="timer-value">10.0s</b>
+        </div>
+        <div class="boss-panel">
+          <canvas id="sukuna-avatar" width="120" height="96"></canvas>
+          <div class="boss-info">
+            <div><b>两面宿傩</b><span id="boss-hp-text"></span></div>
+            <div class="hp"><i id="boss-hp-fill"></i></div>
+          </div>
+        </div>
+      </header>
+      <div id="action-controls" class="hidden">
+        <div class="instructions">
+          <p id="commentary-box"><span id="commentator-name"></span><span id="commentator-text"></span></p>
+          <div class="wave-tip"><svg aria-hidden="true"><use href="#book"/></svg><b id="wave-hint"></b></div>
+        </div>
+        <button id="btn-rotate-selected"><svg><use href="#turn"/></svg>旋转<kbd>R</kbd></button>
+        <div id="raid-chain" hidden></div>
+        <button id="btn-revive-now" class="cta"><svg><use href="#bolt"/></svg><span>通电反击</span></button>
+      </div>
+      <section id="round-result-overlay" class="overlay hidden" aria-labelledby="round-result-title">
+        <div class="cover-art"><canvas id="result-fx" aria-hidden="true"></canvas></div>
+        <div class="paper result">
+          <div class="case-top"><b>急诊记录</b><span id="case-no"></span></div>
+          <div class="outcome">
+            <figure><canvas id="round-preview-canvas" width="480" height="640"></canvas><figcaption>术后留影</figcaption></figure>
+            <div class="record">
+              <div id="round-grade-stamp"></div>
+              <h2 id="round-result-title"></h2>
+              <p id="round-result-desc"></p>
+              <dl>
+                <dt>缝合准确度</dt><dd id="stat-accuracy"></dd>
+                <dt>反击伤害</dt><dd id="stat-damage"></dd>
+                <dt>宿傩剩余血量</dt><dd id="stat-boss-hp"></dd>
+              </dl>
+              <p id="stat-fake-warn" class="hidden"></p>
+            </div>
+          </div>
+          <button id="btn-next-wave" class="cta"></button>
+        </div>
+      </section>
+      <section id="ending-overlay" class="overlay hidden" aria-label="最终诊断报告">
+        <div class="ending">
+          <canvas id="certificate-canvas" width="1440" height="900" aria-label="抢救结果诊断书"></canvas>
+          <div class="ending-actions">
+            <button id="btn-download-cert" class="cta"><svg><use href="#save"/></svg>保存诊断书</button>
+            <button type="button" id="btn-follow-ending" class="cta" data-follow-up="ending" disabled><svg aria-hidden="true"><use href="#up-tv"/></svg>关注UP主</button>
+            <button id="btn-restart-game" class="cta">回到主页<svg><use href="#chev"/></svg></button>
+            <button id="btn-into-challenge" class="cta" hidden><svg aria-hidden="true"><use href="#cup"/></svg>挑战模式</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <nav class="tools" aria-label="游戏设置">
+      <button type="button" id="btn-follow-home" class="follow-up" data-follow-up="home" disabled><svg aria-hidden="true"><use href="#up-tv"/></svg>关注UP主</button>
+      <button id="btn-mute" title="静音" aria-label="静音" aria-pressed="false"><svg><use href="#speaker"/></svg></button>
+      <button id="btn-settings" title="设置" aria-label="设置"><svg><use href="#sliders"/></svg><span>设置</span></button>
+    </nav>
+    <dialog id="menu" class="paper" aria-labelledby="menu-title">
+      <div class="case-top"><b id="menu-title">设置</b><button id="close-menu" aria-label="关闭"><svg><use href="#cross"/></svg></button></div>
+      <div id="guide">
+        <ol>
+          <li><b>拖回轮廓</b>在倒计时结束前，把碎片拖回虚线框。角度正确、位置接近时，碎片会自动吸附。</li>
+          <li><b>转正碎片</b>从第二回合起，轻点或右键旋转 90°，也可以选中后按 R。别拼入假零件，红色碎片要先连点两下止血。</li>
+          <li><b>通电反击</b>点击「通电反击」或按空格。时间到会自动通电，拼得越准，反击越强。宿傩血量归零后解锁挑战模式。</li>
+        </ol>
+        <button class="cta" id="btn-guide-close">知道了</button>
+      </div>
+      <div id="settings">
+        <div class="setting"><b>背景音乐 · 雨爱</b><button id="btn-bgm" aria-pressed="true">开启</button></div>
+        <div class="volume-row">
+          <label for="bgm-level">音乐音量</label>
+          <input id="bgm-level" type="range" min="0" max="100" step="1" value="52">
+          <output id="bgm-percent" for="bgm-level">52%</output>
+        </div>
+        <button id="btn-return" hidden>退出本次挑战</button>
+      </div>
+    </dialog>
+    <dialog id="challenge-ranking" aria-labelledby="rank-title" aria-describedby="rank-example">
+      <header class="raid-head">
+        <h2 id="rank-title">排行榜</h2>
+        <span id="rank-example">示例数据</span>
+        <button type="button" id="btn-close-ranking" class="raid-close" commandfor="challenge-ranking" command="close" aria-label="关闭排行榜"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+      </header>
+      <div class="rank-tabs" role="radiogroup" aria-label="选择挑战排行榜">
+        <div data-rank-tier="1">
+          <h3><label><input type="radio" name="rank-tier" value="1" aria-controls="rank-list-1" checked>
+            <span class="raid-rank-bars" aria-hidden="true"><i></i></span>
+            <span class="rank-tab-name">极-新宿决战</span>
+          </label></h3>
+        </div>
+        <div data-rank-tier="2">
+          <h3><label><input type="radio" name="rank-tier" value="2" aria-controls="rank-list-2">
+            <span class="raid-rank-bars" aria-hidden="true"><i></i><i></i></span>
+            <span class="rank-tab-name">超-新宿决战</span>
+          </label></h3>
+        </div>
+        <div data-rank-tier="3">
+          <h3><label><input type="radio" name="rank-tier" value="3" aria-controls="rank-list-3">
+            <span class="raid-rank-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="rank-tab-name">绝-新宿决战</span>
+          </label></h3>
+        </div>
+      </div>
+      <!-- 仅供美术预览。接入时替换三个 data-rank-rows 中的示例行并移除示例标识。 -->
+      <div id="rank-list-1" class="rank-list" tabindex="0" role="region" aria-label="极-新宿决战排行榜">
+        <table>
+          <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">通关用时</th><th scope="col">通关日期</th></tr></thead>
+          <tbody data-rank-rows="1">
+            <tr><td><b>01</b></td><td>无下限摸鱼</td><td>03:35.64</td><td>2026-12-27</td></tr>
+            <tr><td><b>02</b></td><td>绷带打个结</td><td>03:46.36</td><td>2026-12-27</td></tr>
+            <tr><td><b>03</b></td><td>新宿末班车</td><td>03:54.18</td><td>2026-12-26</td></tr>
+            <tr><td><b>04</b></td><td>全糖喜久福</td><td>03:57.10</td><td>2026-12-26</td></tr>
+            <tr><td><b>05</b></td><td>路过的校医</td><td>04:07.83</td><td>2026-12-26</td></tr>
+            <tr><td><b>06</b></td><td>反转术式实习生</td><td>04:15.54</td><td>2026-12-25</td></tr>
+            <tr><td><b>07</b></td><td>蓝色墨点</td><td>04:19.60</td><td>2026-12-25</td></tr>
+            <tr><td><b>08</b></td><td>先拼刘海</td><td>04:26.20</td><td>2026-12-25</td></tr>
+            <tr><td><b>09</b></td><td>薄荷汽水</td><td>04:34.13</td><td>2026-12-24</td></tr>
+            <tr><td><b>10</b></td><td>急救箱里有糖</td><td>04:35.82</td><td>2026-12-24</td></tr>
+            <tr><td><b>11</b></td><td>今天不加班</td><td>04:40.28</td><td>2026-12-24</td></tr>
+            <tr><td><b>12</b></td><td>黑闪练习中</td><td>04:51.17</td><td>2026-12-23</td></tr>
+            <tr><td><b>13</b></td><td>奶油大福</td><td>04:58.51</td><td>2026-12-23</td></tr>
+            <tr><td><b>14</b></td><td>留一块给我</td><td>05:01.37</td><td>2026-12-23</td></tr>
+            <tr><td><b>15</b></td><td>七点下班</td><td>05:17.48</td><td>2026-12-22</td></tr>
+            <tr><td><b>16</b></td><td>断线的风筝</td><td>05:27.65</td><td>2026-12-22</td></tr>
+            <tr><td><b>17</b></td><td>乌龙茶少冰</td><td>05:38.10</td><td>2026-12-21</td></tr>
+            <tr><td><b>18</b></td><td>窗外有雨</td><td>05:45.29</td><td>2026-12-21</td></tr>
+            <tr><td><b>19</b></td><td>折纸白鹤</td><td>05:52.06</td><td>2026-12-20</td></tr>
+            <tr><td><b>20</b></td><td>一针见笑</td><td>05:52.58</td><td>2026-12-20</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="rank-list-2" class="rank-list" tabindex="0" role="region" aria-label="超-新宿决战排行榜">
+        <table>
+          <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">通关用时</th><th scope="col">通关日期</th></tr></thead>
+          <tbody data-rank-rows="2">
+            <tr><td><b>01</b></td><td>拼图急救员</td><td>05:26.08</td><td>2026-12-27</td></tr>
+            <tr><td><b>02</b></td><td>黑闪练习中</td><td>05:30.67</td><td>2026-12-27</td></tr>
+            <tr><td><b>03</b></td><td>今天不加班</td><td>05:46.12</td><td>2026-12-26</td></tr>
+            <tr><td><b>04</b></td><td>无下限摸鱼</td><td>05:51.91</td><td>2026-12-26</td></tr>
+            <tr><td><b>05</b></td><td>先拼刘海</td><td>06:00.58</td><td>2026-12-25</td></tr>
+            <tr><td><b>06</b></td><td>绷带打个结</td><td>06:27.70</td><td>2026-12-25</td></tr>
+            <tr><td><b>07</b></td><td>七点下班</td><td>06:37.60</td><td>2026-12-25</td></tr>
+            <tr><td><b>08</b></td><td>路过的校医</td><td>06:45.28</td><td>2026-12-24</td></tr>
+            <tr><td><b>09</b></td><td>薄荷汽水</td><td>07:03.68</td><td>2026-12-24</td></tr>
+            <tr><td><b>10</b></td><td>窗外有雨</td><td>07:08.40</td><td>2026-12-24</td></tr>
+            <tr><td><b>11</b></td><td>断线的风筝</td><td>07:14.07</td><td>2026-12-23</td></tr>
+            <tr><td><b>12</b></td><td>急救箱里有糖</td><td>07:26.21</td><td>2026-12-23</td></tr>
+            <tr><td><b>13</b></td><td>漏了一针</td><td>07:33.65</td><td>2026-12-22</td></tr>
+            <tr><td><b>14</b></td><td>一针见笑</td><td>07:43.42</td><td>2026-12-22</td></tr>
+            <tr><td><b>15</b></td><td>全糖喜久福</td><td>07:58.64</td><td>2026-12-22</td></tr>
+            <tr><td><b>16</b></td><td>乌龙茶少冰</td><td>08:07.62</td><td>2026-12-21</td></tr>
+            <tr><td><b>17</b></td><td>等风的纸船</td><td>08:16.28</td><td>2026-12-21</td></tr>
+            <tr><td><b>18</b></td><td>折纸白鹤</td><td>08:31.18</td><td>2026-12-20</td></tr>
+            <tr><td><b>19</b></td><td>新宿末班车</td><td>08:37.49</td><td>2026-12-20</td></tr>
+            <tr><td><b>20</b></td><td>第六块拼图</td><td>08:48.94</td><td>2026-12-19</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="rank-list-3" class="rank-list" tabindex="0" role="region" aria-label="绝-新宿决战排行榜">
+        <table>
+          <thead><tr><th scope="col">名次</th><th scope="col">玩家</th><th scope="col">通关用时</th><th scope="col">通关日期</th></tr></thead>
+          <tbody data-rank-rows="3">
+            <tr><td><b>01</b></td><td>先拼刘海</td><td>07:22.33</td><td>2026-12-27</td></tr>
+            <tr><td><b>02</b></td><td>新宿末班车</td><td>07:39.32</td><td>2026-12-27</td></tr>
+            <tr><td><b>03</b></td><td>奶油大福</td><td>08:02.89</td><td>2026-12-26</td></tr>
+            <tr><td><b>04</b></td><td>绷带打个结</td><td>08:21.67</td><td>2026-12-26</td></tr>
+            <tr><td><b>05</b></td><td>第六块拼图</td><td>08:37.98</td><td>2026-12-25</td></tr>
+            <tr><td><b>06</b></td><td>一针见笑</td><td>08:41.36</td><td>2026-12-25</td></tr>
+            <tr><td><b>07</b></td><td>七点下班</td><td>08:46.60</td><td>2026-12-25</td></tr>
+            <tr><td><b>08</b></td><td>全糖喜久福</td><td>08:52.19</td><td>2026-12-24</td></tr>
+            <tr><td><b>09</b></td><td>无下限摸鱼</td><td>09:00.77</td><td>2026-12-24</td></tr>
+            <tr><td><b>10</b></td><td>蓝色墨点</td><td>09:07.37</td><td>2026-12-23</td></tr>
+            <tr><td><b>11</b></td><td>留一块给我</td><td>09:12.91</td><td>2026-12-23</td></tr>
+            <tr><td><b>12</b></td><td>反转术式实习生</td><td>09:20.71</td><td>2026-12-23</td></tr>
+            <tr><td><b>13</b></td><td>窗外有雨</td><td>09:31.05</td><td>2026-12-22</td></tr>
+            <tr><td><b>14</b></td><td>等风的纸船</td><td>09:36.73</td><td>2026-12-22</td></tr>
+            <tr><td><b>15</b></td><td>断线的风筝</td><td>09:39.20</td><td>2026-12-21</td></tr>
+            <tr><td><b>16</b></td><td>黑闪练习中</td><td>09:42.85</td><td>2026-12-21</td></tr>
+            <tr><td><b>17</b></td><td>乌龙茶少冰</td><td>09:50.84</td><td>2026-12-21</td></tr>
+            <tr><td><b>18</b></td><td>路过的校医</td><td>10:02.57</td><td>2026-12-20</td></tr>
+            <tr><td><b>19</b></td><td>薄荷汽水</td><td>10:09.26</td><td>2026-12-20</td></tr>
+            <tr><td><b>20</b></td><td>拼图急救员</td><td>10:29.33</td><td>2026-12-19</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </dialog>
+    <audio id="bgm-audio" src="assets/bgm_yuai.mp3" loop preload="auto"></audio>
+  </div>
+  <script id="toy-sdk-script" src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" async></script>
+  <script src="js/builtin_art.js"></script>
+  <script src="assets/misfits.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/opening.js"></script>
+  <script src="js/melee.js"></script>
+  <script src="js/power-hit.js"></script>
+  <script src="js/sequence.js"></script>
+  <script src="js/motion.js"></script>
+  <script src="js/raid-records.js"></script>
+  <script src="js/toy-bridge.js"></script>
+  <script src="js/challenge-ui.js"></script>
+  <script src="js/shards.js"></script>
+  <script src="js/challenge.js"></script>
+  <script src="js/raid-ink.js"></script>
+  <script src="js/misfits.js"></script>
+  <script src="js/puzzle.js"></script>
+  <script src="js/main.js"></script>
+  <script src="pvp/entry.js"></script>
+</body>
+</html>
