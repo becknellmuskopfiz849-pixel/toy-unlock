@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/exam-proctor-3d/70931858867200-v171915/"><script>window.__TOY_META__={"toy_id":70931858867200,"author_mid":0,"room":false};window.__TOY_SLUG__="exam-proctor-3d";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70931858867200;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/exam-proctor-3d/70931858867200-v171915/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, viewport-fit=cover, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="icon" href="data:,"><title>大学监考官 3D · 查替考 + 潜行抓小抄</title>
+  <link rel="stylesheet" href="./css/style.css" />
+<style>
+#exam-request:not([hidden]){display:block;position:fixed;z-index:48;top:max(95px,env(safe-area-inset-top));left:12px;width:min(365px,94vw);background:#142e37f5;border:1px solid #8ab9ad;border-radius:12px;padding:10px;color:white;font-size:14px;box-sizing:border-box}
+#ask-time{float:right;color:#ffda84}#exam-request div{display:flex;gap:5px;margin-top:8px}
+#exam-request button,#res-review button{flex:1;background:#296c63;color:white;border:1px solid #82cdbc;border-radius:8px;min-height:44px;padding:5px 8px;cursor:pointer;font-size:14px}
+#res-review img{display:block;width:min(100%,384px);margin:8px auto;border-radius:8px}
+#res-review p{margin:7px 0}
+@media(max-height:500px){#exam-request:not([hidden]){top:48px;width:min(335px,49vw);font-size:12px}}
+</style><link rel="stylesheet" href="./css/patrol.css"><link rel="stylesheet" href="./css/moments.css"><link rel="stylesheet" href="./css/season.css"><style>
+/* Keep the WebGL surface out of the controls' stacking context in iOS web views. */
+#app{position:relative;isolation:isolate;overflow:hidden}
+#app #canvas-container,#game-ui{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden}
+#app #canvas-container{z-index:0}
+#canvas-container canvas{display:block;touch-action:none}
+#game-ui{z-index:11;pointer-events:none}
+#game-ui>*{pointer-events:auto}
+#game-ui>:is(#crosshair,#hud,#ticker-bar,#story-cue,#ask-pin,#toast-box,#impact-fx,#admission-summary,#rotate-note){pointer-events:none}
+#app #game-ui>*{position:absolute!important}
+#app #game-ui #security-targets{top:0;pointer-events:auto}
+#app #game-ui #hud{z-index:27}
+#app #game-ui #security-targets>*{position:absolute;pointer-events:auto}
+#game-ui #mobile-controls{pointer-events:none}
+#game-ui #mobile-controls>*{pointer-events:auto}
+#game-ui #hud button{pointer-events:auto}
+</style><style>#app button.guided{outline:3px solid #ffe264;outline-offset:1px;box-shadow:0 0 12px #ffe26499}</style><style>
+#app #search-choices:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:5px}
+#app #search-choices button{background:#194b52;color:#fff;border:1px solid #62b5ac;font-weight:bold;border-radius:8px;min-height:38px;cursor:pointer}
+#app #search-choices button:last-child{grid-column:1/-1;background:#273447;border-color:#61778d}
+#app #action-prompt.searching :is(.prompt-btns,#prompt-hint,#inspection-detail){display:none!important}
+#app #action-prompt.searching #prompt-target{display:block!important;color:#ffe68e}
+#app #action-prompt.searchable #btn-inspect{background:#88551d;color:#fff4c9}
+#app.patrolling.small-play #action-prompt.searching{max-height:calc(100% - 68px)!important;width:min(225px,53%)}
+</style><style>
+#app #hud-timer.final-seconds{background:#832e26;color:#fff1bf;box-shadow:inset 0 0 0 1px #ffc18a}
+#app #highlight{margin-top:12px;background:#142c32;border:1px solid #567977;border-radius:14px;padding:10px;display:grid;grid-template-columns:42% 1fr;align-items:center;gap:12px;text-align:left;color:white}
+#highlight img{width:100%;border-radius:9px}
+#highlight strong{color:#ffdb87;font-size:15px}
+#highlight p{font-size:13px;line-height:1.4;margin:5px 0}
+#highlight button{min-height:40px;padding:6px 12px;background:#285951;border:1px solid #78ad99;color:white;border-radius:9px;cursor:pointer}
+#app .narrow #highlight{grid-template-columns:1fr}
+</style><style>
+#game-ui #student-caption{pointer-events:none;bottom:19%;left:50%;transform:translateX(-50%);z-index:23;background:#102322de;color:#fff7dc;border-radius:10px;padding:5px 10px;font-size:clamp(12px,1.9vw,16px);width:max-content;max-width:54%;text-align:center}
+.voice-options{display:flex;justify-content:center;gap:14px;font-size:14px;color:inherit}
+.voice-options label{padding:8px 0;cursor:pointer}
+</style><style>
+#app #screen-title #open-credits{background:transparent;border:none;text-decoration:underline;padding:6px;cursor:pointer}
+#sound-credits{width:min(550px,90vw);max-height:80vh;background:#fff9ea;color:#173a36;padding:16px 20px;border:0;border-radius:14px;line-height:1.65;text-align:left;overflow-wrap:anywhere;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;user-select:text;font-size:15px}
+#sound-credits::backdrop{background:#082620bb}
+#sound-credits header{display:flex;align-items:center;justify-content:space-between;position:sticky;top:-16px;background:#fff9ea;padding:8px 0}
+#sound-credits button{color:white;background:#17665e;padding:9px 18px;border:0;border-radius:9px;cursor:pointer}
+</style><link rel="stylesheet" href="./css/cover.css"><style>
+#app #screen-title .cover35 .rotate-play{min-height:30px;white-space:nowrap;touch-action:manipulation}
+#app #screen-pause .rotate-play{min-height:36px;touch-action:manipulation}
+#app #screen-pause h2 + .pause-btns{clear:both;display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#app #screen-pause h2 + .pause-btns button{font-size:14px;padding:9px 12px;flex:1 0 auto}
+</style><link rel="stylesheet" href="./css/endless.css"><script defer src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script><link rel="preload" href="./assets/audio/local.js" as="script"><link rel="preload" href="./js/audio.js" as="script"><style>#app .brand-line #title-sound[aria-pressed="false"]{outline:2px solid #fff2b1;background:#ffcf49;color:#0b2925;font-weight:800}</style><style>#app #game-ui.door-shot > * {visibility:hidden!important}</style><style>#app .tip51[hidden]{display:none!important}#app .tip51:not(nav button){background:#12554f;color:white;border:0;padding:6px 12px;border-radius:12px}#app #screen-title nav button{padding:5px 7px;font-size:clamp(11px,1.6vw,15px);white-space:nowrap}#app.tall-play .college{font-size:0!important}#app.tall-play .college small{display:none}#app.tall-play #screen-title nav{gap:4px}</style><style>#app #toast-box{z-index:99999!important}</style><style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app">
+
+    <!-- Three.js 3D 渲染画布容器 -->
+    <div id="canvas-container"></div>
+    <style>
+      #app #game-ui #student-caption:not([hidden]){display:flex;align-items:center;gap:9px;padding:6px 13px 6px 6px;line-height:1.4;letter-spacing:.02em;text-align:left;border:1px solid #fff8e23d;box-shadow:0 4px 14px #0003;background:#0c302eeb;font-weight:bold;max-width:min(490px,66%);bottom:14%}
+      #student-caption b{flex:none;padding:3px 7px;background:#9ee7cf;color:#153b37;border-radius:5px;font-size:.9em}
+      #student-caption.teacher-line b{background:#ffce71;color:#4d3015}
+      #app.small-play #game-ui #student-caption:not([hidden]){bottom:8%;max-width:48%;font-size:12px;gap:5px}
+      #app.small-play:has(#action-prompt:not(.hidden)) #game-ui #student-caption:not([hidden]){bottom:auto;top:36%;left:32%;max-width:55%}
+      #app.tall-play #game-ui #student-caption:not([hidden]),#app.tall-play:has(#action-prompt:not(.hidden)) #game-ui #student-caption:not([hidden]){left:50%;top:auto;bottom:39%;max-width:93%}
+      #app #game-ui #student-caption.gate-line:not([hidden]){top:13%;bottom:auto;left:24%;max-width:44%}
+      #app.tall-play #game-ui #student-caption.gate-line:not([hidden]){top:11%;left:50%;max-width:90%}
+      @media (orientation:landscape) and (max-height:600px){
+        #app:not(.small-play):has(#action-prompt:not(.hidden)) #game-ui #student-caption:not([hidden]){left:32%;max-width:54%}
+      }
+      @media (orientation:landscape) and (min-height:601px){
+        #app:not(.tall-play):has(#action-prompt:not(.hidden)) #game-ui #student-caption:not([hidden]){left:max(12px,calc(25% - 115px));top:auto;bottom:30%;max-width:calc(50% - 256px);gap:6px;flex-wrap:wrap}
+        #app:not(.small-play):has(#action-prompt:not(.hidden)) #game-ui #student-caption:not([hidden]){bottom:12%}
+      }
+      #student-caption[data-side="left"] b::before{content:"◀ "}
+      #student-caption[data-side="right"] b::after{content:" ▶"}
+    </style>
+    <div id="game-ui">
+<section class="sprint-screen" id="sprint-end" role="dialog" aria-label="无尽挑战结算" hidden>
+ <div class="sprint-card"><h2 id="sprint-title"></h2>
+ <div>本局抓获 <b id="sprint-count"></b> 次</div>
+ <p id="sprint-summary"></p><p id="sprint-best"></p><p id="sprint-sync"></p>
+ <button class="tip51" hidden>支持作者</button><div class="sprint-actions"><button id="sprint-exit">回首页</button><button id="sprint-view" class="primary41">排行榜</button><button id="sprint-replay">再挑战</button></div>
+ </div>
+</section>
+<section class="sprint-screen" id="sprint-board" hidden role="dialog" aria-label="无尽排行榜">
+ <div class="sprint-card"><h2>无尽挑战 · 单局抓获榜</h2>
+ <div class="sprint-actions"><button data-period="week">本周榜</button><button data-period="all">总榜</button><button id="sprint-close">返回 ×</button></div>
+ <p id="sprint-me"></p><div id="sprint-rows"></div></div>
+</section><div id="student-caption" role="status" aria-live="polite" hidden></div>
+    <div id="rotate-note" role="status" hidden></div>
+
+    <!-- 第一人称准星 -->
+    <div id="crosshair" class="crosshair hidden">
+      <div class="crosshair-dot"></div>
+      <div id="crosshair-label" class="crosshair-label hidden"></div>
+    </div>
+
+    <!-- 顶部监考 HUD -->
+    <header id="hud" class="hud hidden">
+      <div class="hud-group">
+        <div class="hud-pill level-pill" id="hud-level">第1关 · 高数期末考</div>
+        <div class="hud-pill timer" id="hud-timer">🪪 门口核验中</div>
+        <div class="hud-pill lives" id="hud-lives">威信：❤️❤️❤️</div>
+        <div class="hud-pill caught" id="hud-caught">抓获：0</div>
+        <div class="hud-pill score" id="hud-score">得分：0</div>
+      </div>
+      <div class="hud-group">
+        <div class="hud-pill stealth-pill hidden" id="hud-stealth">👟 正常脚步</div>
+        <button id="btn-sound" class="hud-btn" title="音效开关">🔊</button>
+        <button id="btn-pause" class="hud-btn" title="暂停/操控说明">❓</button>
+        <button id="btn-records" class="hud-btn" title="按 N 暂停查看安检记录" aria-label="暂停查看安检记录" aria-keyshortcuts="N">📋</button>
+      </div>
+    </header>
+
+    <!-- 考场广播字幕条 -->
+    <div id="pa-banner" class="pa-banner hidden" role="status" aria-live="polite">
+      <span class="pa-icon">📢 考场广播</span>
+      <span id="pa-banner-text"></span>
+      <button id="pa-expand" class="pa-control" type="button" aria-expanded="false" aria-controls="pa-banner-text">展开</button>
+      <button id="pa-close" class="pa-control" type="button" aria-label="关闭广播字幕，保留声音">×</button>
+    </div>
+
+    <!-- 实时考场播报条 -->
+    <div id="ticker-bar" class="ticker-bar hidden">
+      <span id="ticker-text">沿着过道巡场！按住 [Shift] 踮脚轻步走，从背后绕过去防惊动作弊考生！</span>
+    </div>
+    <div id="admission-summary" class="admission-summary hidden" role="status"></div>
+
+    <!-- 靠近考生时的交互操作栏 -->
+    <div id="action-prompt" class="action-prompt hidden">
+      <div class="prompt-target" id="prompt-target">待观察</div>
+      <div class="prompt-hint" id="prompt-hint">低头观察他桌上的动作……</div>
+      <div id="inspection-detail" class="inspection-detail hidden" role="status"></div>
+      <div id="search-choices" hidden>
+        <button data-place="drawer">1 桌肚</button><button data-place="sleeve">2 袖口</button>
+        <button data-place="case">3 文具盒</button><button data-place="seat">4 起立查座</button>
+        <button data-place="cancel">暂不搜查 · 继续观察</button>
+      </div>
+      <div class="prompt-btns">
+        <button id="btn-inspect" class="btn-inspect">🔎 [F] 查看手部与桌面</button>
+        <button id="btn-bust" class="btn-bust">🚨 [E] 当场按住！抓现行！</button>
+        <button id="btn-warn" class="btn-warn">👀 [Q] 轻咳威慑</button>
+      </div>
+    </div>
+    <div id="story-cue" class="story-cue hidden" role="status"><strong id="story-cue-title"></strong><p id="story-cue-text"></p></div>
+    <section id="exam-stage" class="exam-stage hidden" aria-label="考试流程">
+      <h2 id="exam-stage-title">老师正在发卷</h2><p id="exam-stage-text" role="status"></p>
+      <div class="exam-flow-progress"><span id="exam-stage-progress"></span></div>
+      <div class="exam-flow-buttons"><button id="btn-skip-distribution">跳过发卷动画</button><button id="btn-exam-start" class="hidden">试卷已发齐 · 开始答题</button><button id="btn-collect-papers" class="hidden">宣布考试结束 · 收卷</button></div>
+    </section>
+    <section id="discipline-panel" class="discipline-panel hidden" aria-label="违纪处置">
+      <div id="case-strip"><strong id="moment-label"></strong><b id="case-stamp"></b></div>
+      <div id="case-file">
+        <figure id="evidence-photo"><img id="case-image" alt="检查时拍下的现场证据"><figcaption><span id="case-frame"></span><span id="case-time"></span></figcaption></figure>
+        <div class="case-copy"><div class="discipline-heading"><strong id="discipline-student"></strong><small id="case-seat"></small></div><p id="discipline-evidence"></p></div>
+      </div>
+      <blockquote id="discipline-quote"></blockquote><span id="discipline-reaction"></span>
+      <div class="discipline-choices"><button id="btn-discipline-warn">心软一次 · 警告后继续答题</button><button id="btn-discipline-zero">拒绝诱惑 · 记零分收卷离场</button></div>
+      <small id="discipline-consequence">每人只允许一次警告，再犯不能再次宽限。</small>
+    </section>
+
+    <!-- 移动端虚拟摇杆 + 轻步开关 -->
+    <div id="mobile-controls" class="mobile-controls hidden">
+      <div id="joy-base" class="joy-base">
+        <div id="joy-stick" class="joy-stick"></div>
+      </div>
+      <button id="btn-mobile-stealth" class="btn-mobile-stealth">🥷 切换轻步</button>
+      <div class="touch-hint">右侧滑屏 360° 转视角</div>
+    </div>
+
+    <!-- 抓捕冲击特效层 -->
+    <div id="run-stamp" hidden role="status" aria-live="polite"><b></b><div><strong></strong><small></small></div></div>
+    <div id="impact-fx" class="impact-fx hidden">
+      <div id="impact-stamp" class="impact-stamp">人赃并获！</div>
+    </div>
+
+    <div id="security-targets" class="security-targets hidden" aria-label="考生安检区域"></div>
+    <section id="security-panel" class="security-panel hidden" aria-label="入场安检工作台">
+      <div class="security-heading"><span>入场安检</span><strong id="security-side">正面</strong></div>
+      <div class="security-rule">电子设备先暂存，钥匙、日用品不能当成作弊证据。</div>
+      <div id="security-statement" class="security-statement hidden"></div>
+      <p id="security-status" role="status" aria-live="polite">等考生站稳，移动检测棒检查标记区域。</p>
+      <div class="security-meter"><span id="security-meter-fill"></span></div>
+      <div id="security-coverage" class="security-coverage">正面 0/3 · 背面 0/3</div>
+      <div id="security-item" class="security-item hidden">
+        <div class="security-item-head"><span id="security-item-icon"></span><div><strong id="security-item-name"></strong><small id="security-item-detail"></small></div></div>
+        <p id="security-item-quote"></p>
+        <div class="security-item-actions"><button id="btn-security-store">电子设备 · 暂存</button><button id="btn-security-return">普通物品 · 归还</button></div>
+      </div>
+      <div class="security-buttons">
+        <button id="btn-chain" type="button">连扫本面</button><button id="btn-security-turn" disabled>请转身 · 检查背面</button>
+        <button id="btn-security-bag" class="hidden">查看随身包</button>
+        <button id="btn-security-next" class="hidden">安检完成 · 核验准考证</button>
+      </div>
+      <small class="security-help">拖动检测棒或点选标记。连扫遇到报警会停下，点红色标记取物。</small>
+    </section>
+
+    <!-- 安检后核验准考证与本人 -->
+    <section id="gate-check-panel" class="gate-check-panel hidden">
+      <div class="gate-header">
+        <span class="gate-badge">阶段 1/2 · 考场门口核验</span>
+        <span id="gate-progress" class="gate-progress">待核验考生：1 / 4</span>
+      </div>
+      <div class="gate-exam-info" id="gate-exam-info">
+        本场信息：<strong>《高等数学（上）》期末考</strong> · 考场：<strong>A302 教室</strong>
+      </div>
+      <div class="scanner-workspace" id="scanner-workspace">
+        <div class="scanner-status" id="scanner-status" role="status" aria-live="polite">等待考生递交准考证</div>
+        <div class="scanner-transfer">
+          <button class="scan-ticket" id="scan-ticket" aria-label="将准考证放入扫描器">青云大学<br><strong>考试准考证</strong><small>拖到右侧，或点击扫描</small></button>
+          <button class="scanner-dock" id="scanner-dock" aria-label="扫描准考证"><span>证件读取区</span><i class="scanner-beam"></i><small id="scanner-progress">等待放证</small></button>
+        </div>
+        <button id="btn-scan" class="scan-primary">读取台面上的准考证</button>
+      </div>
+      <div class="id-card hidden" id="scanned-card">
+        <div class="id-card-top" id="id-card-top">青云大学 · 期末考试准考证</div>
+        <div class="id-card-body">
+          <div id="id-photo-box" class="id-photo-box"></div>
+          <div class="id-fields">
+            <div><span>姓名：</span><strong id="id-name">待读取</strong></div>
+            <div><span>学号：</span><strong id="id-num">待读取</strong></div>
+            <div><span>科目：</span><strong id="id-subject">待读取</strong></div>
+            <div><span>考场：</span><strong id="id-room">待读取</strong></div>
+            <div><span>外貌特征：</span><strong id="id-trait">待读取</strong></div>
+          </div>
+        </div>
+        <div class="id-speech" id="id-speech">待读取</div>
+      </div>
+      <button id="btn-compare" class="compare-button hidden">请抬头 · 对照证件与本人</button>
+      <div class="gate-hint" id="gate-hint">先读取证件，再核对本人。扫描器只读取信息，判断由你完成。</div>
+      <div class="gate-actions">
+        <button id="btn-gate-pass" class="btn-gate-pass">✅ 核验无误 · 放行入座</button>
+        <button id="btn-gate-reject-fake" class="btn-gate-reject">🚫 抓替考！（非本人）</button>
+        <button id="btn-gate-reject-room" class="btn-gate-warn">⚠️ 拦下！（科目/考场不对）</button>
+      </div>
+    </section>
+
+    <!-- 1. 封面页（多关卡 + 监考人格选择） -->
+    <section id="screen-title" class="overlay-screen">
+  <div class="cover35">
+    <header><div class="college"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="24" cy="24" r="22"/><path d="M9 21l15-9 15 9H9m5 3v9m7-9v9m6-9v9m7-9v9m-24 2h28"/></svg>青云大学 <small>期末考试周</small></div>
+    <nav><button id="quality51">高清</button><button class="tip51" hidden>支持</button><button id="title-sound" aria-pressed="false" disabled>加载声音</button><button id="btn-honors">我的图鉴</button></nav></header>
+    <button type="button" id="marked" aria-label="抓住偷看手机的考生" hidden><svg viewBox="0 0 144 90" fill="none" stroke="#fe4133" stroke-width="5" stroke-linecap="round"><path d="M105 10C43-1-12 41 14 68S150 73 133 31C122 3 51 9 22 35" /></svg><span>当场抓获</span></button>
+    <div id="alibi" hidden>老师，我就看眼时间！</div>
+    <div class="mast35"><h1>大学<span>监考官<svg viewBox="0 0 320 36" preserveAspectRatio="none"><path d="M3 26Q120 -5 317 8Q170 9 18 35L46 25Z" fill="#ffcf48"/></svg></span></h1><em>3D</em></div>
+    <div class="desk35">
+      <div id="mode-nav" aria-label="玩法选择"><button data-mode="patrol">直接巡场</button><button data-mode="full">完整监考</button><button data-mode="gate">安检挑战</button><button id="sprint-mode" aria-pressed="false">无尽</button></div>
+<div id="sprint-info"><div>抓对加时 · 误判扣心<br><span id="sprint-record"></span></div><button id="sprint-ranks">排行榜 ›</button></div>
+      <button id="plan35" aria-expanded="false"><span>监考安排</span><strong></strong><i>›</i></button>
+      <button id="btn-start" disabled>进入考场</button>
+      <div class="foot35"><button type="button" class="rotate-play">横屏游玩</button><span id="model-status">正在布置考场…</span><button type="button" id="open-credits" aria-haspopup="dialog">声音素材署名</button></div>
+    </div>
+    <div id="sheet35" hidden><div class="paper35" role="dialog" aria-label="监考安排">
+      <div class="paperhead">青云大学 · 监考安排<button id="close35" aria-label="关闭">×</button></div>
+      <p id="mode-tip"></p>
+<label id="replay-opening" hidden style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;font-weight:bold;min-height:30px;cursor:pointer"><input type="checkbox" id="opening-check" style="width:18px;height:18px">本局重玩「藏手机」开场</label>
+<label id="marathon-option" hidden style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:bold;font-size:13px;min-height:30px;cursor:pointer"><input type="checkbox" id="marathon" style="width:18px;height:18px">无尽挑战 · 抓对加时</label>
+<label id="daily-option" hidden style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:bold;font-size:13px;min-height:30px;cursor:pointer"><input type="checkbox" id="daily" style="width:18px;height:18px">每日挑战 · 1 人过关，挑战全抓</label>
+<div class="selector-section">
+  <div class="selector-label">选择考场</div>
+  <div class="option-grid" id="level-selector">
+    <button class="opt-card active" data-level="0"><strong>高数期末</strong><span></span></button>
+    <button class="opt-card" data-level="1"><strong>英语六级</strong><span></span></button>
+    <button class="opt-card" data-level="2"><strong>考研模拟</strong><span></span></button>
+  </div>
+</div>
+<div class="selector-section" id="persona-block">
+  <div class="selector-label">监考风格</div>
+  <div class="option-grid" id="persona-selector">
+    <button class="opt-card active" data-persona="stealth"><strong>幽灵猫步</strong><span>脚步更轻</span></button>
+    <button class="opt-card" data-persona="strict"><strong>铁面鹰眼</strong><span>抓捕加分 20%</span></button>
+    <button class="opt-card" data-persona="chill"><strong>佛系稳健</strong><span>多一颗爱心</span></button>
+  </div>
+</div>
+<div class="controls-box">WASD 移动 · Shift 轻步 · R 回头 · F 查看 · E 抓现行</div>
+
+      <button id="done35">确认安排</button>
+    </div></div>
+  </div>
+</section>
+
+    <!-- 2. 暂停页 -->
+    <section id="screen-pause" class="overlay-screen hidden">
+      <div class="pause-card">
+        <button type="button" class="rotate-play">横屏游玩</button><h2>⏸ 监考暂停</h2>
+        <p>多数考生会认真答题。先观察手和桌面，不能只凭紧张或抬头就处罚。近处脚步会引起注意；<code>Shift</code> 轻步减少声音，仍要留意学生视线。</p>
+        <div class="voice-options"><label><input type="checkbox" id="voice-enabled" checked> 师生对白</label><label><input type="checkbox" id="voice-captions" checked> 对白字幕</label></div><div class="pause-tips"><div>走到前后门旁按 G 或点开门，走廊也会计时。远离门时按 G 假装离场，最多观察 6 秒，每场两次。看到黄色「突击」时再按 G 或点按钮返回，趁对方没收手，靠近查看物证。自动返回没有额外取证时间。H 在讲台旁叫醒搭班老师，协助 18 秒。R 快速回头。C 在讲台坐下或起身。Q 在近处敲桌、远处轻咳。手机直接点按钮。</div><div>举手时按 1 或 2，手机直接点选。漏抓一次扣 50 分。完整考试依次处理 1、3、4 名不同考生并收卷。正式警告、记零分均有效。快速巡场至少处理一人并收卷。每日挑战共 5 人，全部查获可获得专属评语。连续查获不同考生可连击，误判、漏抓或收红包会中断。轻咳不算正式警告。留意收手方向，靠近按 F 搜查，按 1 至 4 选位置，按 Q 取消。每次只有一次机会，搜错扣一点威信。</div><div class="sprint-rules">无尽挑战 · 瞄准可见证据，按 E 或点抓现行。每次抓获加 6 / 4 / 3 / 2 秒，误判扣 1 心和 5 秒。传纸条只计一次，继续考试的学生可以再犯。时间或威信耗尽结算。</div>
+          <div>🚨 <strong>先看证据</strong>：公式瓶标、橡皮里的纸条、持续偷看邻座、两人传答案、设备显示或接收答案、鞋底和袖口的字条、打喷嚏后反复向同桌亮出答案。短暂看老师不算作弊。</div>
+          <div>😅 <strong>4种无辜假动作</strong>：纯透明无标水瓶喝水、弯腰捡2B铅笔、熬夜打瞌睡、抬头盯吊扇想题</div>
+        </div>
+        <div class="pause-btns">
+          <button id="pause-audio" class="btn-secondary" type="button">开启声音</button><button id="btn-resume" class="btn-primary">继续游戏</button>
+          <button id="btn-restart-from-pause" class="btn-secondary">返回封面换关</button>
+        </div>
+        <div class="camera-settings"><label for="look-sensitivity">镜头灵敏度 <output id="look-sensitivity-value">70%</output></label><input id="look-sensitivity" type="range" min="35" max="140" value="70" /><label><input id="invert-look-y" type="checkbox" /> 反转上下视角</label><label><input id="camera-bob" type="checkbox" /> 行走镜头起伏</label></div>
+        <div id="case-notes" class="case-notes"></div>
+      </div>
+    </section>
+
+    <!-- 3. 结算与监考考核证书 -->
+    <section id="screen-result" class="overlay-screen hidden">
+      <div class="result-card">
+        <h2 id="res-title"></h2>
+<div id="result-main">
+  <canvas id="cert-canvas" hidden></canvas><img id="cert-img" alt="监考报告">
+  <div id="result-summary"><div id="res-stats" class="res-stats"></div><div id="career"></div>
+  <button class="tip51" hidden>支持作者</button><div class="result-btns">
+    <button id="btn-next-level" class="btn-primary">挑战下一关</button>
+    <button id="btn-save-cert" class="btn-secondary">保存 / 分享鉴定报告</button>
+    <button id="btn-replay" class="btn-primary">再来一场</button>
+    <button id="btn-back-title" class="btn-secondary">换个模式</button>
+  </div></div>
+</div>
+<article id="highlight" hidden></article>
+<details id="breakdown"><summary>查看本场复盘和物证</summary><div id="res-review" class="case-note"></div><div id="res-stories" class="case-notes"></div><div id="res-evidence" class="res-evidence"></div></details>
+</div></section>
+<section id="hall" class="overlay-screen hidden" role="dialog" aria-label="监考图鉴"><article><button id="close-hall">返回</button><h2>我的监考图鉴</h2><p id="hall-grade"></p><div id="honors-list"></div></article></section>
+
+
+  <aside id="exam-request" hidden><span id="ask-time"></span><strong id="ask-text"></strong><div><button id="ask-a"></button><button id="ask-b"></button></div></aside>
+    <div id="ask-pin" hidden role="status"></div>
+    <div id="toast-box" class="toast-box"></div>
+    </div>
+  </div>
+
+
+  <script src="./assets/audio/local.js"></script><script src="./assets/audio/events.js"></script><script src="./js/audio.js"></script>
+  <script src="./js/viewport.js"></script><script src="./lib/inflate.js"></script><script src="./lib/three.min.js"></script>
+  <script src="./lib/GLTFLoader.js"></script>
+  <script src="./lib/SkeletonUtils.js"></script>
+  
+  <script src="./assets/audio/students.js"></script><script src="./assets/audio/dialogues.js"></script><script src="./js/face.js"></script><script src="./assets/audio/voice39.js"></script><script src="./js/voices.js"></script>
+  <script src="./js/item-catalog.js"></script>
+  <script src="./js/security.js"></script>
+  <script src="./js/run-generator.js"></script>
+  <script src="./js/moments.js"></script><script src="./js/exam-flow.js"></script>
+  <script src="./js/student-behavior.js"></script>
+  <script src="./js/campus.js"></script>
+  <script src="./js/room.js"></script><script src="./js/tricks.js"></script><script src="./js/office.js"></script><script src="./js/hallway.js"></script><script src="./js/endless.js"></script><script src="./js/v2-features.js"></script><script src="./js/game3d.js"></script>
+
+<dialog id="sound-credits" aria-labelledby="sound-title"><header><strong id="sound-title">声音素材署名</strong><button type="button" id="close-credits">关闭</button></header>
+
+<p>“Sneaky Snitch” — Kevin MacLeod (incompetech.com)。Licensed under Creative Commons: By Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/)。</p>
+<p>作品编号 USUAN1100772。游戏使用裁剪、淡入淡出、响度调整及重新编码后的片段作为游戏背景音乐；作者未参与或认可本游戏。</p>
+<p>“School Bell” — civvy，Freesound #620392，CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)。使用公开的高质量预览文件，经过截短、淡出、单声道转换及响度调整。</p>
+<p>新增师生对白、喷嚏、惊呼、笑声、叹气和写字声由 OpenAI Sound 生成，经过分句、调音及压缩后在本地播放。保留了原版部分考生录音。</p>
+<p>其余合成音效与环境声由游戏代码生成。中文广播目前使用设备系统语音，没有使用网上的考试广播录音。</p>
+</dialog>
+<script>
+const soundCredits=document.getElementById('sound-credits');
+document.getElementById('open-credits').addEventListener('click',()=>{soundCredits.showModal();soundCredits.scrollTop=0});
+document.getElementById('close-credits').addEventListener('click',()=>soundCredits.close());
+</script></body>
+</html>
