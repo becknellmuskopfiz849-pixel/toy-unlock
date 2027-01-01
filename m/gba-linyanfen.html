@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/gba-linyanfen/49190734402560-v160841/"><script>window.__TOY_META__={"toy_id":49190734402560,"author_mid":0,"room":false};window.__TOY_SLUG__="gba-linyanfen";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=49190734402560;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/gba-linyanfen/49190734402560-v160841/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111719">
+  <meta name="description" content="掌上冒险游戏厅，包含大富翁EX、梦幻模拟战2、棋乐双全等14款游戏，每款游戏独立保存进度。">
+  <title>GBA 游戏厅</title><script async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script><script src="./hall-navigation.js"></script>
+  <link rel="icon" href="./assets/soul.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css?v=four-games-three-columns-20261101">
+<style>.soul-entry{min-width:0}.soul-entry .cover-card{height:auto}.room-entry{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:16px 18px;margin-top:10px;border:1px solid #688d79;border-radius:12px;background:#20372f;color:#d8efcb;text-decoration:none;font-size:14px}.room-scope{flex-basis:100%;font-size:11px;line-height:1.6;color:#c3d6c9}.room-entry{flex-wrap:wrap}.room-entry:hover{background:#2b473b}.room-entry:focus-visible{outline:3px solid #e9d99e}.guide-entry{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;padding:16px 18px;margin-top:10px;border:1px solid #85734d;border-radius:12px;background:#302d22;color:#e9d99e;text-decoration:none;font-size:14px}.guide-entry small{flex-basis:100%;font-size:11px;line-height:1.6;color:#c8c0a9}.guide-entry:hover{background:#403a28}.guide-entry:focus-visible{outline:3px solid #e9d99e;outline-offset:3px}</style><style>.tales-guide-open{width:100%;font-family:inherit;text-align:left;cursor:pointer}.tales-guide{box-sizing:border-box;width:min(680px,calc(100% - 28px));max-height:85vh;max-height:85dvh;padding:0;border:1px solid #85734d;border-radius:18px;background:#182221;color:#e2e8df;box-shadow:0 24px 80px #0009;user-select:text}.tales-guide::backdrop{background:#070c0bd9}.tales-guide-head{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;background:#20302a;border-bottom:1px solid #65583e}.tales-guide h2{margin:0;font-size:21px}.tales-guide-close{flex-shrink:0;border:1px solid #85734d;border-radius:8px;padding:8px 13px;background:#302d22;color:#e9d99e;font:inherit;cursor:pointer}.tales-guide button:focus-visible{outline:3px solid #e9d99e;outline-offset:3px}.tales-guide-body{padding:4px 24px 24px;line-height:1.85;font-size:15px}.tales-guide-body li{margin:9px 0;padding-left:4px}.tales-guide-body ol{padding-left:25px}.tales-guide-tip{padding:12px 15px;background:#293b30;border-radius:10px;color:#e9d99e}@media(max-width:480px){.tales-guide-head{padding:16px}.tales-guide h2{font-size:18px}.tales-guide-body{padding:0 16px 18px;font-size:14px}}</style><style>.alucard-entry{min-width:0}.alucard-entry .cover-card{height:auto}.special-names{margin-top:10px;padding:16px 18px;border:1px solid #65583e;border-radius:12px;background:#1c2323;line-height:1.8;font-size:12px;color:#c6cfca;user-select:text}.special-names strong{color:#ead4aa}@media(max-width:480px){.special-names{padding:8px 6px;font-size:10px}}</style><style>.author-link{color:#ead4aa;text-decoration:underline;text-underline-offset:3px}.author-link:hover{color:#fff}.author-link:focus-visible{outline:2px solid #ead4aa;outline-offset:4px}</style><style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body class="catalog-page">
+  <header class="topbar">
+    <a class="brand" href="./index.html"><img src="./assets/soul.svg" alt="" width="30" height="30"><span>GBA <b>游戏厅</b></span></a>
+    <span class="edition">GAME BOY ADVANCE <span>网页即玩</span></span>
+  </header>
+  <main>
+    <section class="catalog-intro" aria-labelledby="catalog-title">
+      <div><p class="eyebrow">SELECT YOUR ADVENTURE</p><h1 id="catalog-title">好游戏，<span>再玩一遍。</span></h1><p>熟悉的像素世界，随时开启的冒险。选择一款游戏，即刻出发。</p></div>
+      <div class="catalog-count"><strong>14</strong><span>GAMES / 可玩游戏</span></div>
+    </section>
+    <section class="game-library" aria-labelledby="library-title">
+      <div class="library-toolbar"><h2 id="library-title">游戏库 <span>GAME LIBRARY</span></h2><span class="library-filter">全部游戏 <b>14</b></span></div>
+      <div class="cover-grid">
+<article class="soul-entry"><a class="cover-card" href="https://www.bilibili.com/toy/shining-soul-2-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="soul" aria-label="进入游戏：光明之魂2 Hack">
+          <div class="cover-art"><img src="./assets/soul-cover.webp" alt="光明之魂2海边群像封面" width="1448" height="1086"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">ACTION RPG · 中文</p><h3>光明之魂 II</h3><p class="cover-description">Hack 4.9 · 重返光明的世界</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a><a class="guide-entry" href="./soul-guide.html"><span>改版说明 · 最终版 4.9</span><span>详细阅读 →</span><small>功能介绍、装备调整与专属掉落图</small></a><a class="room-entry" href="https://www.bilibili.com/toy/shining-soul-2-linyanfen/link/index.html" target="_blank" rel="noopener"><span>光明之魂2 · 2–4人联机</span><span>创建／加入房间 →</span><small class="room-scope">此入口支持光明之魂2；棋乐双全请使用对应卡片的联机入口。</small></a></article>
+<article class="soul-entry"><a class="cover-card" href="https://www.bilibili.com/toy/tales-of-phantasia-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="tales" aria-label="进入游戏：幻想传说 改版加补译">
+          <div class="cover-art"><img src="./assets/tales-cover.webp" alt="幻想传说海边群像封面" width="1448" height="1086"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">RPG · 中文</p><h3>幻想传说</h3><p class="cover-description">改版 + 补译 · 跨越时空的冒险</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a><button type="button" class="guide-entry tales-guide-open" aria-haspopup="dialog" aria-controls="tales-guide"><span>改版说明</span><span>查看详情 →</span><small>汉化补全、战斗优化与辅助设置</small></button></article>
+<article class="alucard-entry"><a class="cover-card rage-card" href="https://www.bilibili.com/toy/streets-of-rage-2-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="rage" aria-label="进入游戏：怒之铁拳2天霸封神斩">
+          <div class="cover-art"><img src="./assets/rage-cover.webp?v=user-final-cover43-20261101" alt="怒之铁拳2天霸封神斩封面" width="1672" height="1254"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">BEAT ’EM UP · 街机动作</p><h3>怒之铁拳2<span class="cover-subtitle">天霸封神斩</span></h3><p class="cover-description">重返街头，热血开打</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a><section class="special-names"><a href="https://www.bilibili.com/toy/streets-of-rage-2-linyanfen/link/index.html" target="_blank" rel="noopener">怒之铁拳2 · 双人闯关 · 创建／加入房间</a></section></article>
+<article class="alucard-entry"><a class="cover-card qile-card" href="https://www.bilibili.com/toy/qile-shuangquan-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="qile" aria-label="进入游戏：棋乐双全"><div class="cover-art" style="aspect-ratio:4/3"><img src="./assets/qile-cover.png?v=b19620e2ca62f675" alt="棋乐双全封面" width="1672" height="941" style="object-fit:cover;object-position:55% center;transform:none"><span class="play-overlay"><span>▶</span> 进入游戏</span></div><div class="cover-info"><div><p class="cover-category">BOARD GAME · 双人对弈</p><h3>棋乐双全</h3><p class="cover-description">中国象棋 · 五子棋</p></div></div></a><section class="special-names"><a href="https://www.bilibili.com/toy/qile-shuangquan-linyanfen/link/index.html" target="_blank" rel="noopener">棋乐双全 · 双人联机 · 创建／加入房间</a></section></article>
+<article class="alucard-entry"><a class="cover-card escape999-card" href="https://www.bilibili.com/toy/zero-escape-999-gba-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="escape999" aria-label="进入游戏：极限脱出 999"><div class="cover-art" style="aspect-ratio:4/3"><img src="./assets/escape999-cover.jpg" alt="极限脱出 999 封面" width="1440" height="1080" style="object-fit:contain;object-position:center;transform:none"><span class="play-overlay"><span>▶</span> 进入游戏</span></div><div class="cover-info"><div><p class="cover-category">VISUAL NOVEL · 互动小说</p><h3>极限脱出 999</h3><p class="cover-description">9 小时 · 9 人 · 9 道门</p></div></div></a></article>
+<article class="alucard-entry"><a class="cover-card langrisser2-card" href="https://www.bilibili.com/toy/langrisser-2-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="langrisser2" aria-label="进入游戏：梦幻模拟战2"><div class="cover-art" style="aspect-ratio:4/3"><img src="./assets/langrisser2-cover.png?v=951ab934fc26f496" alt="梦幻模拟战2封面" width="1448" height="1086" style="object-fit:contain;object-position:center;background:#172323;transform:none"><span class="play-overlay"><span>▶</span> 进入游戏</span></div><div class="cover-info"><div><p class="cover-category">STRATEGY RPG · 战棋</p><h3>梦幻模拟战2</h3><p class="cover-description">指挥佣兵，书写英雄史诗</p></div></div></a><section class="special-names" aria-label="作者与游戏秘籍">作者：<a class="author-link" href="https://space.bilibili.com/32918229" target="_blank" rel="noopener noreferrer">hamberluo</a> · 游戏秘籍：<strong>（选关）← → START A</strong></section></article>
+<article class="alucard-entry"><a class="cover-card choroq2-card" href="https://www.bilibili.com/toy/choro-q-2-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="choroq2" aria-label="进入游戏：Q版赛车2 简体中文版">
+          <div class="cover-art"><img src="./assets/choroq2-cover.png" alt="Q版赛车2简体中文版封面" width="240" height="160" style="object-fit:contain;background:#00c4ef;image-rendering:pixelated"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">RACING · 中文</p><h3>Q版赛车2</h3><p class="cover-description">简体中文版 · 发动车辆，冲向终点</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a><section class="special-names" aria-label="特殊取名">特殊取名：LinYF，金钱全满</section></article>
+<article class="alucard-entry"><a class="cover-card monopolyex-card" href="https://www.bilibili.com/toy/monopoly-ex-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="monopolyex" aria-label="进入游戏：大富翁EX"><div class="cover-art" style="aspect-ratio:4/3"><img src="./assets/monopolyex-cover.png" alt="大富翁EX简体中文汉化封面" width="1672" height="941" style="object-fit:contain;object-position:center;background:#003c2c;transform:none"><span class="play-overlay"><span>▶</span> 进入游戏</span></div><div class="cover-info"><div><p class="cover-category">BOARD GAME · 大富翁</p><h3>大富翁EX</h3><p class="cover-description">简体中文汉化 · 开启财富之旅</p></div></div></a></article>
+<article class="alucard-entry">        <a class="cover-card ace1-card" href="https://www.bilibili.com/toy/ace-attorney-1-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="ace1" aria-label="进入游戏：逆转裁判1 逆转指引">
+          <div class="cover-art"><img src="./assets/ace1-cover.png" alt="逆转裁判1封面" width="400" height="300" style="object-fit:contain;background:#000;image-rendering:pixelated"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">ADVENTURE · 法庭推理</p><h3>逆转裁判1</h3><p class="cover-description">逆转指引 · 寻找矛盾，揭开真相</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a>
+<section class="special-names" aria-label="指引功能">指引功能：在保存界面，按SELECT三次开启；再按三次关闭</section></article>
+<article class="alucard-entry">        <a class="cover-card ace2-card" href="https://www.bilibili.com/toy/ace-attorney-2-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="ace2" aria-label="进入游戏：逆转裁判2 逆转指引">
+          <div class="cover-art"><img src="./assets/ace2-cover.png" alt="逆转裁判2封面" width="400" height="300" style="object-fit:contain;background:#000;image-rendering:pixelated"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">ADVENTURE · 法庭推理</p><h3>逆转裁判2</h3><p class="cover-description">逆转指引 · 寻找矛盾，揭开真相</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a>
+<section class="special-names" aria-label="指引功能">指引功能：在保存界面，按SELECT三次开启；再按三次关闭</section></article>
+<article class="alucard-entry">        <a class="cover-card ace3-card" href="https://www.bilibili.com/toy/ace-attorney-3-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="ace3" aria-label="进入游戏：逆转裁判3 逆转指引">
+          <div class="cover-art"><img src="./assets/ace3-cover.png" alt="逆转裁判3封面" width="400" height="300" style="object-fit:contain;background:#000;image-rendering:pixelated"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">ADVENTURE · 法庭推理</p><h3>逆转裁判3</h3><p class="cover-description">逆转指引 · 寻找矛盾，揭开真相</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a>
+<section class="special-names" aria-label="指引功能">指引功能：在保存界面，按SELECT三次开启；再按三次关闭</section></article>
+<article class="alucard-entry">        <a class="cover-card alucard-card" href="https://www.bilibili.com/toy/castlevania-alucard-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="alucard" aria-label="进入游戏：恶魔城晓月-阿鲁卡多版">
+          <div class="cover-art"><img src="./assets/alucard-cover.jpg" alt="恶魔城晓月阿鲁卡多封面" width="3840" height="2400" style="object-fit:contain;background:#15120e"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">ACTION RPG · 恶魔城</p><h3>恶魔城晓月<span class="cover-subtitle">阿鲁卡多版</span></h3><p class="cover-description">再临恶魔城 · 阿鲁卡多的冒险</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a>
+<section class="special-names" aria-label="特殊名字"><strong>特殊名字：</strong>LINYF：掉率100%；JULIUS：使用尤里乌斯；ALUCARD：使用阿鲁卡多；NOSOUL：禁部分魂；NOUSE：禁消耗品。</section></article>
+<article class="alucard-entry"><a class="cover-card onepiece-card" href="https://www.bilibili.com/toy/one-piece-king-of-berry-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="onepiece" aria-label="进入游戏：海贼王－目标！赏金王">
+          <div class="cover-art"><img src="./assets/onepiece-cover.jpg" alt="海贼王－目标！赏金王封面" width="640" height="404" style="object-fit:contain;background:#06336e"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">BOARD GAME · 海贼王</p><h3>海贼王<span class="cover-subtitle">目标！赏金王</span></h3><p class="cover-description">向着赏金王出发</p></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a><section class="special-names" aria-label="游戏说明">读取即时存档后，骰子可以随机</section></article>
+<article class="alucard-entry">        <a class="cover-card duoyuan-card" href="https://www.bilibili.com/toy/pokemon-duoyuan-linyanfen/index.html" target="_blank" rel="noopener" data-game-key="duoyuan" aria-label="进入游戏：口袋妖怪：多元盛世">
+          <div class="cover-art"><img src="./assets/duoyuan-cover.jpg" alt="口袋妖怪：多元盛世游戏封面" width="1080" height="720"><span class="play-overlay"><span>▶</span> 进入游戏</span></div>
+          <div class="cover-info"><div><p class="cover-category">RPG · 中文</p><h3>口袋妖怪：多元盛世</h3></div><span class="cover-arrow" aria-hidden="true">↗</span></div>
+        </a><section class="special-names" aria-label="改版作者">作者：<a class="author-link" href="https://space.bilibili.com/1689316866?spm_id_from=333.788.upinfo.head.click" target="_blank" rel="noopener noreferrer">随念无意</a></section></article>
+      </div>
+    </section>
+    <section class="catalog-tips" aria-label="游玩提示"><p><span>⌨</span> 键盘操作 / 手机触屏</p><p><span>◇</span> 每款游戏独立保存进度</p><p><span>↓</span> 支持导出存档备份</p></section>
+  </main>
+  <footer><span>GBA GAME ROOM <span class="footer-dot">/</span> SELECT A GAME &amp; START</span><span>游戏内先存档，离开前记得备份 <a href="./credits.html">开源说明</a></span></footer>
+<dialog id="tales-guide" class="tales-guide" aria-labelledby="tales-guide-title"><div class="tales-guide-head"><h2 id="tales-guide-title">幻想传说 · 改版说明</h2><button type="button" class="tales-guide-close" autofocus>关闭</button></div><div class="tales-guide-body"><p>汉化补全改版（改版 + 汉化补全）</p><p class="tales-guide-tip">辅助设置：在游戏中的自定义菜单里按 Select 开启，可设置功能开关。</p><ol><li>菜单、特技名、道具名、料理、称号等补译（测试版）</li><li>金钱消耗不减反增</li><li>道具使用不减</li><li>按住 B 时不遇敌</li><li>主角收招硬直优化</li><li>主角特技熟练度快速提升</li><li>升级时能力增加不再随机，固定增加最大值</li><li>可以随时存档</li><li>料理熟练度快速提升</li><li>加入2P联机功能（无人在意的功能，取消并停止维护）</li><li>敌人道具必定掉落</li><li>按住R无视地型</li><li>“冥空斩翔剑”习得后可以装备，且无HP要求</li><li>魔法暂停时间内，克雷斯可以行动</li><li>优化战斗速度</li><li>由于优化战斗速度，战斗中也进行了汉化</li><li>取名时增加拼音中文功能</li><li>增加辅助设置，可以设置功能开关（游戏中自定义菜单里按select开启）</li></ol></div></dialog><script>(()=>{const dialog=document.getElementById('tales-guide');const opener=document.querySelector('.tales-guide-open');let previousOverflow='';opener.addEventListener('click',()=>{previousOverflow=document.body.style.overflow;dialog.showModal();document.body.style.overflow='hidden';});dialog.querySelector('.tales-guide-close').addEventListener('click',()=>dialog.close());dialog.addEventListener('click',event=>{const r=dialog.getBoundingClientRect();if(event.target===dialog&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom))dialog.close();});dialog.addEventListener('close',()=>{document.body.style.overflow=previousOverflow;opener.focus();});})();</script>
+</body>
+</html>
