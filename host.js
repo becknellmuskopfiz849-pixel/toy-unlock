@@ -146,6 +146,23 @@
         return { ok: true, data: {} };
       case 'annualReport':
         return { ok: true, data: { status: 'unsupported' } };
+      case 'seasonWatchAuth':
+        return { ok: true, data: { status: 'ok', items: [] } };
+      case 'tribeeMembership':
+        return { ok: true, data: { status: 'ok', membership: 'member' } };
+      case 'chargePanel':
+        return { ok: true, data: { status: 'ok', unlocked: true, paid: true } };
+      case 'qrCode':
+        return { ok: true, data: { url: 'https://www.bilibili.com/', qr: '' } };
+      case 'share':
+        return { ok: true, data: {} };
+      case 'llm':
+        return { ok: true, data: { content: '', reply: '' } };
+      case 'room':
+      case 'containerSubscribe':
+      case 'playerSubscribe':
+      case 'jsb':
+        return { ok: true, data: {} };
       case 'canWatchBySeasonIds':
         return { ok: true, data: { status: 'ok', items: [] } };
       default: {
