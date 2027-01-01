@@ -1,0 +1,958 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/2nCGcLV3ASdFRyn0/70946824152064-v158052/"><script>window.__TOY_META__={"toy_id":70946824152064,"author_mid":0,"room":false};window.__TOY_SLUG__="2nCGcLV3ASdFRyn0";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70946824152064;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/2nCGcLV3ASdFRyn0/70946824152064-v158052/index.html");}</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>末班车失物招领处 · 20人高质感典藏版</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="./css/style.css" />
+  <meta name="game-version" content="2026.12.28-bilibili-1" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body data-rank="1" data-platform="bilibili">
+  <div id="app" class="app-shell">
+    <!-- ========== 首屏 TITLE SCREEN ========== -->
+    <section id="title-screen" class="screen title-screen is-active" aria-label="开始界面">
+      <div class="platform-title-safe-top" aria-hidden="true"></div>
+      <div class="title-bg" aria-hidden="true"></div>
+      <div class="title-vignette" aria-hidden="true"></div>
+      <div class="title-content">
+        <div class="title-badge">01:40 · 幽灵末班车</div>
+        <h1 class="title-main">末班车失物招领处</h1>
+        <p class="title-hook">01:40 幽灵末班车进站。<br/>乘客来领的不是钥匙雨伞——而是勇气、秘密，和不敢带回人间的东西。</p>
+        <div class="title-actions">
+          <button id="btn-start-game" class="btn-3d btn-gold" type="button">推开招领窗</button>
+          <button id="btn-continue-game" class="btn-3d btn-obsidian is-hidden" type="button">继续今夜值班</button>
+          <button id="btn-title-album" class="btn-3d btn-brass-ghost" type="button">卡册 · 0/19 回礼 · 0/4 结局</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 主值班界面 GAME SCREEN ========== -->
+    <section id="game-screen" class="screen game-screen game-shell" aria-label="招领窗口">
+      <div class="platform-safe-top" aria-hidden="true"></div>
+      <!-- 印章落印 + 16 墨点飞溅 VFX 层 -->
+      <div id="stamp-vfx-layer" class="stamp-vfx-layer" aria-hidden="true"></div>
+
+      <!-- 顶部精简 3D 金属 HUD -->
+      <header class="top-hud">
+        <div class="hud-left">
+          <span id="hud-clock" class="hud-pill hud-clock">01:40</span>
+          <button id="btn-rank-pill" class="hud-pill hud-rank" type="button" aria-label="查看成长路径">Lv.1 见习</button>
+        </div>
+        <div class="hud-right">
+          <button id="btn-audio-toggle" class="hud-btn" type="button" aria-label="开关声音">🔊</button>
+          <button id="btn-rules" class="hud-btn" type="button">规则</button>
+          <button id="btn-album" class="hud-btn" type="button">卡册</button>
+        </div>
+      </header>
+
+      <!-- 第一单 4 步轻引导 + 三色印章 1 秒速懂条 -->
+      <div id="tutorial-pill" class="tutorial-pill is-hidden" role="status">
+        <div id="tutorial-text" class="tutorial-main">新手引导 1/4：在下方抽屉取「老式铜怀表」</div>
+        <div id="tutorial-legend" class="tutorial-legend">
+          <span class="leg-g">🟢 绿章·放行真主</span>
+          <span class="leg-r">🔴 红章·拒红签</span>
+          <span class="leg-y">🟡 黄章·悄悄调包</span>
+        </div>
+      </div>
+
+      <!-- 非阻塞升阶横幅 -->
+      <div id="rankup-banner" class="rankup-banner is-hidden" role="status">
+        <span id="rankup-text">职级晋升：Lv.2 听夜检物员</span>
+      </div>
+
+      <!-- 舞台区：背景 + 窗口光效 + 乘客立绘 + 规则便签角标 -->
+      <main id="stage" class="stage">
+        <div class="stage-bg" aria-hidden="true"></div>
+        <div class="stage-lamp-glow" aria-hidden="true"></div>
+        <div class="stage-particles" aria-hidden="true"></div>
+
+        <!-- 乘客信息标签 -->
+        <div id="passenger-tag" class="passenger-tag">
+          <span id="shift-badge" class="shift-badge">第一班 · 1/5</span>
+          <span id="passenger-name-badge" class="passenger-name-badge">周师傅</span>
+        </div>
+
+        <!-- 右上角实体规则便签（04:59 解锁隐藏结局 D） -->
+        <button id="sticky-note" class="sticky-note" type="button" aria-label="值班规则便签">
+          <span class="sticky-pin" aria-hidden="true"></span>
+          <span class="sticky-title">值班便签</span>
+          <span class="sticky-hint">三条铁律</span>
+        </button>
+
+        <!-- 乘客立绘 -->
+        <div id="portrait-wrap" class="portrait-wrap">
+          <img id="passenger-portrait" class="passenger-portrait" src="./assets/char_zhou_calm.webp" alt="乘客立绘" />
+        </div>
+
+        <!-- 检物总控浮卡（强制按序 ①擦雾→②翻背→③测温→④上秤） -->
+        <div id="inspect-card" class="inspect-card is-hidden" aria-label="检物台">
+          <div class="inspect-card-inner">
+            <div class="inspect-header">
+              <div class="inspect-title-wrap">
+                <span id="inspect-item-name" class="inspect-item-name">老式铜怀表</span>
+                <span id="inspect-temp-badge" class="inspect-temp-badge is-hidden">36.8°C</span>
+              </div>
+              <button id="btn-close-inspect" class="inspect-close" type="button" aria-label="放回抽屉">✕</button>
+            </div>
+
+            <div class="inspect-showcase">
+              <div id="inspect-art-stage" class="inspect-art-stage is-frosted">
+                <img id="inspect-img" class="inspect-img" src="./assets/item_watch.webp" alt="失物特写" />
+                <div id="inspect-frost-veil" class="inspect-frost-veil" aria-hidden="true">
+                  <span class="frost-droplets"></span>
+                  <span class="frost-badge">雾气未散<br/>点击下方擦雾</span>
+                </div>
+                <div id="inspect-fog-badge" class="clue-pill clue-fog is-hidden">2018.11.03</div>
+                <div id="inspect-back-badge" class="clue-pill clue-back is-hidden">背面暗记已查</div>
+              </div>
+              <div id="scale-result" class="scale-result is-hidden">
+                <span id="scale-beam" class="scale-beam">✓</span>
+                <span id="scale-text" class="scale-text">已完成全部检视 · 可直接拍章</span>
+              </div>
+            </div>
+
+            <div id="inspect-seq-hint" class="inspect-seq-hint is-hidden" role="status">请先按顺序完成：擦雾</div>
+
+            <div id="inspect-actions" class="inspect-actions" aria-label="检视步骤">
+              <button id="btn-wipe-fog" class="tool-btn is-active-step" type="button" data-step="0">
+                <span class="tool-step-num">①</span><span class="tool-label">擦雾</span>
+              </button>
+              <button id="btn-flip-item" class="tool-btn is-locked" type="button" data-step="1" aria-disabled="true">
+                <span class="tool-step-num">🔒</span><span class="tool-label">翻背</span>
+              </button>
+              <button id="btn-check-temp" class="tool-btn is-locked" type="button" data-step="2" aria-disabled="true">
+                <span class="tool-step-num">🔒</span><span class="tool-label">测温</span>
+              </button>
+              <button id="btn-weigh-item" class="tool-btn is-locked" type="button" data-step="3" aria-disabled="true">
+                <span class="tool-step-num">🔒</span><span class="tool-label">上秤</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- 非阻塞「💡 守夜直觉」微光轻提示（关键抉择节点浮现） -->
+      <div id="intuition-chip" class="intuition-chip is-hidden" role="note">
+        <span class="intuition-ico">💡</span>
+        <span id="intuition-text" class="intuition-text">守夜直觉提示</span>
+        <button id="btn-dismiss-intuition" class="intuition-close" type="button" aria-label="收起提示">✕</button>
+      </div>
+
+      <!-- 烟熏玻璃 × 拉丝黄铜 3D 对话牌匾（大字 16.5px） -->
+      <section id="dialogue-box" class="dialogue-box" role="button" tabindex="0" aria-label="对话区">
+        <div class="brass-corner bc-tl" aria-hidden="true"></div>
+        <div class="brass-corner bc-tr" aria-hidden="true"></div>
+        <div class="dialogue-header">
+          <span id="dialogue-speaker" class="dialogue-speaker">站台广播</span>
+          <span id="dialogue-hint" class="dialogue-hint">轻触继续 ▸</span>
+        </div>
+        <p id="dialogue-text" class="dialogue-text">01:40 加开末班车进站，请遗失重要之物的乘客前往招领处。</p>
+      </section>
+
+      <!-- 底部操作台：雕塑级 3D 漆木橡胶印章 + 丝绒黄铜抽屉 & 细金 3D 滚动条 -->
+      <footer class="bottom-deck">
+        <div class="stamp-row" aria-label="印章操作">
+          <button id="btn-stamp-green" class="stamp-btn stamp-green" type="button" disabled>
+            <span class="stamp-main">绿章 · 放行</span>
+          </button>
+          <button id="btn-stamp-red" class="stamp-btn stamp-red" type="button" disabled>
+            <span class="stamp-main">红章 · 拒领</span>
+          </button>
+          <button id="btn-stamp-yellow" class="stamp-btn stamp-yellow" type="button" disabled>
+            <span class="stamp-main">黄章 · 调包</span>
+          </button>
+        </div>
+
+        <div class="drawer-section" aria-label="本班失物抽屉">
+          <div class="drawer-viewport">
+            <div id="item-drawer" class="item-drawer"></div>
+            <div id="drawer-right-hint" class="drawer-right-hint" aria-hidden="true">
+              <span class="drawer-arrow">›</span>
+            </div>
+          </div>
+          <!-- 常驻 3D 细金横向滚动条示意（iOS 必显） -->
+          <div id="drawer-scroll-track" class="drawer-scroll-track" aria-hidden="true">
+            <div id="drawer-scroll-thumb" class="drawer-scroll-thumb"></div>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ========== 4 大嵌套实体交互子卡片 MODAL（点空白处或 ✕ 一键关闭） ========== -->
+    <div id="subcard-modal" class="modal-backdrop subcard-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="检视实体子卡">
+      <div id="subcard-shell" class="subcard-shell">
+        <div class="subcard-header">
+          <div class="subcard-title-group">
+            <span id="subcard-badge" class="subcard-badge">检视台</span>
+            <h3 id="subcard-title" class="subcard-title">擦拭水雾</h3>
+          </div>
+          <button id="btn-close-subcard" class="modal-close" type="button" aria-label="关闭子卡">✕</button>
+        </div>
+
+        <!-- 子卡 1：真实手指 Canvas 擦雾 -->
+        <div id="subpanel-fog" class="subpanel is-hidden">
+          <div class="fog-stage" id="fog-stage">
+            <img id="sub-fog-img" class="sub-fog-img" src="./assets/item_watch.webp" alt="失物擦雾特写" />
+            <div id="sub-fog-reveal" class="sub-fog-reveal is-hidden">
+              <span class="reveal-label">水雾下浮现的刻痕</span>
+              <strong id="sub-fog-clue" class="reveal-value">2018.11.03</strong>
+            </div>
+            <canvas id="fog-canvas" class="fog-canvas" width="320" height="220"></canvas>
+          </div>
+          <div class="fog-controls">
+            <div class="fog-progress-wrap">
+              <span id="fog-status-text" class="fog-status-text">用手指在玻璃上划开水雾</span>
+              <div class="fog-bar-track"><div id="fog-bar-fill" class="fog-bar-fill"></div></div>
+            </div>
+            <button id="btn-quick-wipe" class="btn-3d btn-brass-mini" type="button">一键擦净</button>
+          </div>
+        </div>
+
+        <!-- 子卡 2：3D 透视实体翻背 -->
+        <div id="subpanel-flip" class="subpanel is-hidden">
+          <div class="flip-scene">
+            <div id="flip-card-3d" class="flip-card-3d">
+              <div class="flip-face flip-front">
+                <img id="sub-flip-img" class="sub-flip-img" src="./assets/item_watch.webp" alt="失物正面" />
+                <div class="flip-face-tag">正面特写</div>
+              </div>
+              <div class="flip-face flip-back">
+                <div class="flip-back-emblem">✦ 背面暗记 ✦</div>
+                <p id="sub-back-clue" class="flip-back-text">给跑完最后一班的老周</p>
+                <div id="sub-back-sub" class="flip-back-sub">黄铜铭文 · 经年余温</div>
+              </div>
+            </div>
+          </div>
+          <div class="subpanel-footer">
+            <button id="btn-toggle-flip" class="btn-3d btn-gold btn-sub-action" type="button">↻ 翻转查看正反面</button>
+          </div>
+        </div>
+
+        <!-- 子卡 3：玻璃水银实体温度计 -->
+        <div id="subpanel-temp" class="subpanel is-hidden">
+          <div id="thermo-card" class="thermo-stage" data-mode="normal">
+            <div class="thermo-visual">
+              <div class="thermo-scale-marks" aria-hidden="true">
+                <span>50°</span><span>43°</span><span>37°</span><span>25°</span><span>15°</span>
+              </div>
+              <div class="thermo-glass-tube">
+                <div id="thermo-mercury" class="thermo-mercury"></div>
+                <div class="thermo-specular" aria-hidden="true"></div>
+                <div class="thermo-danger-line" aria-hidden="true"></div>
+              </div>
+              <div class="thermo-bulb"><div id="thermo-bulb-core" class="thermo-bulb-core"></div></div>
+            </div>
+            <div class="thermo-info">
+              <div id="thermo-item-label" class="thermo-item-label">老式铜怀表</div>
+              <div id="thermo-readout" class="thermo-readout">18.0°C</div>
+              <div id="thermo-verdict" class="thermo-verdict">正常人体余温 · 仍有眷恋</div>
+              <div id="thermo-heat-fx" class="thermo-heat-fx" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 子卡 4：物理弹簧阻尼黄铜天平 -->
+        <div id="subpanel-scale" class="subpanel is-hidden">
+          <div id="scale-stage" class="scale-stage" data-state="balanced">
+            <div class="scale-halo" aria-hidden="true"></div>
+            <svg id="brass-scale-svg" class="brass-scale-svg" viewBox="0 0 320 200" aria-label="黄铜天平">
+              <defs>
+                <linearGradient id="brassGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#8b6220" />
+                  <stop offset="35%" stop-color="#f7dc92" />
+                  <stop offset="65%" stop-color="#c99335" />
+                  <stop offset="100%" stop-color="#6e4914" />
+                </linearGradient>
+                <linearGradient id="panGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#fce4a6" />
+                  <stop offset="55%" stop-color="#b9832c" />
+                  <stop offset="100%" stop-color="#5b3a0e" />
+                </linearGradient>
+                <linearGradient id="baseGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stop-color="#e5b85c" />
+                  <stop offset="50%" stop-color="#8c5f1e" />
+                  <stop offset="100%" stop-color="#3c260a" />
+                </linearGradient>
+              </defs>
+              <!-- 底座与雕花立柱 -->
+              <ellipse cx="160" cy="186" rx="68" ry="9" fill="rgba(0,0,0,0.55)" />
+              <path d="M108 184 Q160 172 212 184 L204 174 Q160 165 116 174 Z" fill="url(#baseGrad)" stroke="#ffebb0" stroke-width="0.8" />
+              <rect x="154" y="42" width="12" height="130" rx="4" fill="url(#brassGrad)" />
+              <circle cx="160" cy="36" r="10" fill="url(#brassGrad)" stroke="#fff0bf" stroke-width="1.2" />
+              <!-- 刻度扇 -->
+              <path d="M138 56 Q160 66 182 56" fill="none" stroke="rgba(255,228,158,0.5)" stroke-width="1.5" />
+              <line x1="160" y1="53" x2="160" y2="64" stroke="#ffe599" stroke-width="1.8" />
+              <!-- 可旋转横梁组 -->
+              <g id="scale-beam-group" transform="rotate(0 160 44)">
+                <path d="M46 44 Q160 36 274 44 Q160 50 46 44 Z" fill="url(#brassGrad)" stroke="#fff2c4" stroke-width="1" />
+                <circle cx="48" cy="44" r="4.5" fill="#fce4a6" />
+                <circle cx="272" cy="44" r="4.5" fill="#fce4a6" />
+                <polygon points="160,44 156,64 160,72 164,64" fill="#ffe49a" />
+                <!-- 左秤盘（乘客筹码） -->
+                <g id="scale-pan-left" transform="translate(48 44) rotate(0)">
+                  <line x1="0" y1="0" x2="-26" y2="68" stroke="#e4b860" stroke-width="1.5" />
+                  <line x1="0" y1="0" x2="26" y2="68" stroke="#e4b860" stroke-width="1.5" />
+                  <line x1="0" y1="0" x2="0" y2="68" stroke="#c89238" stroke-width="1" />
+                  <path d="M-32 68 Q0 84 32 68 Z" fill="url(#panGrad)" stroke="#ffebb0" stroke-width="1" />
+                  <rect x="-26" y="47" width="52" height="19" rx="6" fill="rgba(24,18,14,0.88)" stroke="rgba(244,202,115,0.6)" stroke-width="1" />
+                  <text id="scale-left-label" x="0" y="60" text-anchor="middle" fill="#ffe8b3" font-size="9.5" font-weight="700">筹码</text>
+                </g>
+                <!-- 右秤盘（柜台失物） -->
+                <g id="scale-pan-right" transform="translate(272 44) rotate(0)">
+                  <line x1="0" y1="0" x2="-26" y2="68" stroke="#e4b860" stroke-width="1.5" />
+                  <line x1="0" y1="0" x2="26" y2="68" stroke="#e4b860" stroke-width="1.5" />
+                  <line x1="0" y1="0" x2="0" y2="68" stroke="#c89238" stroke-width="1" />
+                  <path d="M-32 68 Q0 84 32 68 Z" fill="url(#panGrad)" stroke="#ffebb0" stroke-width="1" />
+                  <rect x="-26" y="47" width="52" height="19" rx="6" fill="rgba(24,18,14,0.88)" stroke="rgba(244,202,115,0.6)" stroke-width="1" />
+                  <text id="scale-right-label" x="0" y="60" text-anchor="middle" fill="#ffe8b3" font-size="9.5" font-weight="700">失物</text>
+                </g>
+              </g>
+            </svg>
+            <div id="scale-caption" class="scale-caption">铜秤归零 · 归属吻合</div>
+          </div>
+        </div>
+
+        <div class="subcard-dismiss-tip">轻触卡片外任意空白处即可收起</div>
+      </div>
+    </div>
+
+    <!-- ========== 失物检视详情卡 MODAL（已完成 4 步检视后再次点击直出） ========== -->
+    <div id="detail-card-modal" class="modal-backdrop detail-card-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="失物检视详情卡">
+      <div class="detail-card-shell">
+        <div class="subcard-header">
+          <div class="subcard-title-group">
+            <span class="subcard-badge detail-badge">失物检视详情卡</span>
+            <h3 id="detail-item-name" class="subcard-title">老式铜怀表</h3>
+          </div>
+          <button id="btn-close-detail" class="modal-close" type="button" aria-label="关闭详情卡">✕</button>
+        </div>
+
+        <div class="detail-hero-wrap">
+          <div class="detail-art-frame">
+            <img id="detail-img" class="detail-img" src="./assets/item_watch.webp" alt="失物详情大图" />
+          </div>
+        </div>
+
+        <div class="detail-rows">
+          <div class="detail-row">
+            <span class="detail-row-key">💧 水雾刻痕</span>
+            <span id="detail-fog-val" class="detail-row-val">2018.11.03</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-row-key">↻ 背面暗记</span>
+            <span id="detail-back-val" class="detail-row-val">给跑完最后一班的老周</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-row-key">🌡 实测体温</span>
+            <span id="detail-temp-val" class="detail-row-val">36.8°C</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-row-key">⚖ 铜秤结论</span>
+            <span id="detail-scale-val" class="detail-row-val">天平归零 · 归属吻合</span>
+          </div>
+        </div>
+
+        <div id="detail-done-badge" class="detail-done-badge">✓ 已完成全部检视 · 可直接拍章</div>
+        <div class="subcard-dismiss-tip">轻触卡片外任意空白处即可收起</div>
+      </div>
+    </div>
+
+    <!-- ========== 实体回礼卡全屏弹出 MODAL（烫金浮雕收藏质感） ========== -->
+    <div id="keepsake-card-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="收到回礼卡">
+      <div class="keepsake-card-shell">
+        <div class="keepsake-foil-card">
+          <div class="keepsake-inner-foil">
+            <div class="keepsake-card-top">
+              <span id="kc-serial" class="kc-serial">NO.01</span>
+              <span id="kc-sender" class="kc-sender">周师傅 · 回礼</span>
+            </div>
+            <div class="keepsake-art-frame">
+              <img id="kc-art" class="kc-art" src="./assets/card_01.webp" alt="回礼卡插画" />
+              <div class="keepsake-shimmer" aria-hidden="true"></div>
+            </div>
+            <div class="keepsake-body">
+              <h2 id="kc-title" class="kc-title">《老茉莉暖茶》</h2>
+              <p id="kc-quote" class="kc-quote">“茶凉了就热热，日子总能跑完下一站。”</p>
+              <div class="kc-footer-row">
+                <span id="kc-tag" class="kc-tag">01:40 · 老司机余温</span>
+                <span id="kc-growth-pill" class="kc-growth-pill">共情 +1</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button id="btn-collect-card" class="btn-3d btn-gold btn-collect" type="button">收入卡册</button>
+      </div>
+    </div>
+
+    <!-- ========== 换班过场 MODAL ========== -->
+    <div id="shift-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="换班提示">
+      <div class="modal-card shift-card">
+        <div id="shift-modal-time" class="shift-modal-time">02:20 · 换班交接</div>
+        <h2 id="shift-modal-title" class="shift-modal-title">第二班《霓虹暗涌》</h2>
+        <p id="shift-modal-desc" class="shift-modal-desc">站台雾气转浓，霓虹暗涌即将进站。</p>
+        <div id="shift-modal-stats" class="shift-modal-stats"></div>
+        <button id="btn-next-shift" class="btn-3d btn-gold" type="button">开启下一班</button>
+      </div>
+    </div>
+
+    <!-- ========== 极简规则 + 三色印章图鉴 MODAL ========== -->
+    <div id="rules-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="值班规则">
+      <div class="modal-card rules-card">
+        <div class="modal-header">
+          <h2 class="modal-title">值班三条铁律</h2>
+          <button id="btn-close-rules" class="modal-close" type="button" aria-label="关闭">✕</button>
+        </div>
+        <ul class="rules-list">
+          <li>① 擦雾翻背测体温</li>
+          <li>② 上秤看清真与假</li>
+          <li>③ 滚烫红签绝不放</li>
+        </ul>
+        <div class="stamp-legend-box">
+          <div class="legend-row"><span class="legend-dot dot-g">🟢 绿章</span><span>放行归属吻合的真主</span></div>
+          <div class="legend-row"><span class="legend-dot dot-r">🔴 红章</span><span>退回滚烫红签与谎言</span></div>
+          <div class="legend-row"><span class="legend-dot dot-y">🟡 黄章</span><span>悄悄调包更暖的失物</span></div>
+        </div>
+        <button id="btn-tear-rules" class="btn-tear-rules is-hidden" type="button">04:59 · 亲手划碎规则便签</button>
+      </div>
+    </div>
+
+    <!-- ========== 卡册 / 成长 / 终局 MODAL ========== -->
+    <div id="album-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="值班卡册与成长档案">
+      <div class="modal-card album-card">
+        <div class="modal-header">
+          <h2 class="modal-title">守夜档案</h2>
+          <button id="btn-close-album" class="modal-close" type="button" aria-label="关闭">✕</button>
+        </div>
+        <div class="album-tabs" role="tablist">
+          <button id="tab-cards" class="album-tab is-active" type="button" role="tab" aria-selected="true">回礼卡 (0/19)</button>
+          <button id="tab-growth" class="album-tab" type="button" role="tab" aria-selected="false">成长</button>
+          <button id="tab-endings" class="album-tab" type="button" role="tab" aria-selected="false">终局 (0/4)</button>
+        </div>
+        <div id="panel-cards" class="album-panel is-active">
+          <div id="cards-grid" class="cards-grid"></div>
+        </div>
+        <div id="panel-growth" class="album-panel">
+          <div id="growth-rank-header" class="growth-rank-header"></div>
+          <div id="growth-stats-bars" class="growth-stats-bars"></div>
+          <div id="growth-timeline" class="growth-timeline"></div>
+        </div>
+        <div id="panel-endings" class="album-panel">
+          <div id="endings-list" class="endings-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="platform-save-status" class="is-hidden" role="status" aria-live="polite"></div>
+
+    <!-- ========== 结局演出 MODAL ========== -->
+    <div id="ending-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-label="终局">
+      <div class="modal-card ending-card">
+        <div id="ending-code" class="ending-code">ENDING A</div>
+        <h2 id="ending-title" class="ending-title">《准点发车》</h2>
+        <div id="ending-lines" class="ending-lines"></div>
+        <p id="ending-epilogue" class="ending-epilogue"></p>
+        <div id="ending-summary" class="ending-summary"></div>
+        <div class="ending-actions">
+          <button id="btn-ending-album" class="btn-3d btn-obsidian" type="button">查看卡册与成长</button>
+          <button id="btn-ending-restart" class="btn-3d btn-gold" type="button">再守一夜末班车</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./js/platform-bilibili.js"></script>
+  <script src="./js/audio.js"></script>
+  <script src="./js/story-data.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
