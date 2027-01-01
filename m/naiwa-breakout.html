@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/naiwa-breakout/70720373657600-v156048/"><script>window.__TOY_META__={"toy_id":70720373657600,"author_mid":0,"room":false};window.__TOY_SLUG__="naiwa-breakout";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70720373657600;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/naiwa-breakout/70720373657600-v156048/index.html");}</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#FFF6D6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>奶蛙家族：狂笑碎砖机（2026年度礼物版） - UP主 @凝望</title>
+  <link rel="icon" type="image/png" href="./icon.png">
+  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/focus.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="app-backdrop">
+    <!-- Full-Screen 100vw × 100dvh 2D Flat Cartoon Arcade Shell -->
+    <main id="arcade-cabinet" class="arcade-cabinet">
+      <!-- Ultra-Compact Top Game HUD (single bar on desktop/landscape, <=62px 2-row on narrow mobile) -->
+      <header class="top-hud">
+        <!-- HUD Group 1: @凝望 Brand Capsule & Quick Actions -->
+        <div class="hud-row hud-row-brand">
+          <button id="btn-up-capsule" class="up-capsule" type="button" title="点击查看 @凝望 关注、点赞、收藏专属满贯福利">
+            <span class="up-avatar-wrap">
+              <canvas id="up-avatar-canvas" width="56" height="56"></canvas>
+            </span>
+            <span class="up-info">
+              <span class="up-name-line"><strong id="hud-up-name">@凝望</strong></span>
+              <span id="hud-up-tag" class="up-cta-tag">+领福利</span>
+            </span>
+          </button>
+
+          <div class="hud-quick-actions">
+            <button id="btn-airdrop" class="quick-btn quick-btn-airdrop" type="button" title="打开分享面板立领10秒星光狂热+15秒金币空投（120秒冷却）">
+              <span class="qb-icon">📤</span>
+              <span class="qb-text">空投</span>
+              <span id="airdrop-badge" class="qb-badge">免费</span>
+            </button>
+            <button id="btn-report-top" class="quick-btn quick-btn-report" type="button" title="查看我的精神报告">
+              <span class="qb-icon">🎁</span>
+              <span class="qb-text">报告</span>
+            </button>
+            <button id="btn-danmaku-toggle" class="quick-btn quick-btn-icon is-on" type="button" title="开关弹幕" aria-label="开关弹幕">
+              <span>弹</span>
+            </button>
+            <button id="btn-audio-toggle" class="quick-btn quick-btn-icon is-on" type="button" title="开关音效" aria-label="开关音效">
+              <span id="audio-icon">🔊</span>
+            </button>
+            <button id="btn-fullscreen-toggle" class="quick-btn quick-btn-icon is-on" type="button" title="切换全屏显示" aria-label="切换全屏显示">
+              <span id="fullscreen-icon">⛶</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- HUD Group 2: Stage / Boss Countdown, Challenge Boss CTA, Cheese Gold, Live DPS & Combo -->
+        <div class="hud-row hud-row-stats">
+          <div class="stage-cluster">
+            <div id="hud-stage-pill" class="stat-pill stage-pill">
+              <div id="boss-timer-bar" class="boss-timer-bar" style="width: 100%;"></div>
+              <span id="hud-stage-text" class="stage-pill-label">🏰第1关</span>
+            </div>
+            <button id="btn-challenge-boss" class="challenge-boss-btn is-hidden" type="button">
+              🔥打魔王
+            </button>
+          </div>
+
+          <div id="hud-gold-pill" class="stat-pill gold-pill" title="当前奶酪金币">
+            <span class="pill-emoji">🧀</span>
+            <span id="hud-gold" class="pill-num">0</span>
+          </div>
+
+          <div id="hud-dps-pill" class="stat-pill dps-pill" title="实时秒伤与接球连击金币倍率">
+            <span class="dps-part">⚡<span id="hud-dps">0</span></span>
+            <span class="dps-dot">·</span>
+            <span id="hud-combo" class="combo-part">×1.0</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Full-Screen Live Interactive Canvas Arena (>85% viewport height!) -->
+      <section class="arena-wrapper" aria-label="碎砖竞技场">
+        <div id="arena-stage" class="arena-stage">
+          <canvas id="game-canvas"></canvas>
+
+          <!-- Non-blocking Bilibili Danmaku Track Overlay -->
+          <div id="danmaku-layer" class="danmaku-layer danmaku-container" aria-hidden="true"></div>
+
+          <!-- Non-blocking Arena Callout Banner Overlay -->
+          <div id="arena-toast-layer" class="arena-toast-layer" aria-live="polite"></div>
+
+          <!-- Non-Blocking 3-Step Interactive Beginner Tutorial Overlay (pointer-events: none!) -->
+          <div id="tutorial-guide" class="tutorial-guide is-hidden" data-step="0" aria-live="polite">
+            <div class="tut-card">
+              <div class="tut-top-row">
+                <span id="tutorial-step-badge" class="tut-step-badge">新手引导 · 1/3</span>
+                <button id="btn-tutorial-skip" class="tut-skip-btn" type="button">跳过 ✕</button>
+              </div>
+              <p id="tutorial-step-text" class="tut-step-text">
+                左右滑动挡板，接球加速
+              </p>
+            </div>
+          </div>
+
+          <!-- Smart Real-Time Affordable Upgrade Prompt Pill (bottom-right non-blocking corner chip!) -->
+          <div id="upgrade-hint-pill" class="upgrade-hint-pill is-hidden" role="status" aria-live="polite">
+            <span id="upgrade-hint-text" class="uhp-text">可购买强化</span>
+            <div class="uhp-actions">
+              <button id="btn-quick-upgrade" class="uhp-btn uhp-btn-fast" type="button">⚡ 秒升</button>
+              <button id="btn-quick-open-drawer" class="uhp-btn uhp-btn-open" type="button">展开 ▲</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Slim 20px《今夜星光闪闪》Disco Fever Strip directly above Bottom Dock -->
+        <button id="fever-bar-btn" class="fever-bar" type="button" title="蓄满100%点击或按空格开启10秒今夜星光闪闪狂热迪斯科">
+          <div id="fever-fill" class="fever-fill" style="width: 0%;"></div>
+          <div class="fever-shine"></div>
+          <span id="fever-label" class="fever-label">🎵 星光狂热 0% · 撞砖蓄能</span>
+        </button>
+      </section>
+
+      <!-- Floating Auto-Pause Indicator Pill right above open Upgrade Drawer -->
+      <button id="drawer-pause-banner" class="drawer-pause-banner is-hidden" type="button" title="点击收起菜单继续游戏">
+        已暂停　·　轻触画面继续
+      </button>
+
+      <!-- Collapsed-by-Default Floating Slide-Up Upgrade Drawer Sheet -->
+      <section id="deck-drawer" class="deck-drawer" aria-label="弹珠强化抽屉面板" aria-hidden="true">
+        <div class="drawer-header">
+          <div class="drawer-header-left">
+            <span id="drawer-active-title" class="drawer-title">🔮 弹珠</span>
+            <span class="drawer-gold-chip">🧀<strong id="drawer-gold">0</strong></span>
+          </div>
+          <div class="drawer-header-right">
+            <div id="bulk-mode-group" class="bulk-mode-group" role="group" aria-label="批量强化倍率">
+              <button class="bulk-mode-btn is-active" data-bulk="1" type="button">×1</button>
+              <button class="bulk-mode-btn" data-bulk="5" type="button">×5</button>
+              <button class="bulk-mode-btn" data-bulk="max" type="button">MAX</button>
+            </div>
+            <button id="btn-close-drawer" class="drawer-close-btn" type="button">收起</button>
+          </div>
+        </div>
+
+        <div class="deck-panels">
+          <!-- Tab 1: 弹珠军团 & ⚡ 10维全面强化 -->
+          <div id="panel-family" class="deck-panel is-active" role="tabpanel">
+            <div class="family-options">
+            <div id="family-subtab-bar" class="family-subtab-bar" role="tablist" aria-label="弹珠军团与全面强化切换">
+              <button id="btn-subtab-marbles" class="family-subtab-btn is-active" data-subtab="marbles" role="tab" aria-selected="true" type="button">
+                <span>弹珠军团</span>
+                <span id="subtab-badge-marbles" class="subtab-mini-badge is-hidden"></span>
+              </button>
+              <button id="btn-subtab-upgrades" class="family-subtab-btn" data-subtab="upgrades" role="tab" aria-selected="false" type="button">
+                <span>全面强化</span>
+                <span id="subtab-badge-upgrades" class="subtab-mini-badge is-hidden"></span>
+              </button>
+            </div>
+
+            <button type="button" id="fx-mode" aria-pressed="false">轻特效</button>
+            </div>
+
+            <!-- Sub-view A: Quick Speed Banner + 7 Classic Marbles -->
+            <div id="family-subview-marbles" class="family-subview">
+              <div id="family-speed-card" class="family-speed-card">
+                <div class="fsc-info">
+                  <div class="fsc-title-row">
+                    <span class="fsc-title">弹珠加速</span>
+                    <span id="family-speed-lv" class="fsc-lv">Lv.1</span>
+                    <span id="family-speed-badge" class="fsc-mult-badge">航速 ×1.00</span>
+                  </div>
+                  <p class="fsc-desc">提速后清砖更快，也更难接球</p>
+                </div>
+                <button id="btn-family-speed-up" class="arcade-buy-btn fsc-buy-btn" type="button">
+                  <span id="family-speed-btn-top" class="abb-top">航速 +8%</span>
+                  <span id="family-speed-btn-cost" class="abb-cost">—</span>
+                </button>
+              </div>
+              <button id="fusion-demo" type="button" aria-label="预演双核聚变，追踪狙击珠和爆破火核珠相撞">
+                <canvas id="fusion-demo-art" width="232" height="112" aria-hidden="true"></canvas>
+                <span><strong>双核聚变 · 预演</strong><small>追踪珠撞上火核珠</small></span>
+                <span aria-hidden="true">▶</span>
+              </button>
+              <div id="family-card-list" class="card-stack"></div>
+            </div>
+
+            <!-- Sub-view B: All 10 Gameplay Upgrade Dimensions -->
+            <div id="family-subview-upgrades" class="family-subview is-hidden">
+              <div id="manual-upgrade-list" class="card-stack"></div>
+            </div>
+          </div>
+
+          <!-- Tab 2: 📺 @凝望 4+1 互动福利 -->
+          <div id="panel-bili" class="deck-panel" role="tabpanel">
+            <div class="card-stack">
+              <!-- Highlighted Golden Grand-Slam Banner Card -->
+              <div class="bili-hero-card">
+                <div class="bili-hero-top">
+                  <div class="bili-hero-brand">
+                    <h3 class="bili-hero-title">集齐三项互动，解锁护盾</h3>
+                  </div>
+                  <span id="bili-progress-pill" class="bili-progress-pill">满贯 0/3</span>
+                </div>
+                <div class="grand-slam-pill-box">
+                  每 12 秒自动救 1 球，基础重装缩至 2.8 秒。<br>首次解锁赠 1 滴纯金奶滴。
+                </div>
+                <div class="bili-hero-actions">
+                  <button id="btn-tab-verify-bili" class="btn-3d btn-3d-gold btn-3d-sm" type="button">
+                    🔄 核验互动福利
+                  </button>
+                  <button id="btn-tab-visit-space" class="btn-3d btn-3d-pink btn-3d-sm" type="button">
+                    访问 @凝望
+                  </button>
+                </div>
+              </div>
+
+              <!-- 4 Crystal-Clear @凝望 Engagement Cards -->
+              <div id="bili-tier-list" class="card-stack"></div>
+
+              <!-- Reserved Charging Vault Card (strictly hidden when chargeEnabled === false) -->
+              <div id="charge-vault-card" class="charge-vault-card is-hidden">
+                <div class="cv-header">
+                  <div class="cv-title-group">
+                    <span class="cv-chip">⚡ UP主专属</span>
+                    <h3 class="cv-title">包月充电福利</h3>
+                  </div>
+                  <span id="charge-vault-badge" class="cv-status-badge">🔒 未开启</span>
+                </div>
+                <div class="tier-options">
+                  <button id="btn-tab-charge" type="button"><strong>6 元 / 月 · 星光</strong><span>金币 +10%</span><span>星光挡板 · 接球星芒</span><span>星光徽章与报告金边</span></button>
+                  <button id="btn-tab-charge30" type="button"><strong>30 元 / 月 · 棱镜</strong><span>金币 +20% · 1 颗棱镜珠</span><span>棱镜挡板 · 碎晶特效</span><span>棱镜徽章与报告边框</span></button>
+                </div>
+                <p class="tier-note">包月有效期内取最高档。已充电时请先核验，无需重复购买。</p>
+                <button id="btn-tab-verify-charge" class="btn-3d btn-3d-gold btn-3d-sm btn-block" type="button">核验包月状态</button>
+              </div>
+
+              <!-- Quick Jump to 10-Dimension Upgrade Deck -->
+              <button id="btn-bili-goto-upgrades" class="btn-3d btn-3d-mint btn-3d-sm btn-block" type="button">
+                查看全面强化 →
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab 3: 🧬 族谱进化 (Prestige & Sacred Talents) -->
+          <div id="panel-prestige" class="deck-panel" role="tabpanel">
+            <div class="card-stack">
+              <div class="prestige-altar-card">
+                <div class="prestige-stats-row">
+                  <div class="prestige-metric">
+                    <span class="pm-label">当前拥有纯金奶滴</span>
+                    <span class="pm-val">💧 <strong id="prestige-cur-drops">0</strong></span>
+                    <span id="prestige-drop-bonus" class="pm-sub">累计加伤 +0%</span>
+                  </div>
+                  <div class="prestige-arrow">➔</div>
+                  <div class="prestige-metric prestige-metric-pending">
+                    <span class="pm-label">本次进化可获奶滴</span>
+                    <span class="pm-val pm-val-glow">+<strong id="prestige-pending-drops">0</strong> 💧</span>
+                    <span id="prestige-unlock-hint" class="pm-sub">第 10 关解锁进化</span>
+                  </div>
+                </div>
+                <p class="prestige-safe-tip">
+                  进化重置本轮关卡、金币、弹珠和常规强化。<strong>保留奶滴、天赋、图鉴和已解锁福利。</strong>
+                </p>
+                <button id="btn-do-prestige" class="btn-3d btn-3d-royal btn-block" type="button" disabled>
+                  ✨ 开启家族族谱进化（第10关解锁）✨
+                </button>
+              </div>
+
+              <section class="save-tools">
+                <h3>进度备份</h3>
+                <p id="backup-status" role="status">本机自动存档。换设备前，请手动备份到 B 站账号。</p>
+                <div>
+                  <button id="btn-cloud-backup" type="button">备份到云端</button>
+                  <button id="btn-cloud-restore" type="button">查看云存档</button>
+                </div>
+              </section>
+              <div class="deck-section-header"><span>永久天赋</span></div>
+              <div id="talent-card-list" class="card-stack"></div>
+            </div>
+          </div>
+
+          <!-- Tab 4: 📖 图鉴&报告 (Scene Gallery + Annual Gift Report) -->
+          <div id="panel-report" class="deck-panel" role="tabpanel">
+            <div class="card-stack">
+              <!-- 每关收集一张，名录单独列出 -->
+              <div class="gallery-deck-card">
+                <div class="gallery-header-row">
+                  <span id="gallery-progress-badge" class="gallery-header-badge">梗图相册 · 1 / 25</span>
+                  <span class="gallery-sub-tag">每关一张</span>
+                </div>
+                <div id="gallery-pages" aria-label="按关卡查看梗图"></div>
+                <div id="standee-gallery-grid" class="standee-gallery-grid"></div>
+                <details class="family-index">
+                  <summary>奶氏家族名录 · 17 位</summary>
+                  <p>按奶蛙官网编号整理。高亮名字有本作改编形象，其他成员仅列名，不计入收集。</p>
+                  <div id="family-index-list"></div>
+                </details>
+                <button id="btn-gallery-charge-tip" class="gallery-charge-tip is-hidden" type="button">
+                  查看充电福利 →
+                </button>
+              </div>
+
+              <div class="report-deck-card">
+                <h3 class="report-deck-title">我的精神报告</h3>
+                <button id="btn-tab-poster-thumb" class="report-thumb-btn" type="button" aria-label="放大精神报告">
+                  <img id="tab-report-preview-img" class="report-thumb-img" alt="精神报告预览">
+                </button>
+
+                <div class="report-deck-actions">
+                  <button id="btn-open-report-modal" class="btn-3d btn-3d-gold btn-block" type="button">查看与保存梗图</button>
+                  <div class="report-sub-actions">
+                    <button id="btn-tab-copy-challenge" class="btn-3d btn-3d-cyan btn-3d-sm" type="button">复制文案</button>
+                    <button id="btn-report-visit-up" class="btn-3d btn-3d-pink btn-3d-sm" type="button">访问 @凝望</button>
+                  </div>
+                </div>
+                <details class="report-records">
+                  <summary>查看游戏数据</summary>
+                  <div class="report-grid-stats">
+                    <div class="r-stat-box">
+                      <span class="rs-label">最高坚持关卡</span>
+                      <strong id="rep-max-stage" class="rs-val">第 1 关</strong>
+                    </div>
+                    <div class="r-stat-box">
+                      <span class="rs-label">历史峰值秒伤</span>
+                      <strong id="rep-max-dps" class="rs-val">0</strong>
+                    </div>
+                    <div class="r-stat-box">
+                      <span class="rs-label">累计粉碎砖块</span>
+                      <strong id="rep-bricks" class="rs-val">0</strong>
+                    </div>
+                    <div class="r-stat-box">
+                      <span class="rs-label">家族进化次数</span>
+                      <strong id="rep-prestiges" class="rs-val">0 次</strong>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Compact 48px Bottom Floating Dock Bar -->
+      <nav id="bottom-dock" class="bottom-dock" role="tablist" aria-label="底部功能快捷栏">
+        <div class="dock-inner">
+          <button class="deck-tab" data-tab="family" role="tab" aria-selected="false" type="button">
+            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M7 12a5 5 0 0 1 5-5"/></svg>
+            <span class="tab-title">弹珠</span>
+            <span id="tab-badge-family" class="dock-badge dock-badge-up is-hidden"></span>
+          </button>
+          <button class="deck-tab" data-tab="bili" role="tab" aria-selected="false" type="button">
+            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8C2 8 7-2 12 8c5-10 10 0 0 0"/></svg>
+            <span class="tab-title">福利</span>
+            <span id="tab-badge-bili" class="dock-badge dock-badge-up is-hidden"></span>
+          </button>
+          <button class="deck-tab" data-tab="prestige" role="tab" aria-selected="false" type="button">
+            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/></svg>
+            <span class="tab-title">进化</span>
+            <span id="tab-badge-prestige" class="dock-badge dock-badge-aqua is-hidden">可进化!</span>
+          </button>
+          <button class="deck-tab" data-tab="report" role="tab" aria-selected="false" type="button">
+            <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6q-5-3-10-1v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+            <span class="tab-title">图鉴</span>
+            <span id="tab-badge-report" class="dock-badge dock-badge-neutral">1/25</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- ================= 5 ESSENTIAL ARCADE MODALS ================= -->
+
+      <!-- ① Energetic Title Splash Overlay -->
+      <div id="modal-splash" class="modal-overlay is-open" role="dialog" aria-modal="true" aria-labelledby="splash-game-title">
+        <div class="modal-card splash-card">
+          <div class="splash-ribbon">🎁 2026 B站Toy年度礼物 · <strong>@凝望</strong> 出品</div>
+          <div class="splash-mascot-stage">
+            <canvas id="splash-mascot-canvas" width="720" height="380" aria-label="奶蛋、捧腹狂笑和惊鸿一瞥"></canvas>
+          </div>
+          <h1 id="splash-game-title" class="splash-logo">
+            <span class="logo-top">奶蛙家族</span>
+            <span class="logo-main">狂笑碎砖机</span>
+          </h1>
+          <p id="splash-tagline" class="splash-tagline">接住弹珠，打出下一张表情包！</p>
+
+          <div class="splash-guide-grid">
+            <div class="guide-step">
+              <div class="gs-icon">🕹️</div>
+              <div class="gs-title">接球加速</div>
+              <div class="gs-desc">左右滑动挡板，接球超频 4 秒</div>
+            </div>
+            <div class="guide-step">
+              <div class="gs-icon">💥</div>
+              <div class="gs-title">接取道具</div>
+              <div class="gs-desc">弹珠撞碎礼盒，点击或接住掉落道具</div>
+            </div>
+            <div class="guide-step">
+              <div class="gs-icon">🛡️</div>
+              <div class="gs-title">收集弹珠</div>
+              <div class="gs-desc">用金币强化弹珠，击破魔王核心</div>
+            </div>
+          </div>
+
+          <button id="btn-start-game" class="btn-3d btn-3d-start btn-block" type="button">
+            开始碎砖  ▶
+          </button>
+          <div class="splash-footnote">拖动或 A / D 移动　·　空格释放狂热</div>
+        </div>
+      </div>
+
+      <!-- ② @凝望 4+1 Interactive Benefits & Grand-Slam Shield Modal -->
+      <div id="modal-privilege" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="priv-headline">
+        <div class="modal-card priv-card">
+          <button id="btn-close-priv" class="modal-close-btn" type="button" aria-label="关闭">✕</button>
+          <div class="modal-kicker">@凝望　/　互动福利</div>
+          <h2 id="priv-headline" class="modal-headline">
+            🛡️ 集齐三项互动，解锁救球护盾
+          </h2>
+
+          <div class="priv-grand-banner">
+            
+            <p class="pgb-reward">
+              每 12 秒自动救 1 球，基础重装缩至 2.8 秒。<br>首次解锁赠 1 滴纯金奶滴。
+            </p>
+          </div>
+
+          <div class="priv-step-grid">
+            <button id="btn-priv-follow" class="priv-action-chip" type="button">
+              <span class="pac-top"><span class="pac-icon">➕</span><span class="pac-title">关注 @凝望</span></span>
+              <span id="priv-state-follow" class="pac-sub">宽板+25%+100金</span>
+            </button>
+            <button id="btn-priv-like" class="priv-action-chip" type="button">
+              <span class="pac-top"><span class="pac-icon">👍</span><span class="pac-title">点赞关联视频</span></span>
+              <span id="priv-state-like" class="pac-sub">全军伤害+20%</span>
+            </button>
+            <button id="btn-priv-fav" class="priv-action-chip" type="button">
+              <span class="pac-top"><span class="pac-icon">⭐</span><span class="pac-title">收藏关联视频</span></span>
+              <span id="priv-state-fav" class="pac-sub">金币 +25% · 星砂钢珠</span>
+            </button>
+            <button id="btn-priv-share" class="priv-action-chip" type="button">
+              <span class="pac-top"><span class="pac-icon">📤</span><span class="pac-title">打开分享面板</span></span>
+              <span id="priv-state-share" class="pac-sub">10s狂热+15s空投</span>
+            </button>
+          </div>
+
+          <div id="priv-guide-tip" class="priv-guide-tip">
+            关注、点赞、收藏后核验。分享补给单独领取。
+          </div>
+
+          <button id="btn-priv-verify" class="btn-3d btn-3d-gold btn-block" type="button">
+            🔄 已完成，立即核验领奖！
+          </button>
+
+          <!-- Reserved Charging Preview Banner (strictly hidden when chargeEnabled === false) -->
+          <div id="priv-charge-preview" class="priv-charge-preview is-hidden">
+            <div class="pcp-top">
+              <span class="pcp-title">包月充电福利</span>
+              <span id="priv-charge-badge" class="cv-status-badge">🔒 未开启</span>
+            </div>
+            <p class="pcp-desc">6 元 · 金币 +10%，星光挡板、星芒与报告金边<br>30 元 · 金币 +20%，棱镜珠、挡板、碎晶与报告边框<br>包月取最高档。已充电请先核验。</p>
+            <div class="pcp-actions">
+              <div class="tier-options">
+                <button id="btn-priv-charge" type="button"><strong>6 元 / 月 · 星光</strong></button>
+                <button id="btn-priv-charge30" type="button"><strong>30 元 / 月 · 棱镜</strong></button>
+              </div>
+              <button id="btn-priv-verify-charge" class="btn-3d btn-3d-gold btn-3d-xs btn-block" type="button">
+                核验包月状态
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ③ Boss Timeout Clutch +15s Share Save Modal -->
+      <div id="modal-boss-timeout" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="boss-timeout-title">
+        <div class="modal-card boss-card">
+          <div class="boss-alarm-badge">魔王挑战</div>
+          <h2 id="boss-timeout-title" class="modal-headline">⏰ 差一点就击败魔王了！</h2>
+          <p id="boss-timeout-desc" class="modal-subtext">
+            打开分享面板可续战 15 秒，每次挑战限一次。
+          </p>
+
+          <button id="btn-boss-clutch-share" class="btn-3d btn-3d-gold btn-block btn-pulse-glow" type="button">
+            打开分享面板，续战 15 秒
+          </button>
+          <button id="btn-boss-giveup" class="btn-3d btn-3d-slate btn-block" type="button">
+            回上一关攒金币
+          </button>
+        </div>
+      </div>
+
+      <!-- ⑤ 2026 Annual Gift Report Poster Modal -->
+      <div id="modal-report" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="report-modal-title">
+        <div class="modal-card report-modal-card">
+          <button id="btn-close-report" class="modal-close-btn" type="button" aria-label="关闭">✕</button>
+          <h2 id="report-modal-title" class="report-modal-heading">我的精神报告</h2>
+          <div id="report-poster-box" class="report-poster-box">
+            <img id="report-poster-img" class="report-poster-img" alt="精神报告梗图">
+          </div>
+          <div class="report-selector">
+            <button id="btn-report-prev" type="button" aria-label="上一张梗图">‹</button>
+            <span id="report-card-name" aria-live="polite"></span>
+            <button id="btn-report-next" type="button" aria-label="下一张梗图">›</button>
+          </div>
+          <div class="report-modal-btns">
+            <button id="btn-download-poster" class="btn-3d btn-3d-gold" type="button">
+              保存梗图
+            </button>
+            <button id="btn-copy-report-text" class="btn-3d btn-3d-pink" type="button">
+              复制文案
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ⑥ Collectible 奶家族谱 Character Bio Card Modal -->
+      <div id="modal-lore" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="lore-name">
+        <div class="modal-card lore-modal-card">
+          <button id="btn-close-lore" class="modal-close-btn" type="button" aria-label="关闭">✕</button>
+          <div class="lore-chip-row">
+            <span id="lore-stage-chip" class="lore-stage-chip">第 1 关解锁</span>
+            <span id="lore-tag-chip" class="lore-tag-chip">梗图改编</span>
+          </div>
+          <div class="lore-portrait-stage">
+            <img id="lore-standee-img" class="lore-standee-img" alt="梗关原画">
+          </div>
+          <h2 id="lore-name" class="lore-title">捧腹狂笑</h2>
+          <div id="lore-brick-meta" class="lore-brick-meta"></div>
+          <p id="lore-desc" class="lore-bio-box"></p>
+          <button id="btn-lore-ok" class="btn-3d btn-3d-gold btn-block" type="button">
+            用这张做精神报告
+          </button>
+        </div>
+      </div>
+
+      <div id="save-warning" role="alert" hidden></div>
+      <dialog id="save-confirm" aria-labelledby="save-title" aria-describedby="save-details">
+        <form method="dialog">
+          <h2 id="save-title"></h2>
+          <p id="save-details"></p>
+          <button id="save-cancel" type="button" autofocus>取消，保留进度</button>
+          <button id="save-accept" type="button">确认</button>
+        </form>
+      </dialog>
+      <!-- Floating Toast Stack (above modals & HUD) -->
+      <div id="global-toast-stack" class="global-toast-stack" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <!-- Exact Required Script Load Order -->
+  <script src="./js/glance.js"></script>
+  <script src="./js/atlas.js"></script>
+  <script src="./js/scenes.js"></script>
+  <script src="./js/balance.js"></script>
+  <script src="./js/config.js"></script>
+  <script src="./js/audio.js"></script>
+  <script src="./js/bili.js"></script>
+  <script src="./js/economy.js"></script>
+  <script src="./js/checkpoint.js"></script>
+  <script src="./js/physics.js"></script>
+  <script src="./js/renderer.js"></script>
+  <script src="./js/ui.js"></script>
+</body>
+</html>
