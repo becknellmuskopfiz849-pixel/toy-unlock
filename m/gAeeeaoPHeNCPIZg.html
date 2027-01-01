@@ -1,0 +1,956 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/gAeeeaoPHeNCPIZg/71437087958016-v169622/"><script>window.__TOY_META__={"toy_id":71437087958016,"author_mid":0,"room":false};window.__TOY_SLUG__="gAeeeaoPHeNCPIZg";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=71437087958016;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/gAeeeaoPHeNCPIZg/71437087958016-v169622/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>QI RPG · 一局修仙人生</title>
+  <meta name="theme-color" content="#07565a">
+  <link rel="stylesheet" href="style.css">
+
+  <link rel="icon" href="./icon-192.png">
+
+  <link rel="stylesheet" href="./mobile.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">QI RPG</div>
+      <div id="locale">渡口旧灯</div>
+      <div id="age-line"></div>
+      <nav class="top-actions">
+        <button id="bag-toggle"><i class="glyph bag"></i>丹囊</button>
+        <button id="skill-tree-toggle"><i class="glyph book"></i>功法</button>
+        <button id="timeline-toggle"><i class="glyph scroll"></i>年表</button>
+        <button id="menu-toggle" aria-label="菜单">•••</button>
+      </nav>
+    </header>
+    <div id="phase-line" class="phase-line" role="status">踏入仙途…</div>
+    <main class="main-grid">
+      <section class="battle-panel">
+        <div class="duel-row">
+          <div id="win-banner" hidden><span>斗法大捷</span></div>
+          <canvas id="spell-fx" aria-hidden="true"></canvas>
+          <div class="fighter-art hero"></div>
+          <div class="fighter-art rival"></div>
+          <article class="fighter player-side">
+            <div class="fighter-head"><h2 id="player-name"></h2><span id="player-realm"></span></div>
+            <div class="meter"><i class="glyph heart" aria-hidden="true"></i><div class="bar"><span id="player-hp-bar"></span><strong aria-label="生命" id="player-hp-text"></strong></div></div>
+            <div class="meter"><i class="glyph qi" aria-hidden="true"></i><div class="bar qi"><span id="player-qi-bar"></span><strong aria-label="灵气" id="player-qi-text"></strong></div></div>
+            <div id="player-flags" class="flags"></div>
+          </article>
+          <button id="round-number" class="round-number" title="查看招式详解"></button>
+          <article class="fighter enemy-side">
+            <div class="fighter-head"><h2 id="enemy-name"></h2><span id="enemy-realm"></span></div>
+            <div class="meter"><i class="glyph heart" aria-hidden="true"></i><div class="bar"><span id="enemy-hp-bar"></span><strong aria-label="生命" id="enemy-hp-text"></strong></div></div>
+            <div class="meter"><i class="glyph qi" aria-hidden="true"></i><div class="bar qi"><span id="enemy-qi-bar"></span><strong aria-label="灵气" id="enemy-qi-text"></strong></div></div>
+            <div id="enemy-flags" class="flags"></div>
+          </article>
+          <button id="battle-intent" aria-label="查看敌方意图"></button>
+          <div class="caption"><i class="glyph lamp"></i><span id="story-line"></span><button id="fold" aria-label="收起送行对白">×</button></div>
+        </div>
+        <button id="recent" class="hidden"></button>
+        <div id="actions" class="action-grid"></div>
+        <div id="win-summary" hidden>
+          <div class="win-story" role="status"><strong id="win-title" tabindex="-1"></strong><span id="win-move"></span></div>
+          <div id="win-gains" aria-label="本战所得"></div>
+          <div class="win-buttons">
+            <button id="win-review">重看末招</button>
+            <button id="win-next">战后拾遗 ›</button>
+          </div>
+        </div>
+        <section id="round-report" class="hidden" aria-live="polite">
+          <div id="player-feed"></div><div id="enemy-feed"></div><div id="system-feed"></div>
+        </section>
+        <details id="last-exchange" class="hidden">
+          <summary id="exchange-title">最后一回合</summary>
+          <div id="replay-stage" class="duel-row" aria-hidden="true">
+            <div class="fighter-art hero"></div><div class="fighter-art rival"></div>
+            <canvas></canvas>
+          </div>
+          <button id="replay" class="go-again">再看这一招</button>
+          <div id="exchange-log"></div>
+        </details>
+        <div id="chapter-scene" class="hidden"></div>
+        <div id="notice" role="status" class="hidden"></div>
+        <section id="reward-panel" class="reward-panel hidden">
+          <div class="section-head">
+            <h2>战利品</h2>
+            <span>三选一</span>
+          </div>
+          <div id="rewards" class="reward-grid"></div>
+        </section>
+        <section id="replacement-panel" class="replacement-panel hidden">
+          <div class="section-head">
+            <h2 id="replacement-title">替换确认</h2>
+            <span id="replacement-kind"></span>
+          </div>
+          <div id="replacement-new" class="replacement-new"></div>
+          <div id="replacement-options" class="replacement-options"></div>
+        </section>
+        <section id="breakthrough-panel" class="breakthrough-panel hidden">
+          <div class="section-head">
+            <h2>闭关突破</h2>
+            <span id="breakthrough-chance"></span>
+          </div>
+          <div id="breakthrough-body" class="replacement-new"></div>
+          <div class="panel-actions">
+            <button id="attempt-breakthrough-btn" class="primary-btn">尝试突破</button>
+            <button id="skip-breakthrough-btn" class="ghost-btn">暂缓</button>
+          </div>
+        </section>
+        <section id="heart-demon-panel" class="heart-demon-panel hidden">
+          <div class="section-head">
+            <h2>破境抉择</h2>
+            <span id="heart-summary"></span>
+          </div>
+          <p id="heart-preview"></p>
+          <div class="panel-actions">
+            <button class="primary-btn" id="look-mirror">入定问心</button>
+            <button class="ghost-btn" id="defer-heart">暂缓</button>
+          </div>
+          <div id="heart-demon-options" class="heart-demon-grid"></div>
+        </section>
+        <section id="talent-panel" class="talent-panel hidden">
+          <div class="section-head">
+            <h2>道基天赋</h2>
+            <span>三选一</span>
+          </div>
+          <div id="talents-choice" class="talent-grid"></div>
+        </section>
+        <section id="near-death-panel" class="near-death-panel hidden">
+          <div class="section-head">
+            <h2>濒死抉择</h2>
+            <span id="near-death-odds"></span>
+          </div>
+          <div id="near-death-reason" class="replacement-new"></div>
+          <div id="near-death-options" class="near-death-grid"></div>
+        </section>
+        <section id="illustration" class="hidden"></section>
+        <section id="tribulation-panel" class="tribulation-panel hidden">
+          <div class="section-head">
+            <h2>雷劫临身</h2>
+            <span id="tribulation-odds"></span>
+          </div>
+          <div id="tribulation-reason" class="replacement-new"></div>
+          <div id="tribulation-options" class="tribulation-grid"></div>
+        </section>
+        <section id="preparation-panel" class="preparation-panel hidden">
+          <div class="section-head">
+            <h2>营地整备</h2>
+            <span id="preparation-materials">灵材 0 · 药材 0</span>
+          </div>
+          <div id="camp-tabs">
+            <button data-bench=""><i class="glyph loot"></i>行囊</button>
+            <button data-bench="brew"><i class="glyph loot" style="--x:1"></i>炼丹</button>
+            <button data-bench="forge"><i class="glyph loot" style="--x:2"></i>炼器</button>
+            <button id="skip-preparation-btn" class="primary-btn">继续择路 ›</button>
+          </div>
+          <div id="camp-inventory"></div>
+          <div id="forge-list"><div id="artifact-upgrades" class="preparation-list"></div></div>
+          <div id="brew-list"><div id="alchemy-recipes" class="preparation-list"></div></div>
+        </section>
+        <section id="route-panel" class="route-panel hidden">
+          <div class="section-head">
+            <h2>选择路线</h2>
+            <span id="road-status"></span>
+          </div>
+          <div id="route-picks" role="group" aria-label="点选预览路线"></div>
+          <div id="routes" class="route-grid"></div>
+        </section>
+        <section id="encounter-panel" class="encounter-panel hidden">
+          <div class="section-head">
+            <h2 id="encounter-title">奇遇</h2>
+            <span id="encounter-penalty"></span>
+          </div>
+          <p id="encounter-text"></p>
+          <div id="encounter-reward" class="encounter-reward"></div>
+          <div id="next-battle" class="next-battle"></div>
+        </section>
+        <button id="continue-btn" class="primary-btn hidden">继续</button>
+        <button id="restart-btn" class="primary-btn hidden">再入仙途</button>
+      </section>
+    </main>
+    <dialog id="skills-book" aria-label="功法谱">
+      <div class="book-head"><h2>功法谱</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <section id="skill-tree-panel" class="skill-tree-panel hidden">
+          <div class="section-head">
+            <h2>功法树</h2>
+            <span id="skill-tree-state">局后可洗点</span>
+          </div>
+          <div id="skill-tree-list" class="skill-tree-list"></div>
+        </section>
+
+    </dialog>
+    <dialog id="workshop-book" aria-label="自创内容">
+      <div class="book-head"><h2>自创内容</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <section id="workshop-panel" class="workshop-panel hidden">
+          <div class="section-head">
+            <h2>内容工坊</h2>
+            <span id="workshop-state">本地内容包</span>
+          </div>
+          <div class="workshop-tabs">
+            <button id="workshop-tab-skills" class="ghost-btn active">技能</button>
+            <button id="workshop-tab-artifacts" class="ghost-btn">法器</button>
+            <button id="workshop-tab-elixirs" class="ghost-btn">丹药</button>
+          </div>
+          <div id="workshop-list" class="workshop-list"></div>
+          <div class="panel-actions workshop-actions">
+            <button id="workshop-add-btn" class="ghost-btn">新增</button>
+            <button id="workshop-save-btn" class="primary-btn">保存并编译</button>
+            <button id="workshop-reset-btn" class="ghost-btn">清空自创内容</button>
+          </div>
+        </section>
+
+    </dialog>
+    <dialog id="bag-book" aria-label="丹囊">
+      <div class="book-head"><h2>丹囊</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <section><div class="section-head"><h2>随身丹药</h2>
+            <span id="elixir-count">0 / 6</span>
+          </div>
+          <div id="elixirs" class="elixir-list"></div>
+        </section>
+
+    </dialog>
+    <dialog id="guide-book" aria-label="招式详解">
+      <div class="book-head"><h2>招式详解</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <div id="guide-list"></div>
+    </dialog>
+
+    <dialog id="intent-book" aria-label="观其气机">
+      <div class="book-head"><h2>观其气机</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <div id="intent-detail"></div>
+    </dialog>
+    <dialog id="menu-book" aria-label="行囊">
+      <div class="book-head"><h2>行囊</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <button id="pwa-open"><img src="./icon-192.png" width="52" height="52" alt="">
+        <span><strong>道途存档</strong><span id="save-label">正在读取道途…</span></span></button>
+      <div class="menu-items">
+        <button id="details-toggle" class="ghost-btn">角色详情与战报</button>
+        <button id="sound-menu" class="ghost-btn">音乐与音效</button>
+        <button id="home-toggle" class="ghost-btn">开始界面与新手教程</button>
+        <button id="guide-toggle" class="ghost-btn">招式详解</button>
+        <button hidden id="workshop-toggle" class="ghost-btn">内容工坊</button>
+        <button id="about-toggle" class="ghost-btn">关于与玩法</button>
+        <button id="reset-btn" class="ghost-btn">重新开局</button>
+      </div>
+    </dialog>
+
+    <div id="details-modal" class="details-modal hidden" role="dialog" aria-modal="true" aria-labelledby="details-title">
+      <div class="details-backdrop"></div>
+      <aside class="details-panel">
+        <div class="details-head">
+          <div>
+            <h2 id="details-title">角色详情</h2>
+            <p>法器、天赋、材料、年表与完整记录</p>
+          </div>
+          <button id="details-close" class="ghost-btn">关闭</button>
+        </div>
+
+        <div class="details-grid">
+        <section>
+          <div class="section-head">
+            <h2>构筑</h2>
+            <span id="battle-index">0</span>
+          </div>
+          <div id="build-archetype" class="build-title">未成型</div>
+          <div id="build-schools" class="small-list"></div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <h2>修为</h2>
+            <span id="cultivation-count">0</span>
+          </div>
+          <div id="breakthrough-side" class="small-list"></div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <h2>寿元</h2>
+            <span id="life-count">0 / 0</span>
+          </div>
+          <div id="life-side" class="small-list"></div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <h2>魂魄</h2>
+            <span id="soul-state">肉身</span>
+          </div>
+          <div id="soul-side" class="small-list"></div>
+        </section>
+
+
+          <section>
+            <div class="section-head">
+              <h2>材料</h2>
+              <span id="material-count">0 / 0</span>
+            </div>
+            <div id="materials-side" class="small-list"></div>
+          </section>
+
+          <section>
+            <div class="section-head">
+              <h2>天赋</h2>
+              <span id="talent-count">0 / 8</span>
+            </div>
+            <div id="talents" class="small-list"></div>
+          </section>
+
+          <section>
+            <div class="section-head">
+              <h2>法器</h2>
+              <span id="artifact-count">0 / 3</span>
+            </div>
+            <div id="artifacts" class="small-list"></div>
+          </section>
+
+          <section>
+            <div class="section-head">
+              <h2>道途年表</h2>
+              <span id="chronicle-count">0</span>
+            </div>
+            <button id="chronicle-open" class="ghost-btn detail-inline-btn">展开年表</button>
+            <div id="chronicle-list" class="timeline-list"></div>
+          </section>
+
+          <section>
+            <div class="section-head">
+              <h2>飞升榜</h2>
+              <span id="records-count">0 / 0</span>
+            </div>
+            <div id="records-list" class="records-list"></div>
+          </section>
+
+          <section>
+            <div class="section-head">
+            <h2>近期战报与记录</h2>
+              <span id="log-count">0</span>
+            </div>
+            <div id="logs" class="logs"></div>
+          </section>
+        </div>
+      </aside>
+    </div>
+    <div id="chronicle-modal" class="chronicle-modal hidden" role="dialog" aria-modal="true" aria-labelledby="chronicle-title">
+      <div class="chronicle-backdrop"></div>
+      <section class="chronicle-panel">
+        <div class="details-head">
+          <div>
+            <h2 id="chronicle-title">完整道途年表</h2>
+            <p>从入道到终局，一局修仙史尽在此处</p>
+          </div>
+          <button id="chronicle-close" class="ghost-btn">关闭</button>
+        </div>
+        <div id="chronicle-full-list" class="chronicle-full-list"></div>
+      </section>
+    </div>
+    <div id="about-modal" class="about-modal hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <div class="about-backdrop"></div>
+      <section class="about-panel">
+        <div class="details-head">
+          <div>
+            <h2 id="about-title">关于 QI RPG</h2>
+            <p>一局修仙人生，从凡人搏杀到羽化飞升。</p>
+          </div>
+          <button id="about-close" class="ghost-btn">关闭</button>
+        </div>
+        <div class="about-content">
+          <section>
+            <h3>游戏简介</h3>
+            <p>QI RPG 是一个本地运行的修仙 roguelike。你会在战斗、择路、闭关、渡劫、炼丹、炼器和功法取舍之间推进一段道途年表。年龄、寿元、劫气和雷劫会持续施压；飞升即为胜利，寿尽、战死或身死道销都会留下道途遗卷。</p>
+          </section>
+          <section>
+            <h3>基本操作</h3>
+            <ul>
+              <li>打开游戏即进入首战。右上角菜单可重新开局，将放弃当前道途。</li>
+              <li>点敌方气泡查看意图，点回合数查看全部招式。下方招式点一次就会出招，服丹请打开上方丹囊。</li>
+              <li>战后从奖励中三选一，满槽时会进入替换确认。</li>
+              <li>营地可强化法器、炼制丹药。手机上点路线小图可预览，展开「细看」了解机缘，点「前往」才会出发。</li>
+              <li>“功法”可查看已悟功法，并在局后消耗修为装备或洗练。</li>
+              <li>菜单里的“角色详情与战报”可查看法器、天赋、材料、飞升榜和完整道途年表。</li>
+              <li>点菜单中的「道途存档」查看和备份进度。自创内容请使用本地服务版。</li>
+            </ul>
+          </section>
+          <section>
+            <h3>游玩提示</h3>
+            <ul>
+              <li>高风险路线收益更高，但会积累劫气并提高战间雷劫概率。</li>
+              <li>低风险也可能耗尽余寿。比较预计耗年、余寿和劫气，再决定去处。</li>
+              <li>Boss 会按路线主题出现，注意意图提示和“蓄势、压迫、破绽”节奏。</li>
+              <li>法器共鸣、流派循环、技能熟练度和丹药补给会显著影响中后期强度。</li>
+            </ul>
+          </section>
+        </div>
+      </section>
+    </div>
+  </div>
+  <dialog id="arrival" aria-label="一局修仙人生 · 一局修仙人生">
+    <div id="title-page">
+      <button id="sound-home" aria-label="音乐与音效" title="音乐与音效">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M10 4 21 2v14a4 3 0 1 1-2-2.6V7l-9 2v9a4 3 0 1 1-2-2.6V4.4Z"/><path id="sound-slash" d="M2 2 22 22" stroke="currentColor" stroke-width="2.4"/></svg>
+      </button>
+      <div class="cover-scene" role="img" aria-label="QI RPG 一局修仙人生，青衣剑客从渡口踏云而起"></div>
+      <div class="title-dock">
+        <div class="dock-copy"><i class="glyph lamp"></i><div><strong>一局修仙人生</strong><small id="title-note">一盏旧灯，照你入道。</small></div></div>
+        <div class="dock-buttons">
+          <button id="learn"><i class="glyph book"></i>新手教程</button>
+          <button id="depart" autofocus><i class="glyph" style="--x:1"></i><span id="depart-text">开始修行</span></button>
+        </div>
+      </div>
+    </div>
+    <section id="lesson" hidden>
+      <header><strong>渡口试招</strong><span id="step-num"></span><button id="skip-lesson">跳过教程</button></header>
+      <div class="practice-stage">
+        <span id="practice-qi"></span><span id="practice-intent"></span>
+        <div class="fighter-art hero"></div><div class="fighter-art rival"></div>
+      </div>
+      <div class="practice-panel">
+        <h2 id="lesson-title"></h2>
+        <p id="lesson-note" aria-live="polite"></p>
+        <div id="practice-choices">
+          <button><i class="glyph"></i>集气<small>0 气</small></button>
+          <button><i class="glyph" style="--x:1"></i>轻击<small>1 气</small></button>
+          <button><i class="glyph" style="--x:2"></i>防御<small>1 气</small></button>
+        </div>
+        <button id="graduate" hidden>踏上道途</button>
+        <button id="back-title">返回首页</button>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="sound-book" aria-labelledby="sound-heading">
+    <div class="book-head"><h2 id="sound-heading">音乐与音效</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+    <div class="sound-row"><label for="music-level">背景音乐</label><output for="music-level"></output>
+      <button id="music-switch" aria-label="背景音乐" aria-pressed="true">开</button>
+      <input id="music-level" type="range" min="0" max="100" step="1" value="45"></div>
+    <div class="sound-row"><label for="fx-level">游戏音效</label><output for="fx-level"></output>
+      <button id="fx-switch" aria-label="游戏音效" aria-pressed="true">开</button>
+      <input id="fx-level" type="range" min="0" max="100" step="1" value="65"></div>
+    <p id="sound-status" role="status"></p>
+    <button id="sound-test" class="primary-btn">试听剑鸣</button>
+  </dialog>
+  <script src="sound.js"></script>
+      <div id="resume-note" role="status" hidden></div>
+    <div id="storage-warning" role="alert" hidden>当前进度未能保存。请允许本站存储数据并检查剩余空间，暂勿刷新。</div>
+    <dialog id="run-recover" aria-label="读档提示">
+      <h2>道途存档</h2><p id="run-problem"></p>
+      <div class="menu-items">
+        <button id="run-reload" class="primary-btn">重新载入</button>
+        <button id="run-discard" class="ghost-btn" hidden>备份旧档并重开</button>
+      </div>
+    </dialog>
+    <dialog id="pwa-book" aria-label="随身道途">
+      <div class="book-head"><h2>随身道途</h2><form method="dialog"><button class="ghost-btn">关闭</button></form></div>
+      <div class="pwa-art">
+        <img src="./icon-192.png" alt="" width="72" height="72">
+        <div><strong>一局修仙人生</strong><span id="cache-state" role="status">网页版 · 本机存档</span></div>
+      </div>
+      <h3>本机存档</h3>
+      <p id="save-info">尚无存档</p>
+      <p>每次行动后自动保存。下次用同一浏览器在此页面打开就能继续。换设备、清除本站数据或使用无痕模式可能丢失进度。</p>
+      <div class="pwa-files">
+        <button id="run-out" class="ghost-btn">导出存档</button>
+        <button id="run-in" class="ghost-btn">导入存档</button>
+        <input type="file" id="run-file" hidden accept=".json,application/json">
+      </div>
+      <p id="transfer-info" hidden role="status"></p>
+      </dialog>
+
+  <script src="./mobile.js"></script>
+  <script src="./progress.js"></script>
+  <script src="./engine.js"></script>
+  <script src="./qi_wasm_bridge.js"></script>
+  <script src="comic.js"></script>
+  <script src="chapters.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
