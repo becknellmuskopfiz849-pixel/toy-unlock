@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/shenyuan-miku/61512555428864-v166056/"><script>window.__TOY_META__={"toy_id":61512555428864,"author_mid":0,"room":false};window.__TOY_SLUG__="shenyuan-miku";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=61512555428864;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/shenyuan-miku/61512555428864-v166056/index.html");}</script><meta charset="utf-8"><link rel="icon" href="data:,">
+<script data-legacy-polyfill>(function(){
+var A=Array.prototype,S=String.prototype,W=window,D=function(o,k,f){if(!o||o[k])return;try{Object.defineProperty(o,k,{value:f,writable:true,configurable:true});}catch(e){o[k]=f;}};
+D(Object,'fromEntries',function(it){var r={};Array.from(it).forEach(function(p){r[p[0]]=p[1];});return r;});
+D(Object,'hasOwn',function(o,k){return Object.prototype.hasOwnProperty.call(o,k);});
+function fl(a,n,o){for(var i=0;i<a.length;i++){if(!(i in a))continue;var v=a[i];if(n>0&&Array.isArray(v))fl(v,n-1,o);else o.push(v);}return o;}
+D(A,'flat',function(n){return fl(this,n===undefined?1:Number(n)||0,[]);});
+D(A,'flatMap',function(f,t){return fl(A.map.call(this,f,t),1,[]);});
+var at=function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return n<0||n>=this.length?undefined:this[n];};
+D(A,'at',at);D(S,'at',function(n){return at.call(String(this),n);});
+D(A,'findLast',function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return this[i];});
+D(A,'findLastIndex',function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return i;return -1;});
+D(S,'trimStart',S.trimLeft||function(){return this.replace(/^\s+/,'');});
+D(S,'trimEnd',S.trimRight||function(){return this.replace(/\s+$/,'');});
+D(S,'replaceAll',function(a,b){if(a instanceof RegExp)return this.replace(a,b);return this.split(a).join(typeof b==='function'?b(a):b);});
+D(S,'matchAll',function(re){var o=[],m,r=new RegExp(re,re.flags||'g');while((m=r.exec(this))){o.push(m);if(!m[0])r.lastIndex++;}return o[Symbol.iterator]();});
+if(W.Promise){
+D(Promise,'allSettled',function(l){return Promise.all(Array.from(l).map(function(p){return Promise.resolve(p).then(function(v){return{status:'fulfilled',value:v};},function(e){return{status:'rejected',reason:e};});}));});
+D(Promise.prototype,'finally',function(f){var C=Promise;return this.then(function(v){return C.resolve(f()).then(function(){return v;});},function(e){return C.resolve(f()).then(function(){throw e;});});});
+D(W,'queueMicrotask',function(f){Promise.resolve().then(f);});
+}
+if(typeof globalThis==='undefined')W.globalThis=W;
+D(W,'structuredClone',function(v){return JSON.parse(JSON.stringify(v));});
+// Chromium 88 及更老：页面被旋转时，按键菜单这些 DOM 被压到 3D 画布下面，点得到看不见，小地图因为也是画布才露出来（2026-11-07 用老内核实测复现，隐藏画布后全部正常）。把最大画布的同级元素提成独立合成层就好；只对老内核生效，它会改变层叠上下文，新内核不碰
+(function(){var m=/Chrome\/(\d+)/.exec(navigator.userAgent);if(!m||+m[1]>=96)return;
+function lift(){var cs=document.getElementsByTagName('canvas'),c=null,a=0,i;for(i=0;i<cs.length;i++){var s=cs[i].width*cs[i].height;if(s>a){a=s;c=cs[i];}}
+if(!c)return;for(var n=c;n&&n!==document.documentElement;n=n.parentElement){var p=n.parentElement;if(!p)break;for(var e=p.firstElementChild;e;e=e.nextElementSibling){if(e!==n&&e.tagName!=='SCRIPT'&&e.tagName!=='STYLE'&&e.tagName!=='CANVAS'&&!e.style.willChange)e.style.willChange='transform';}}}
+setInterval(lift,1000);})();
+if(W.Element){var E=Element.prototype;
+D(E,'replaceChildren',function(){while(this.firstChild)this.removeChild(this.firstChild);for(var i=0;i<arguments.length;i++)this.appendChild(typeof arguments[i]==='string'?document.createTextNode(arguments[i]):arguments[i]);});
+D(E,'toggleAttribute',function(n,f){var on=f===undefined?!this.hasAttribute(n):!!f;if(on)this.setAttribute(n,'');else this.removeAttribute(n);return on;});
+}
+})();</script>
+<script data-capsule-guard>(function () {
+  var root = document.documentElement, pending = false, marked = [];
+  var targets = [
+    '#hud','#hud-layer','#cornerTools','#hud-top','#topBtns','#topbar',
+    '#menu','#modal','#panel','#pause','#dialog','#overlay','#menuStart','#menuPause',
+    '#menuOverlay','#pauseOverlay','#menuMain','#screen-menu','#settingsOverlay',
+    '.yj','.panelWrap','.screen-overlay','#ach-popup','#toast','.overlay','.screen','.modal','.menu-overlay','.menu-screen','.full-screen',
+    '[id$="-overlay"],[id$="Overlay"],[id^="screen-"],[role="dialog"]',
+    '#stage > nav,body > nav,body > header,body > button,#stage > button',
+    '#stage > .panel,body > .panel,#stage > .layer,body > .layer'
+  ].join(',');
+  var style = document.createElement('style');
+  style.textContent =
+    '[data-toy-edge="top"]{top:var(--toy-edge)!important;max-height:var(--toy-limit)!important}' +
+    '[data-toy-edge="left"]{left:var(--toy-edge)!important;max-width:var(--toy-limit)!important}' +
+    '[data-toy-edge="right"]{right:var(--toy-edge)!important;left:auto!important;max-width:var(--toy-limit)!important}';
+  style.textContent +=
+    '[data-toy-padded][data-toy-edge="top"]{padding-top:var(--toy-padding)!important}' +
+    '[data-toy-padded][data-toy-edge="left"]{padding-left:var(--toy-padding)!important}' +
+    '[data-toy-padded][data-toy-edge="right"]{padding-right:var(--toy-padding)!important}' +
+    '[data-toy-edge] > .panel,[data-toy-edge] > .menu-card,[data-toy-edge] > .modal-card,' +
+    '[data-toy-edge] > .card,[data-toy-edge] > .title-card{max-height:100%;overflow-y:auto}';
+  document.head.appendChild(style);
+
+  function clear() {
+    marked.forEach(function (el) {
+      el.removeAttribute('data-toy-edge');
+      el.style.removeProperty('--toy-edge');
+      el.style.removeProperty('--toy-limit');
+      el.style.removeProperty('--toy-padding');
+      el.removeAttribute('data-toy-padded');
+    });
+    marked = [];
+  }
+  function layout() {
+    pending = false;
+    var top = parseFloat(root.style.getPropertyValue('--toy-screen-top'));
+    if (!top || !document.body) return;
+    var stage = document.getElementById('stage');
+    var rotation = Number(root.getAttribute('data-toy-spin'));
+    var nodes = document.querySelectorAll(targets);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.hasAttribute('data-toy-native') || el.closest('[data-toy-edge]') || el.querySelector('canvas#gl,canvas#game-canvas,canvas#c3d')) continue;
+      var r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.bottom <= 0 || r.top >= top - 0.5) continue;
+      var s = getComputedStyle(el);
+      if (s.position !== 'absolute' && s.position !== 'fixed') continue;
+      // 只处理贴边层。居中弹窗由外层约束，保留自身的 transform 和动画。
+      if ((s.transform !== 'none' && el.id !== 'ach-popup' && el.id !== 'toast') || r.top < -2) continue;
+      var spin = stage && stage.contains(el) ? rotation : 0;
+      var edge = spin === 1 ? 'left' : spin === -1 ? 'right' : 'top';
+      var pos = parseFloat(s[edge]);
+      if (!isFinite(pos)) continue;
+      var scale = r.height / ((spin ? el.offsetWidth : el.offsetHeight) || r.height);
+      var offset = Math.ceil((top - r.top) / scale);
+      var limit = Math.max(1, Math.floor((innerHeight - top) / scale));
+      var cap = spin ? s.maxWidth : s.maxHeight;
+      var old = /px$/.test(cap) ? parseFloat(cap) : NaN;
+      if (isFinite(old)) limit = Math.min(limit, old);
+      // 已用安全区做内边距的滚动菜单，改为限制滚动视口，避免双倍留白。
+      var pad = parseFloat(s.getPropertyValue('padding-' + edge));
+      if (offset >= 32 && pad >= offset) {
+        el.style.setProperty('--toy-padding', (pad - offset) + 'px');
+        el.setAttribute('data-toy-padded', '');
+      }
+      el.style.setProperty('--toy-edge', (pos + offset) + 'px');
+      el.style.setProperty('--toy-limit', limit + 'px');
+      el.setAttribute('data-toy-edge', edge);
+      marked.push(el);
+    }
+    marked = marked.filter(function (el) { return root.contains(el); });
+  }
+  function schedule() {
+    if (!pending) { pending = true; requestAnimationFrame(layout); }
+  }
+  function reset() { clear(); schedule(); }
+  window.addEventListener('toy-safe-layout', reset);
+  window.addEventListener('resize', reset);
+  function start() {
+    schedule();
+    window.addEventListener('load', reset);
+    setTimeout(reset, 400);
+    // 不监听每帧的数字、粒子与坐标。仅在切换面板、菜单或控件时重新检查。
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var m = records[i];
+        if (m.type === 'attributes' ? m.target.matches(targets) :
+            m.addedNodes.length && m.addedNodes[0].nodeType === 1 &&
+            (m.target === document.body || m.target.id === 'stage' || m.addedNodes[0].matches(targets))) {
+          schedule(); return;
+        }
+      }
+    }).observe(document.body, { subtree:true, childList:true, attributes:true, attributeFilter:['hidden','class','open'] });
+    document.addEventListener('click', schedule, true);
+    document.addEventListener('keydown', schedule, true);
+  }
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start);
+})();</script>
+<script data-safe-area>(function () {
+  var doc = document.documentElement, stage = null, area = { top: 0, right: 0, bottom: 0, left: 0 }, hasSdk = false;
+  var N = ['--sat', '--sar', '--sab', '--sal'], P = ['--pt', '--pr', '--pb', '--pl'], V = ['top', 'right', 'bottom', 'left'];
+
+  function clamp(v) { v = Math.round(Number(v) || 0); return v > 0 ? (v > 160 ? 160 : v) : 0; }
+
+  // #stage 的旋转：读 matrix，b≈+1 是 rotate(90deg)，b≈-1 是 rotate(-90deg)
+  function spin() {
+    if (!stage) stage = document.getElementById('stage');
+    if (!stage) return 0;
+    var t = '';
+    try { t = getComputedStyle(stage).transform; } catch (e) { return 0; }
+    if (!t || t === 'none') return 0;
+    var m = t.match(/matrix\(([^)]+)\)/);
+    if (!m) return 0;
+    var p = m[1].split(','), b = parseFloat(p[1]) || 0;
+    if (b > 0.01) return 1;
+    if (b < -0.01) return -1;
+    return 0;
+  }
+
+  // 物理方向 -> 舞台方向
+  function map(a, r) {
+    if (r === 1) return { top: a.right, right: a.bottom, bottom: a.left, left: a.top };
+    if (r === -1) return { top: a.left, right: a.top, bottom: a.right, left: a.bottom };
+    return a;
+  }
+
+  function paint() {
+    var r = spin(), top = area.top;
+    // 横屏作者栏和展开胶囊、竖屏状态栏下的双胶囊。旧版仅返回状态栏，取下限而不重复叠加。
+    var portrait = matchMedia('(orientation: portrait)').matches;
+    var phone = /BiliApp|bilibili/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches;
+    if (immersive || phone) {
+      top = Math.max(top, portrait ? 100 : 56);
+    }
+    var s = map({top:top, right:area.right, bottom:area.bottom, left:area.left}, r);
+    doc.style.setProperty('--toy-screen-top', top + 'px');
+    doc.setAttribute('data-toy-spin', r);
+    for (var i = 0; i < 4; i++) {
+      var val = clamp(s[V[i]]);
+      doc.style.setProperty(N[i], val + 'px');
+      // 老页面用的是 --pt/--pr/--pb/--pl（部分来自 env()）。
+      // 2026-11-25 修：SDK 已返回 safeArea 或页面已旋转（r !== 0）时，四个方向必须全部写入映射值（含 0px），
+      // 否则 removeProperty 会回落到未旋转的竖屏 env(safe-area-inset-*)，把 #stage 里的 --sat/--sab 覆盖错位。
+      if (hasSdk || r !== 0 || val > 0) doc.style.setProperty(P[i], val + 'px');
+      else doc.style.removeProperty(P[i]);
+    }
+    window.dispatchEvent(new Event("toy-safe-layout"));
+  }
+
+  var immersive;
+  function set(s) {
+    if (!s) return;
+    if (typeof s.immersive === "boolean") immersive = s.immersive;
+    if (!s.safeArea) { paint(); return; }
+    var a = s && s.safeArea ? s.safeArea : {};
+    hasSdk = !!(s && s.safeArea);
+    area = { top: clamp(a.top), right: clamp(a.right), bottom: clamp(a.bottom), left: clamp(a.left) };
+    paint();
+  }
+
+  function refetch() {
+    var sdk = window.toy;
+    if (!sdk || typeof sdk.getContainerState !== 'function') return;
+    try {
+      var r = sdk.getContainerState();
+      if (r && typeof r.then === 'function') r.then(function (s) { set(s); }, function () { /* 网页端没有容器状态 */ });
+      else if (r) set(r);
+    } catch (e) { /* 同上，unsupported 时按普通浏览器布局 */ }
+  }
+
+  // 先把四个变量给成 0，页面 CSS 里写 calc(... + var(--sab)) 不会整条失效
+  paint();
+
+  function boot() {
+    stage = document.getElementById('stage');
+    paint();
+    if (!window.toy && /BiliApp|bilibili/i.test(navigator.userAgent) &&
+        !document.querySelector('script[src*="/toy/app/sdk/toy-sdk.js"]')) {
+      var script = document.createElement('script');
+      script.src = 'https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js';
+      document.head.appendChild(script);
+    }
+    var tries = 0;
+    (function wait() {
+      var sdk = window.toy;
+      if (!sdk || typeof sdk.getContainerState !== 'function') { if (++tries < 40) setTimeout(wait, 500); return; }
+      refetch();
+      try { if (typeof sdk.onContainerChange === 'function') sdk.onContainerChange(set); } catch (e) { }
+    })();
+  }
+
+  // 横竖屏切换、窗口尺寸变化后要重读：方向和尺寸都会变，且旋转方向可能跟着变
+  var t1 = 0, t2 = 0;
+  function again() {
+    paint();
+    clearTimeout(t1); clearTimeout(t2);
+    t1 = setTimeout(function () { paint(); }, 80);
+    t2 = setTimeout(function () { paint(); refetch(); }, 320);
+  }
+  window.addEventListener('resize', again);
+  window.addEventListener('orientationchange', again);
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();</script>
+
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0d0b14">
+<title>深渊秘窟</title>
+<link rel="stylesheet" href="style.css?v=0.5.14">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="stage">
+  <canvas id="gl" aria-label="游戏画面"></canvas>
+  <div id="hud" hidden>
+    <div id="curse-dark" hidden></div>
+    <div id="hud-tl" class="card">
+      <div id="hearts"></div>
+      <div id="res"></div>
+      <div id="stats"></div>
+      <div id="room-rates"></div>
+      <div id="floor-name"></div><div id="training-score"></div>
+      <div id="curse-line"></div>
+      <div id="next-rooms"></div>
+      <div id="active-slot" hidden></div>
+      <div id="items" title="点击打开秘宝背包（快捷键 B）"></div>
+      <div id="hud-demo" hidden>无敌模式</div>
+    </div>
+    <div id="hud-tr">
+      <div id="tr-btns">
+        <button id="btn-auto" type="button">自动射击：关</button>
+        <button id="btn-bag" type="button">秘宝背包</button>
+        <button id="btn-view" type="button">视角：全景</button>
+        <button id="btn-pause" type="button" aria-label="菜单">菜单</button>
+        <button id="btn-full" type="button" aria-label="全屏">全屏</button>
+      </div>
+      <canvas id="minimap" width="168" height="108"></canvas>
+    </div>
+    <div id="toasts"></div>
+    <div id="floats"></div>
+    <div id="banner" hidden><div id="banner-t"></div><div id="banner-s"></div><div id="banner-d"></div></div>
+    <div id="dialogue" hidden><div id="dlg-speaker"></div><div id="dlg-text"></div></div>
+    <div id="hint" hidden></div>
+    <div id="overdraft-bar" hidden><div class="od-head"><span id="od-label">透支爆发</span><b id="od-time">5.0s</b></div><div class="od-track"><i id="od-fill"></i></div></div>
+    <button type="button" id="active-btn" hidden><span class="ab-top"><b id="ab-key">R</b><span id="ab-name">透支 Lv.1</span></span><span id="ab-state">就绪</span><span class="ab-track"><i id="ab-fill"></i></span></button>
+    <div id="bossbar" hidden><div id="boss-name"></div><i><b id="boss-fill"></b></i></div>
+    <div id="keys" class="card"></div>
+    <div id="touch">
+      <div id="joy" class="stick"><div class="knob" id="joy-knob"></div><span>移动</span></div>
+      <div id="aim" class="stick"><div class="knob" id="aim-knob"></div><span>瞄准射击</span></div>
+      <button type="button" class="tb" id="b-bomb">炸弹</button>
+      <button type="button" class="tb" id="b-act">互动</button>
+      <button type="button" class="tb" id="b-active" hidden>秘器</button>
+      <button type="button" class="tb" id="b-dash" hidden>冲刺</button>
+    </div>
+  </div>
+
+  <div id="menu" class="overlay">
+    <div class="menu-box">
+      <h1>深渊秘窟</h1>
+      <p class="sub">三层地牢肉鸽 · 6 大独立道具池 × 1~5 级乘算构筑 · 全新特殊房间体系</p>
+      <p id="menu-info" class="best"></p>
+      <p id="save-broken" class="hint" hidden style="color:#f87171"></p>
+      <div class="btns col">
+        <button class="primary" data-act="continue" type="button" id="btn-continue" hidden>继续探险<small id="continue-info"></small></button>
+        <button class="primary" data-act="new" type="button" id="btn-new">开始探险<small>三层深渊 · 重燃星穹</small></button>
+        <button data-act="practice" type="button" id="btn-practice">测试靶场<small>假人验证寒霜与秘宝</small></button>
+        <button data-act="dex" type="button" id="btn-dex">图鉴<small>道具与怪物收集</small></button>
+        <button data-act="help" type="button">玩法说明</button>
+        <button data-act="settings" type="button">设置</button>
+        <button type="button" data-game-updates>更新日志</button>
+      </div>
+      <p class="menu-promo"><a class="fd-promo-btn fd-follow" data-author-home href="https://space.bilibili.com/16214353" target="_blank" rel="noopener noreferrer">关注飞刀班长</a><button type="button" class="fd-promo-btn fd-share" data-toy-share data-share-title="深渊秘窟">分享给朋友</button><button type="button" class="fd-promo-btn fd-more" data-toy-more>更多游戏</button></p>
+      <p class="foot">原创俯视地牢冒险 · 角色、怪物与秘宝均为原创设计</p>
+    </div>
+  </div>
+  <div id="panel" class="overlay dim" hidden></div>
+  <div id="loading"><div class="ld-title">深渊秘窟</div><div id="ld-text">秘窟的门正在打开…</div><button id="ld-retry" type="button" hidden>重新加载</button></div>
+</div>
+<script>window.FeidaoPerkConfig={"target":"法杖","skins":false,"plays":[{"id":"runestart","name":"秘焰开局","desc":"单机时开局自带两件随机秘宝（这一局不计最高纪录）"}],"videos":[]};</script>
+<script>
+window.addEventListener('error', function (e) {
+  var t = document.getElementById('ld-text'), l = document.getElementById('loading'), b = document.getElementById('ld-retry');
+  if (!l || l.hidden) return;
+  if (t) t.textContent = '加载失败：' + ((e && e.message) || '资源读取出错') + '，请重试。';
+  if (b) { b.hidden = false; b.onclick = function () { location.reload(); }; }
+}, true);
+</script>
+<!-- 更新日志随游戏包发布；后续更新在此处向前追加记录。 -->
+<style>
+#game-updates{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.78);color:#ece8f4;font:16px/1.7 system-ui,sans-serif;touch-action:auto}
+#game-updates[hidden]{display:none!important}
+#game-updates .updates-card{box-sizing:border-box;width:100%;max-width:560px;max-height:85vh;overflow:auto;overscroll-behavior:contain;padding:22px;border:1px solid #7a6aa0;border-radius:12px;background:#1c1828;text-align:left}
+#game-updates h2{margin:0 0 14px;font-size:24px;color:#fff}#game-updates h3{margin:12px 0 4px;font-size:18px;color:#fff}#game-updates time{color:#c0b0e0}#game-updates p{margin:8px 0 18px}#game-updates button{display:block;width:100%;min-height:44px;padding:8px;border:1px solid #a090c8;border-radius:7px;background:#3a2e5a;color:#fff;font:inherit;cursor:pointer}
+#game-updates #game-updates-close{position:sticky;top:-22px;z-index:1;margin:0 0 12px}
+</style>
+<div id="game-updates" hidden role="dialog" aria-modal="true" aria-labelledby="game-updates-title"><section class="updates-card"><h2 id="game-updates-title">更新日志</h2><article><time datetime="2026-12-30">2026-12-30</time><h3>0.5.14 修复冰刃无效果、地图全透视与音乐音效丢失</h3><p>按玩家「虚之本能」反馈修复三项问题：① <b>冰刃生效修复</b>：补全角色蓄力状态初始化与自动射击兼容逻辑，修复持有「冰刃」后蓄力计数异常导致无法发射的问题，现普攻与按住 ≥0.5 秒蓄力冰刃均可正常发射、无限穿透并叠加 60 层寒霜；② <b>恢复正常地图迷雾</b>：小地图不再默认全图透视未发现房间，恢复为仅显示已探索与相邻已发现房间（并保留相邻未进房间的类型徽章），隐藏房与深层首领房仍需秘境罗盘、新·傲慢或探索触发；③ <b>恢复配乐与音效</b>：补回被误删的配乐与音效采样文件并重新打包，场景音乐与战斗动作音效恢复正常。</p></article>
+<article><time datetime="2026-12-29">2026-12-29</time><h3>0.5.13 修复手机横屏顶部房间提示条与按钮栏重叠</h3><p>调整手机横屏与窄屏下顶部房间提示条和 toast 横幅的显示位置与宽度，下移到右上功能按钮栏下方并自动换行，避免与右上功能按钮、左上状态卡和小地图重叠。</p></article>
+<article><time datetime="2026-12-29">2026-12-29</time><h3>0.5.12 新增「痛楚」（献祭房）与「恐惧」房 · 战斗挑战房免钥匙且首层不刷</h3><p>按玩家「虚之本能」私信投稿落地：① <b>新增「痛楚」（献祭房）</b>：免钥匙进入，小地图专属「痛」徽章与暗红门框，房内中央设 3D 血色献祭尖刺坛；踩刺受 1 颗心伤害（不破天使/恶魔房无伤率）并累计本层献祭次数，完整还原 12 阶梯献祭奖励（硬币、天使房开启概率祝福「你感到受到了祝福」、普通/金宝箱、传送本层天使/恶魔房、天使房秘宝、7 枚巨魔炸弹、天使精英守卫与进阶炽天使守卫、7 魂心/30 硬币、深层传送/终极厚赏）；② <b>新增「恐惧」房</b>（原诅咒房更名）：免钥匙进入，小地图专属「恐」徽章与带尖刺暗紫门框，进出各受半颗心门刺代价（飞行进门免伤、出门仍受伤），房内高概率提供恶魔池秘宝、双宝箱与魂心；③ <b>战斗挑战房（试炼祭坛）改规则</b>：改为免钥匙直接进入，且首层必定不刷新，从第 2 层起按原规则刷新。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.5.11 配乐与音效升级</h3><p>场景配乐换用原创电影配乐，操作和动作音效改用独立声音采样。</p></article>
+<article><time datetime="2026-12-25">2026-12-25</time><h3>0.5.10 充电福利门槛下调至 6 元起 · 查询更稳</h3><p>按 B 站 Toy 最新包月充电规则，全站游戏内充电福利（单机爽玩开关与星辉外观）门槛由 12 元下调至 6 元及以上档位即可解锁，一次充电飞刀班长所有游戏通用；优化充电状态查询频率避免误触发限流，接口暂时不可用时不再误导重复付款；全部玩法与新章节继续全员免费。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.5.9 新·色欲 / 新·暴怒 / 新·嫉妒 / 新·懒惰 四件 5 级恶魔房道具 + 体验优化（私信投稿）</h3><p>按玩家「虚之本能」私信投稿落地：① <b>新·色欲</b>：攻击力 ×0.7；每次攻击 20% 概率魅惑命中的怪物（固定 3 颗心，以 300% 角色攻击力、125% 角色攻速替你作战，清房后消散），对首领改为 5% 最大生命值伤害；② <b>新·暴怒</b>：攻速 ×5、攻击力 ×2，每次命中 20% 概率在身边生成 1 颗随机类型的心（红心/半心/魂心），代价是受伤时随机额外增加 0~1.5 颗心的伤害；③ <b>新·嫉妒</b>：每次击败目标 35% 概率随机使自身某项属性提升 2~5 点，代价是每 20 秒随机失去各项属性合计最多 50 点（不会低于初始基础值）；④ <b>新·懒惰</b>：获得飞行可越过障碍与坑洞、获得 3 颗心之容器、攻击力 +8、移速 ×0.6、攻击命中 25% 概率眩晕目标 4 秒（每 5 秒最多一次）。优化：电流套电荷与电能改为命中即触发；移动改为八向（上下左右与四个 45° 斜向）、攻击改为上下左右四向（每向 90°）；商店刷新自动补满已售出的秘宝货物、取消次数限制且每 3 次价格 +2；老虎机与抽血机爆炸改为机器损坏不可再使用、不再炸伤玩家；怪物死亡不再掉落补给（改由清房奖励/宝箱/机关产出）；角色模型缩小至比门小一些；未探索房间也在地图上显示房间类型；删除旧版图书馆生成；掉落物加入重力、弹跳与摩擦物理并停稳，宝箱改用隐藏房同款宝箱模型；全部秘宝都配上专属图标（HUD、背包、图鉴与获得横幅）。</p></article>
+<article><time datetime="2026-12-24">2026-12-24</time><h3>0.5.8 常驻道具与时空房池标识区分 · 榴弹爆炸与三线射手特效打磨</h3><p>按玩家「虚之本能」私信改版续做：原时空房 5 件道具与时空凝滞已转常驻，卡片与图鉴标签明确显示金色「常驻（宝藏/商店）」徽章与「常驻道具」前缀，在普通宝藏房和商店都能拿到；时空房新池 5 件（榴弹、三线射手、时空裂隙、轨道炮、时空主宰）显示紫色「时空房池」徽章，只在时空房抽取。榴弹升级为暖橙色大弹体，命中或飞至射程终点都会爆出双层火光与外圈冲击波、对周围敌人造成范围溅伤（不伤自己）；三线射手每次三路齐射翠绿弹道。已经拿到的旧时空道具不受影响。</p></article>
+<article><time datetime="2026-12-23">2026-12-23</time><h3>0.5.7 时空房道具池改版：原 5 件转常驻，新池换上榴弹、三线射手等 5 件其他时空道具</h3><p>按玩家「虚之本能」私信：时空房原来的 5 件道具「微光沙漏」「子弹悬停」「双倍回响」「时光倒流」「时空奇点」以及「时空凝滞」全部转为常驻道具，进入宝藏房池与商店池；时空房道具池改为 5 件来自其他时空的新道具——1级「榴弹」（泪弹变榴弹，命中或飞至终点爆炸，2.1 米范围 65% 溅射伤害，不伤自身，单发伤害 +10%、攻速 -10%）、2级「三线射手」（每次攻击向左右与正前方三路平行齐射，每发 70% 伤害，攻速 +8%）、3级「时空裂隙」（战斗中每 5 秒在最近敌人脚下撕开裂隙，牵引 3 米内敌人并造成 110% 面板伤害，伤害 +12%）、4级「轨道炮」（每第 4 次射击追加一道 250% 伤害的贯穿全场轨道炮，攻速 +12%）、5级「时空主宰」（伤害 +45%、攻速 +18%，战斗中每 12 秒自动释放 1 秒时空凝滞）。旧存档自动兼容。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.5.6 新增玩家投稿 5 件秘宝（2 主动 + 3 被动）</h3><p>新增 2 件主动秘器：「时空凝滞」（20 秒冷却，让全屏怪物和敌方弹幕变慢 2 秒）、「金币风暴」（14 秒冷却，花掉当前三分之一金币，向四周撒出一圈金币弹打怪）；新增 3 件被动秘宝：「贪婪钱包」（捡金币有机会回半颗红心，清完房有机会多掉金币）、「狂热齿轮」（连续打同一个怪越久攻速越快，最多叠 3 层）、「镜像护盾」（受到致命伤时消耗 1 层保命，原地留个分身帮你吸引怪物和子弹，最多保留 1 层、每层补满）。这些秘宝已加入对应宝藏房/商店/天使/时空道具池与图鉴，旧存档自动兼容。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.5.5 补齐 T1 一级道具「炸弹狂欢」与破碎玩偶持续点伤</h3><p>按玩家「虚之本能」私信手写设计稿补齐遗漏项：① 新增 1 级宝藏房道具「炸弹狂欢」（拾取立刻获得 8 颗炸弹）；② 为「破碎玩偶」补上原稿的每秒对场上血量最低目标造成 3 点伤害（并加入商店道具池，保留原有反伤与诱饵）。旧存档自动兼容。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.5.4 新增 11 件 T1 一级道具（小行星卫星环、随机抽卡盒等）</h3><p>按玩家「虚之本能」私信设计稿实装 11 件 T1 一级道具：卫星环（新增 3 颗小行星环绕弹幕，撞敌伤并拦截敌弹）、卡牌盒（每 12 秒或清房随机抽战车/星辰/圣杯/宝剑/钱币/塔 6 种命运卡）、自我自爆（主动 10 秒冷却，原地烈焰爆破清敌且无伤自身无震屏）、协同追踪（主泪弹与随从弹幕追踪并加射程）、十字炸弹（炸弹追加四向十字爆破，战斗每 9 秒自动释放）、怀表冰冻（每 10 秒冻结周围 5 米敌人 2 秒，联动冰霜套）、贪魂拾取（吸附范围 5.2 米、金币额外 +1、魂晶碎片 30% 升整心）、破碎玩偶（受击反伤并分裂 4 枚怨念弹，周期留诱饵）、错误传送（受击 45% 闪现避伤并留电弧爆炸）、随从增益（随从/友军/星轨/卫星环伤害 +35%、冷却 -25%、蟒蛇上限 4→6）、余烬契约（基础伤害 +8%、击杀余烬溅射点燃）。旧存档自动兼容。</p></article><button type="button" id="game-updates-close">返回主菜单</button>
+<article><time datetime="2026-12-21">2026-12-21</time><h3>0.5.3 战斗房固定模板</h3><p>按玩家「虚之本能」私信建议：普通战斗房改为 5 套固定对称模板（四柱机关厅、双排木箱掩体、中央双坑桥、十字地刺阵、四角火盆祭坛），每间房按坐标稳定套用同一套模板，多格房统一使用同一模板布置，房间布局不再杂乱随机。</p></article>
+<article><time datetime="2026-12-20">2026-12-20</time><h3>0.5.2 新增玩家投稿 9 件 T1 一级道具</h3><p>按玩家「虚之本能」私信投稿实装 9 件 T1 一级道具：试炼·诅咒缠身（诅咒上限 2 种且必为最高级、至少 1 种，经过 2 层后变为伤害 ×2、心之容器 +4）、试炼·强化（怪物移速 +2、攻速 +1，经过 2 层后转化为 ≤25% 生命斩杀）、幸运星（每层每个房间首次进入额外掉 1 份随机补给）、比翼·左与比翼·右（可飞过 1 格宽障碍与坑洞，成对拥有时额外移速 +0.5 并随机得 1 件 T3～T5 道具）、钱包（立刻得 30 金币）、孤注一掷（红心 ≤2 颗时触发 30 秒射速+5/移速+2/攻速+4 爆发，随后进入短暂虚弱与冷却）、终章笔记（主动 3 格充能，对房内全体敌人造成 40～50 伤害）、手术刀（商店主动，自损半颗心换 20 秒伤害 +1 与幸运 +1）。旧存档自动兼容。</p></article>
+<article><time datetime="2026-12-19">2026-12-19</time><h3>0.5.1 手机界面适配</h3><p>手机横竖屏分别为左上作者栏和右上 Toy 按钮留出空间，调整菜单和状态面板。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.5.0 星环试炼</h3><p>探险者新增护肩、星盘与法杖护爪。不同地牢有各自的拱饰与门灯。战斗房连续两间不掉红心可得一金币，靶场加入分段连击、总伤与最高单击。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.4.33 修复图鉴「一键解锁全部图鉴」点了没反应</h3><p>按玩家虚之本能私信反馈（12-18 18:16「bug：一键解锁图鉴未能生效」）：图鉴面板里的「一键解锁全部图鉴」按钮写少了属性值，点击事件拿不到按钮标记，点下去等于没点到。现在补上标记值，点一下就把道具图鉴全部点亮、怪物图鉴全部记为已遇见并各计 1 次击败，进度立刻保存，面板当场刷新显示全解锁。</p></article>
+<article><time datetime="2026-12-17">2026-12-17</time><h3>0.4.32 地牢生成重做、大房间/长条/L形房与经典机关障碍</h3><p>按玩家「虚之本能」私信建议重做地牢房间生成并加入多格异形房与经典机关障碍：① 房间生成改为经典两条规则（队列广度扩展 + 邻居数上限防团块 + 50% 分支概率），自然生成走廊分支与末端死胡同，首领房、宝藏房、商店、隐藏房与超级隐藏房按末端与邻接位置精准挂接；② 新增多格异形战斗房——大房间（2×2）、横/纵长条房（2×1 / 1×2）、L 形房（3 格），同房接缝无缝铺通、支持多门连通，大房间内采用稳态限位镜头跟随（不震屏不晃动），小地图同步显示多格连体轮廓；③ 新增 6 种经典机关与障碍：常驻地刺、带预警的周期伸缩地刺、深渊坑洞（挡步行但子弹与飞行可越过）、可打灭的篝火与蓝火（打灭有概率掉心/魂心）、带蓝色 X 裂纹的标记岩（炸开必掉魂心与补给）、房间压力板（踩下可永久收回本房地刺或弹出隐藏补给）。</p></article>
+<article><time datetime="2026-12-16">2026-12-16</time><h3>0.4.31 冰霜套：寒霜冻结体系与六件秘宝</h3><p>按玩家「虚之本能」私信投稿实装整套冰霜套：持有任意冰霜套秘宝即开启寒霜体系——攻击命中叠 10 层寒霜，满 100 层冻结 3 秒；解冻后该怪冻结上限 +100（每只最多 3 次）；减速 = 冰霜道具数×2+5%，上限 70%。套装效果：冰属性攻击附带目标 0.3% 最大生命伤害；解冻时 10% 最大生命伤害（限一次）；每击败 3 个冻结目标得 1 个冰盾（抵半颗心，给周围敌人 10×冰霜道具数 层寒霜，最多 3 个）。六件秘宝：暴风雪（4级主动·5格充能，30 秒暴雪期间寒霜赋予 ×2，每秒 2~4 颗雪球，每颗 20 伤害+50 寒霜）、冰刃（5级隐藏房，60% 攻击无限穿透冰刃+60 寒霜，按住蓄力松开释放蓄力形态，伤害=40% 攻击×攻速×蓄力秒数）、暴风（3级，每层首次受伤免疫并击退眩晕周围敌人 3 秒、得 2 冰盾）、急冻（3级，寒霜赋予 ×1.5）、寒芒（1级，周围怪每秒自动 5 层寒霜）、碎冰镐（3级，冰冻目标死亡碎 8 片冰碴，每片 130% 攻击）。同时删除旧占位冰/电道具（寒霜冰核、深寒冰核、雷霆链环、雷霆魔典），旧档自动摘除不丢档；背包改为作弊功能（自选获得/失去秘宝）；主菜单新增测试靶场（高血量假人，不计纪录）；图鉴新增一键解锁。</p></article>
+<article><time datetime="2026-12-16">2026-12-16</time><h3>0.4.30 修复带电流增幅器时电荷无法叠加</h3><p>按玩家虚之本能私信反馈（12-16 17:51「无法叠加电荷」）：电流增幅器把 1 层电荷当成满电荷触发直击加成时，会顺手把全部电荷清零，导致带增幅器时命中一次清一次、电荷永远停在 1 层。现在只有真正叠满 20 层才会清空电荷，带增幅器可正常继续叠层；另外每叠到 5 层与满层时头顶会飘出「电荷 ×N」提示层数。</p></article>
+<article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.29 多存档位与云档按份删除</h3><p>按玩家虚之本能（rpid 327018172352）：设置里新增本机 3 个存档位（可切换、新建空位、删指定位，云档跟随当前位）；「云存档列表」可只恢复上一份完好的云档、或只删已损坏的那一份，坏云档不再被自动读回顶掉本机好档。删除云存档会先停掉待传计时，删完不会立刻被本机进度传回去；读档前再校验一次，坏档不进行程、留菜单标红可删。</p></article><article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.27 电流套平衡修订与三件套效果</h3><p>按玩家「虚之本能」后续平衡建议调整电流套：满电荷敌人被直接命中的额外伤害由 +200% 下调为 +120%，电流来源命中时周围满电荷同伴的导电反噬由 80% 下调为 55%（过载期仍为 150%）。新增三件套效果：同时持有 3 件及以上电流秘宝时，电荷累加速度 ×2、电能上限提升至 150、命中获取电能概率提升至 60%，HUD 电能条会显示「套装」标记。道具说明与电能条数值同步更新。</p></article>
+<article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.28 电流套第二批：电心、电能档位与六件道具</h3><p>接着 0.4.27 把玩家「虚之本能」原稿里还没做的部分补齐。电能多了三档用法：攒到 40 点自动换一颗「电心」（占一颗心容器，受致命伤时替你挡下、这颗心碎裂并把周围敌人眩晕 3 秒，之后可以重新攒）；50 点换一次当前主动秘器的免费释放（8 秒内置冷却，不扣充能）；100 点直接进 20 秒强化过载（伤害 ×2、移速 +1，期间每获得 1 点电能再延长 0.2 秒、最多延长 30 秒，过载结束不清电能）。新增六件道具：充电器（每次叠电荷额外 +1 层）、蓄电池（主动秘器充能上限 +2，拾取立刻补 2 格）、电流增幅器（只要目标身上有电荷就吃满电荷效果，满 20 层再额外 +60% 伤害，撞满电荷敌人电能 5→9）、特斯拉线圈（按攻速自动蓄电，蓄满在攻击范围铺 1.5 秒电场，每 0.3 秒 20% 面板 +5 伤害，每次命中额外 +1 电能）、引雷针（主动无冷却：抽干房间全部电荷换等量电能）、避雷针（主动无冷却：只抽满电荷敌人，并在原处引爆 1400% 面板 +20 伤害，引爆时自身免疫）、雅各布天梯（攻击必定导电、无电荷目标也能被导、导电伤害 120%、直击满电荷提高到 3 倍）。</p></article>
+<article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.26 电流套六件秘宝（玩家「虚之本能」投稿）</h3><p>按玩家「虚之本能」私信投稿实装「电流套」：持任意一件即开启电荷与电能体系——攻击命中给敌人叠电荷（上限 20 层），满电荷敌人被直接命中额外 +200% 并清空电荷，同伴受到电流伤害时满电荷敌人还会被导电反噬（平时 80%、过载期 150%）；命中按概率攒电能（基础上限 50），击杀怪物 +2，撞上满电荷敌人收 5 点电能并短暂无敌，带电荷目标受击有 10% 概率僵直 1 秒。5 级「磁暴场」（每 20 秒清空全场电荷，每层对全体造成 8% 面板伤害并回复等量电能，磁暴 4 秒内电荷累加 ×1.5）与「伏特核心」（电能满载进入 8 秒过载：电荷 ×3、导电 150%，结束清零）进宝藏房与商店；4 级「超导线圈」（主动，6 格充能，房间中央召出雷暴云 8 秒，每 0.5 秒落雷 35% 面板伤害并叠电荷，期间电能获取概率 +20%）、3 级「静电场」（受伤消耗电能抵消本次伤害并眩晕周围 1.5 秒，贴身敌人每层电荷让消耗降低 0.3）、2 级「电弧发生器」（每累计获得 10 点电能向 3 名敌人甩出 60% 面板电弧并叠电荷）与 2 级「电池组」（电能上限 +30、获取概率 +10%，拾取立刻获得 15 点电能）进商店池，两个池子都能刷到。HUD 新增电能条与过载倒计时。</p></article>
+<article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.25 存档页新增「删除云存档」</h3><p>玩家反馈（rpid 327019475264）：坏档局内不出现了，但云端那份删不掉、换设备又被顶回来。0.4.25 在设置→存档里加「删除云存档」：二次确认后把云端当前与上一份进度一起清掉，本机进度不动，之后存档会重新备份；另修删除时残留分段的问题。</p></article>
+<article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.24 图鉴、幸运与层级诅咒</h3><p>新增图鉴（主菜单与暂停菜单可开）：道具页与怪物页分开，道具获得过、怪物遇见过才点亮，怪物击败次数单独计数，数据直接取自现有道具与怪物表；跨局保存在本机，旧档缺少图鉴记录时从空图鉴开始。三层主线不变。新增幸运属性（HUD 资源行常驻显示）：宝藏房「幸运四叶草」与老虎机永久属性可增加幸运，幸运会抬升普通怪、精英掉落与清房宝箱出好补给的概率。寒霜新增二级形态「深寒冰核」，与寒霜冰核叠加时减速更深、持续更久。删除 5 级道具「秘窟源碑」（每多一件秘宝就加伤害的那件），旧档里已有的会自动摘掉，不丢档。新增层级诅咒：每层开始结算一次，没有诅咒时 30% 概率出现 1 条，已有诅咒时 50% 概率升级 1 条；黑暗让视野外变黑、2级只剩房间布局亮度，疯狂在战斗中随机让一件秘宝失效 8 秒，价格让商店涨价 25%/50%，混乱进房可能被卷到别的房间，虚弱降低伤害 10%/25%，失忆藏血量、失认藏道具、迷途藏地图；左上角常驻显示当前诅咒，新·傲慢无视全部层级诅咒。</p></article>
+<article><time datetime="2026-12-14">2026-12-14</time><h3>0.4.23 上限、删铁砧与新贪婪傲慢</h3><p>按玩家虚之本能长评调整：金币上限 999、钥匙与炸弹上限 99，攻速倍率上限 ×2.30、移速上限 7.1；道具不再可以升级，只保留 1 级属性，铁砧房已移除（旧档等级自动按 1 级结算，存档不丢）。第二层起特殊房间需要 1 把钥匙开门（第一层不用）。老虎机与抽血机每次使用有 3% + 5%×已用次数的爆炸概率。随从统一变成道具，温柔蟒蛇治疗单次只回 1 点。新增 5 级恶魔房道具「新·贪婪」（金币上限 9999、获取 ×3、商店刷新 1 金币不限次数可买全部道具，但无法进入宝藏房和月泉）与更难出的「新·傲慢」（无视层级诅咒与衰减、透视首领房、击败首领永久攻击 +3、对首领 10% 真伤无视减伤限伤）。HUD 实时属性显示补上弹数与暴击倍率；所有非首领怪物血量额外 ×1.5。</p></article>
+<article><time datetime="2026-12-13">2026-12-13</time><h3>0.4.22 补全全部历史更新日志</h3><p>补全自 0.2.0 首发以来的全部历史更新日志，去掉归档占位，后续版本同步完整记录。</p></article>
+<article><time datetime="2026-12-12">2026-12-12</time><h3>0.4.21 死神狼面与恶灵提灯</h3><p>死神换上独立的白骨狼面和双幅红披风，冲刺时披风扬起，背后蚀环随战斗阶段加速。恶灵炮手改穿铜边符袍和单肩重甲，随身提灯摆动，蓄力时灯芯变亮。</p></article>
+<article><time datetime="2026-12-12">2026-12-12</time><h3>0.4.20 损坏存档可清除，校验失败不再卡在菜单</h3><p>按玩家虚之本能（rpid 326826861328）：存档校验失败（损坏或缺字段）时菜单不再报错，会标红提示「存档已损坏，无法继续」；设置里新增「清除本机存档与最高纪录」，二次确认后即可删除损坏档，不再出现坏档卡住删不掉的情况。</p></article>
+<article><time datetime="2026-12-12">2026-12-12</time><h3>0.4.19 游云改持续横扫、随从下调、掉落扩充、特殊房间降频降强</h3><p>按玩家虚之本能（rpid 326738824688）：①游云取消蓄力与攻击间隔，按住即持续横扫，伤害随距离衰减（贴身约×1.25、3.2米处约×0.35）；②随从数值下调到主角一发量级（恶灵枪手巨弹500改主角伤害×2、恶灵球60改×0.7、白玉犬28改12、温柔蟒蛇毒球22改主角伤害×0.8且治疗火球由补满改为回1颗心、星轨球与暴怒蟒蛇同步下调）；③掉落扩充：新增金豆、火药包、钥匙串、魂晶碎片四种掉落并入普通怪、精英、清房、宝箱与老虎机池，清房金币堆增至3到5枚，新增秘宝火药芯、疾行腰包、招财铃；④特殊房间降频降强：时空房基础2%加25%改1%加10%、恶魔与天使契约一层35%二层55%改20%与35%、当铺40%改22%、画室16%改8%，试炼祭坛每波敌人减少约三成。</p></article>
+<article><time datetime="2026-12-11">2026-12-11</time><h3>0.4.18 新增秘宝「游云」与「新·暴食」，数值改加算口径</h3><p>新增 4 级「游云」（宝藏房池/商店池，玩家虚之本能投稿）：普通攻击改为向前 120° 扇形三节棍横扫（400% 攻击 +6，可击碎弹幕并小击退），长按攻击蓄力满 0.9 秒松开变为 360° 全圈横扫（1800% 攻击 +40 并眩晕 3 秒）。新增 5 级恶魔池「新·暴食」：每 30 秒随机吞掉 1 件普通秘宝（不含天使/恶魔/时空池），没有可吞的就受到 1~2 点伤害，每次战斗结束必定生成 1 件秘宝。按虚之本能的乘算澄清改数值口径：多件秘宝同类加成改为加算（伤害/攻速/范围增量分别相加），只有面板输出按伤害 × 攻速 × 范围相乘，HUD 与选秘宝面板现显示攻速与范围数值。</p></article>
+<article><time datetime="2026-12-11">2026-12-11</time><h3>0.4.17 新增投稿首领「狂怒蟒蛇王」</h3><p>新增首领「狂怒蟒蛇王」（玩家沫晚mklgu投稿设计）：金冠巨蟒，总血 9500 分两段。一阶段会放暴怒光线、连吐 10 发狂怒火球、怒吼召唤暴怒蟒蛇、火焰冲刺并在地面留火；打掉一半血进入二阶段，改用三道激光、两轮火球风暴、怒焰触手与持续喷焰，火焰更烫。第 5、10、15 层起在首领房出现。</p></article>
+<article><time datetime="2026-12-11">2026-12-11</time><h3>0.4.16 设置加「无限金币」、首领「死神」平衡</h3><p>设置里新增无限金币开关：开启后金币始终补满，商店、当铺、老虎机想买多少买多少（这一局不计最高纪录）。首领「死神」按玩家反馈调整：总血 16000 降到 12000，第三阶段减伤从 90% 降到 82%，前两阶段仍是每 2 秒最多受一次伤害、单次最多 300。老虎机每次给的永久属性，每项累计最多加 8，避免后期数值无限叠加。</p></article>
+<article><time datetime="2026-12-10">2026-12-10</time><h3>0.4.15 新增首领「死神」</h3><p>第 4 层起首领房新增死神：三阶段招式（双镰突刺与分裂斩击、伏特加回血横斩、砸地减速叠层、长柄双头镰齐射与丢镰回旋、冲锋抓取），带阶段血条；受伤不死累计够多可直接逼出第三阶段。</p></article>
+<article><time datetime="2026-12-09">2026-12-09</time><h3>0.4.14 随从、掉落物、房间与商店系统全面优化</h3><p>① 随从系统重做：跨房瞬间归位不脱节；星轨环绕球伤害随玩家成长并可格挡敌方弹幕；温柔蟒蛇在玩家满血时自动朝敌人喷吐翡翠毒球；② 掉落物系统重做：新增银币（+5 金币）、半颗红心与秘窟宝箱，落点自动避开石柱障碍，清房后非战斗状态金币/钥匙/圆球在身边自动轻柔吸附；③ 房间与商店优化：优化刷怪安全距离避免进门贴脸，商店新增「补货刷新台」（花费 3 金币刷新秘宝货物，每间限 2 次）。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.4.13 修复收起「深渊狂契」生命上限未退回</h3><p>修复收起「深渊狂契」时它加的生命上限未随之退回的问题：收起后上限按规则收回，重新装备再补回；其余恶魔秘宝收起即只关闭其加成，恶魔房交易时付出的心容器为一次性永久扣除。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.4.12 充电福利入口优化</h3><p>「支持福利」按钮统一改名为「充电福利」，支持面板内充电入口置顶展示。</p></article>
+<article><time datetime="2026-12-08">2026-12-08</time><h3>0.4.11 「演示模式」统一改名为「无敌模式」</h3><p>设置里的「演示模式」统一改名为「无敌模式」，基础无敌继续永久免费开放。</p></article>
+<article><time datetime="2026-12-07">2026-12-07</time><h3>0.4.10 首领血量随层数成长，深层不再一发秒</h3><p>按玩家建议「首领一发就被秒了，血量应该越来越多」：第三层起首领血量倍率从 2.55 提到 3.0，之后每往下一层再 +1.4 倍；渊核守望者同步改为 2.2 + 每层 0.85。越深处的首领血量涨得越快，深层不会再被单发直接带走。</p></article>
+<article><time datetime="2026-12-07">2026-12-07</time><h3>0.4.9 特殊房间体系、6 大独立道具池与 1~5 级乘算构筑大升级</h3><p>按玩家「虚之本能」建议全面升级地牢运营与肉鸽构筑：① 特殊房间体系：保留宝藏房、商店、隐藏房、超级隐藏房，新增击败首领后按无伤概率开启的恶魔房与天使房；游戏房升级为 3D 抽血机 + 2 金币老虎机（20% 掉 1~6 非道具补给 / 10% 得随机等级秘宝 / 5% 得 +0.5~3 永久属性）；新增时空房（基础 2%，每跳过 1 层宝藏房额外 +25%）；新增当铺（40% 概率严格生成在商店隔壁，1~5 级品质统一定价 1/3/5/8/13 金币，可典当也可收购）；新增画室（16% 概率生成，划掉 1 件现有秘宝重绘高 1~2 级新秘宝，每间限 1 次）；左上角与小地图新增实时概率与特殊房间徽章。② 6 大独立房间道具池与 1~5 级品质：宝藏房池、商店池、恶魔池（罪名与恶行）、天使池（美德与善行）、隐藏房池、时空池严格隔离产出，新增 20+ 机制与 5 级传奇直伤秘宝，强化为独立乘区乘算叠强。③ 全程无震屏、镜头稳定不晕眩。</p></article>
+<article><time datetime="2026-12-07">2026-12-07</time><h3>0.4.8 新增敌对怪「黑曜犬」与商店护主宠物「白玉犬」</h3><p>按玩家「87777y」投稿新增：① 敌对近战怪「黑曜犬」（4 颗心血量=112 血，近战每次造成半颗心伤害，融入三层战斗房与试炼祭坛）：受到攻击时会将伤害平均分摊给在场所有其他敌方队友（不含玩家），累计失去 2 颗心后自动回复半颗心（仅触发一次）；② 商店上架友好变体「白玉犬」（9 金币，5 颗心血量，主动近战扑咬造成 1 颗心伤害）：存活在场时玩家受到的伤害会自动转移到白玉犬身上，且白玉犬每累计失去 1.5 颗心自动回复半颗心（无次数限制）。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.4.7 秘宝选择面板新增自动伤害估算</h3><p>按玩家反馈「选择困难症，能不能出个自动算伤害的」：挑秘宝、附魔台二选一、铁砧强化时，每个选项都会按当前身上已有的秘宝实时估算单发伤害、射速与秒伤（已计入现有加成），并在秒伤最高的一项上标「推荐」，方便直接对比哪件更提升输出。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.4.6 新增可升级主动技「透支」：高风险爆发与虚弱代价</h3><p>按玩家「一只烂仔睡觉」投稿新增可升级主动技「透支」（Lv.1 / Lv.2 / Lv.3），融入秘宝房、商店、附魔台与秘银铁砧强化：按 R 或点击战斗界面右下角「透支」按钮即可释放。爆发期持续 5 / 7 / 9 秒，大幅提高攻速（+80% / +100% / +120%）并小幅提高移速（+20% / +25% / +30%），角色周身浮现金红疾风环与状态条；爆发结束后立刻进入 15 / 13 / 10 秒虚弱代价期，大幅降低攻速（-45%）与移速（-40%）并切换紫灰疲惫特效，虚弱解除并冷却完成后方可再次触发。</p></article>
+<article><time datetime="2026-12-05">2026-12-05</time><h3>0.4.5 新增秘宝「暴怒之力」：友军蟒蛇随行作战</h3><p>按玩家投稿新增被动秘宝「暴怒之力」：攻击力提升一档；每 3 秒召唤 2 条友军蟒蛇协同作战，同屏最多 4 条、限时存在，铁砧强化后蟒蛇存活更久、撕咬更痛。投稿设想里的 +99999 攻击按现有平衡取了平滑上限，避免后期数值膨胀。</p></article>
+<article><time datetime="2026-12-04">2026-12-04</time><h3>0.4.4 新增「恶灵炮手」怪物与商店变种宠物「恶灵枪手」</h3><p>按玩家「小酱P」投稿新增：① 敌方强敌「恶灵炮手」（500 血量，融入三层战斗房与试炼祭坛）：3D 悬浮幽灵炮手造型，蓄力发射巨型幽冥炮弹（命中造成 60 点伤害），巨型炮弹击中墙壁或木箱时会炸裂散出 4 颗追踪白球（每颗造成 40 点伤害）；② 商店上架变种宠物「恶灵枪手」（10 金币，可与温柔蟒蛇同时携带）：购买后跟随进入地牢作战，自动索敌发射巨型子弹（命中怪物造成 500 点伤害），巨型子弹撞墙或木箱时分裂出 5 颗追踪恶灵球（每颗对怪物造成 60 点伤害）。</p></article>
+<article><time datetime="2026-12-04">2026-12-04</time><h3>0.4.3 蟒蛇动作平滑优化</h3><p>修玩家「班长，这蟒蛇的动作太抽搐了」：蛇身摆动改成按真实帧时长累积相位，不再随移动速度忽快忽慢；蓄力时嘴部与口腔光的高频抖动一并放缓。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.4.2 新增秘宝「磁石秘印」：自动吸取身边掉落物</h3><p>按玩家「贾有猪咪咪」投稿的「范围吸取」做了被动秘宝「磁石秘印」：拿到后会自动把身边 3 米内的金币、钥匙、炸弹与魂心吸到角色身上并立刻拾取，拾取范围也一并放大；在铁砧处强化后吸附范围与吸力还会再提升。满血时红心、魂心已满时蓝心不会被吸，避免白拉一趟。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.4.1 新增「暴怒蟒蛇」怪物与商店变种宠物「温柔蟒蛇」</h3><p>① 新增高血量强敌「暴怒蟒蛇」（血量 600，加入全三层战斗房与试炼祭坛刷怪池）：精细分段扭动 3D 巨蟒造型、赤红焦黑鳞片与发光双瞳，张口蓄力后吐出 3 发扇形火焰弹（每发造成 30 点烈焰伤害并弹出飘字提示），击倒必掉金币与补给；② 商店新增变种宠物「温柔蟒蛇」（8 金币）：翠绿暖金配色柔和 3D 蟒蛇，购买后全程跟随进入地牢作战（换层与读档保留），定期及玩家受伤时朝玩家吐出治愈火球，命中直接恢复 600 点血量并触发翠绿暖金治愈特效与 +600 飘字。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.4.0 深渊秘窟全面升级：新怪、终焉首领、试炼祭坛与三层专属场景</h3><p>① 新增三种怪物：第一层「腐孢菇人」鼓起菌盖喷一圈孢子（先画预警圈）；第二层「盾甲遗骑」举盾正面挡掉八成伤害、贴近横扫一刀，要绕到侧后打；第三层「熔火蜥」瞄准冲刺，冲过的地面会烧一会儿；② 第三层换成专属终焉首领「渊核守望者」：四道十字光束旋转扫场、熔岩陨石、追踪晶弹，生命降到一半后召唤熔火蜥、光束加速，不再复用第一层石像；无尽层三位首领轮换出场；③ 新房间「试炼祭坛」（橙色门框）：连打两波，第二波必带精英怪，通关必得秘宝；新房间「月泉圣所」（青色门框）：饮一口补满红心，满心时改送一颗魂心；④ 第二层起会刷出精英怪：生命更厚、体型更大、脚下金环，击倒必掉补给和金币；⑤ 三层场景各有陈设：符文秘窟垂藤与发光蘑菇、星穹回廊地面金色星图与漂浮水晶、虚空圣渊发光熔岩裂缝；战斗房障碍摆法从 7 种增加到 10 种。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.3 回旋/爆裂/散裂共存修复、下一房间预告与自动射击</h3><p>① 修复拥有「裂地爆弹（爆裂）」「碎星散花（散裂）」后再拾取/购买「回旋符轮」或「透骨晶簇」时，爆裂与散裂效果被短路吞掉的问题，现在去程、回程与弹丸终点均可正常共存触发；② 秘宝背包新增右上角与 B 键快捷入口，并支持一键「停用/启用」或「移除」不想要的被动秘宝；③ 新增「下一房间预告」：左上角常驻显示各方向门后房间类型，靠近门前也会弹出详细提示（未炸开的密室保持隐藏）；④ 新增「自动射击」开关（右上角按钮 / 快捷键 F / 设置），开启后自动瞄准射程内最近敌人开火，手动瞄准随时优先。</p></article>
+<article><time datetime="2026-12-03">2026-12-03</time><h3>0.3.2 秘宝背包收起 / 装备与家具碰撞修复</h3><p>① 暂停菜单新增「秘宝背包」：已获得的被动秘宝可手动收起，收起后属性面板按当前装备重新计算、失去对应加成，需要时可再装备恢复；② 给书库书架、铁砧房火盆补上碰撞，角色不再穿过这些家具与装饰模型；③ 复核商店秘宝购买扣费与入包链路。</p></article>
+<article><time datetime="2026-12-02">2026-12-02</time><h3>0.3.1 后期 Boss 数值平衡与激光/连珠/弹丸联动修复</h3><p>① 平衡后期数值膨胀：为叠加增伤与攻速加入平滑递减曲线与上限，提升二、三层首领血量倍率并新增单次承伤上限与短时爆发护甲保护，避免后期首领被瞬秒、二阶段招式得以完整演出；② 修复「秘光射线」吃掉「疾风符羽」连珠的问题，同时拥有两者时升级为并排双束平行射线；③ 修复激光联动「碎星散花」「回旋符轮」时爆出过量弹丸且子星弹满屏绕身乱飞的问题，限制单次开火散裂触发与同屏弹丸上限。</p></article>
+<article><time datetime="2026-12-02">2026-12-02</time><h3>0.3.0 肉鸽构筑与叙事建模全面升级</h3><p>参照《以撒的结合》肉鸽体验全面打磨：① 道具扩充至 26 种，新增 8 件被动秘宝（血月瞳晶暴击、巨像核心巨弹、影步靴纹无敌冲刺、圣辉护心镜蓝色魂心、碎星散花、引力奇点聚怪、深渊狂契残血狂战、点金秘指）与 4 件清房充能主动秘器（雷霆魔典、圣光结界、命运骰子、猩红圣杯），全道具配以撒风诗意副标题横幅；② 补齐完整世界观剧情：开场序幕、三层专属主题与入口远古石碑、8 条古籍手札、首领战前与二阶段对话、第三层正式通关结局；③ 战斗数值与手感重构：提升初始弹速/射程/伤害并优化首领血量曲线，HUD 新增实时属性面板与魂心护盾，敌方弹幕改为双层高亮提升可读性；④ 3D 质感升级：开启电影级色调映射、三层地牢独立配色、壁柱与踢脚线、火把双层焰芯与上升火星、圣坛发光符文环与光柱、角色与怪物接触阴影及受击弹性形变与死亡冲击波。</p></article>
+<article><time datetime="2026-12-02">2026-12-02</time><h3>0.2.0 第一层「符文秘窟」3D 试玩版</h3><p>整体改成 3D：斜俯视的石砌房间、火把光影，进门关闸清怪；14 种秘宝改变攻击方式（中毒、灼烧、追踪、分裂、穿透、回旋、冰冻、雷链、星轨、激光、爆裂、弹射、汲取、连珠），法杖晶石和弹丸造型跟着变；商店、命运转轮、附魔台、书库、铁砧和用炸弹炸开的密室；七种小怪和首领「深渊石像统领」。</p></article></section></div>
+<script>
+(function(){
+ var panel=document.getElementById('game-updates'), close=document.getElementById('game-updates-close'), back;
+ window.showGameUpdates=function(){back=document.activeElement;panel.hidden=false;close.focus({preventScroll:true});var card=panel.querySelector(".updates-card");if(card)card.scrollTop=0;};
+ function hide(){panel.hidden=true;if(back&&back.isConnected)back.focus();}
+ document.addEventListener('click',function(e){if(e.target.closest('[data-game-updates]')){e.preventDefault();e.stopPropagation();window.showGameUpdates();}},true);
+ close.onclick=hide;
+ panel.addEventListener('click',function(e){if(e.target===panel)hide();e.stopPropagation();});
+ ['keydown','keyup','keypress'].forEach(function(type){window.addEventListener(type,function(e){if(panel.hidden)return;e.stopImmediatePropagation();if(type==='keydown'&&e.key==='Escape'){e.preventDefault();hide();}else if(e.key==='Tab'){e.preventDefault();close.focus();}},true);});
+ ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','wheel'].forEach(function(type){panel.addEventListener(type,function(e){e.stopPropagation();},{passive:true});});
+})();
+</script>
+<script defer src="./shared/author-home.js?v=0.4.6"></script>
+<script defer src="game.min.js?v=0.5.14"></script>
+</body>
+</html>
+
