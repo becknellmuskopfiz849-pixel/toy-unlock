@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/o8fHbzhsWfO1SJ8G/68295717825536-v158474/"><script>window.__TOY_META__={"toy_id":68295717825536,"author_mid":0,"room":false};window.__TOY_SLUG__="o8fHbzhsWfO1SJ8G";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=68295717825536;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/o8fHbzhsWfO1SJ8G/68295717825536-v158474/index.html");}</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" id="metaThemeColor" content="#04070f">
+<script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<title>霓虹脉冲 NEON PULSE · 浏览器音游</title>
+<link rel="stylesheet" href="assets/css/app.css">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<style>
+/* B站 Toy 容器安全区适配 */
+.in-toy .topbar{padding-top:var(--toy-top,0px)}
+.in-toy .menu-screen{padding-left:var(--toy-left,0px);padding-right:var(--toy-right,0px)}
+</style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="app" data-theme="citypop">
+  <div class="backdrop" aria-hidden="true">
+    <div class="theme-art" id="themeArt">
+      <img class="theme-img is-active" data-theme="citypop" src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Q00bbBWhgoMHCOxtfmucPM1envb" alt="" decoding="async" fetchpriority="high">
+    </div>
+    <span class="blob b1"></span><span class="blob b2"></span><span class="blob b3"></span>
+    <span class="grid-plane"></span>
+    <div class="theme-shade"></div>
+    <div class="theme-atmos"></div>
+    <span class="theme-wash" id="themeWash"></span>
+  </div>
+
+  <!-- ================= 主菜单 ================= -->
+  <main id="menuScreen" class="menu-screen">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#" id="brandLink" aria-label="霓虹脉冲 首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="9" width="3.2" height="11" rx="1.6" fill="#06101b"/><rect x="7.6" y="4" width="3.2" height="16" rx="1.6" fill="#06101b"/><rect x="12.7" y="7" width="3.2" height="13" rx="1.6" fill="#06101b"/><rect x="17.8" y="2" width="3.2" height="18" rx="1.6" fill="#06101b"/></svg>
+          </span>
+          <span class="brand-name">NEON PULSE</span>
+          <span class="brand-divider"></span>
+          <span class="brand-sub">霓虹脉冲</span>
+        </a>
+        <div class="top-actions">
+          <span class="offline-chip"><span class="live-dot"></span><span>8 首曲目 · 鼓点对齐</span></span>
+          <button class="chip-btn toy-rank-btn" type="button" data-open="toyRankOverlay" id="toyRankOpenBtn" aria-label="打开排行榜" title="B 站 Toy 排行榜"><span class="toy-rank-btn-dot" aria-hidden="true"></span><span>排行榜</span></button>
+          <button class="chip-btn" type="button" data-open="howOverlay">玩法</button>
+          <button class="chip-btn" type="button" data-open="settingsOverlay">设置</button>
+          <button class="icon-btn" type="button" id="fullscreenBtn" aria-label="进入全屏" title="全屏">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v4M13 3h4v4M7 17H3v-4M13 17h4v-4"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="menu-inner">
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="hero-eyebrow"><span class="eyebrow-dot"></span><span id="eyebrowMain">STAGE · STACKED CITY</span><span class="eyebrow-line"></span><span id="eyebrowTail">立体山城</span></div>
+          <h1 class="hero-title"><span class="title-cn">霓虹脉冲</span><span class="title-en">NEON PULSE</span></h1>
+          <p class="hero-tagline"><span class="hero-lead" id="heroLead">轻轨穿楼、霓虹跨江，一座叠起来的不夜山城。</span><br><span class="hero-sub" id="heroSub">全屏节奏 · 八首热曲 · 戳气泡 / 网络空间 / 跑酷 / 飙车 / 无人</span></p>
+          <div class="hero-pills">
+            <span class="pill"><i class="pill-dot cyan"></i><span>双玩法节奏</span></span>
+            <span class="pill"><i class="pill-dot pink"></i><span>8 首热曲</span></span>
+            <span class="pill"><i class="pill-dot gold"></i><span>键盘 / 触屏双端</span></span>
+          </div>
+          <div class="hero-cta">
+            <button class="btn btn-primary btn-hero" type="button" id="startBtn">
+              <span class="play-ico" aria-hidden="true"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.4v11.2a1 1 0 0 0 1.52.85l9.1-5.6a1 1 0 0 0 0-1.7l-9.1-5.6A1 1 0 0 0 4 2.4z"/></svg></span>
+              <span class="btn-stack"><span class="btn-main">开始演奏</span><span class="btn-sub" id="startMeta">手搓大战AI · 进阶</span></span>
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </button>
+            <button class="btn btn-ghost btn-ghost-hero" type="button" data-open="howOverlay"><span>怎么玩</span><span class="mini-arrow" aria-hidden="true">↗</span></button>
+          </div>
+          <div class="key-hint">
+            <span class="key-hint-label">操作</span>
+            <span class="keys"><kbd>D</kbd><kbd>F</kbd><kbd>J</kbd><kbd>K</kbd></span>
+            <span class="key-hint-text">或直接点按 / 触摸底部轨道</span>
+          </div>
+        </div>
+
+        <div class="hero-art" aria-hidden="true">
+          <span class="art-halo"></span>
+          <span class="orbit o3"></span>
+          <span class="orbit o2"><i></i></span>
+          <span class="orbit o1"><i></i></span>
+          <div class="record">
+            <span class="record-sheen"></span>
+            <span class="record-label"><span class="rl-top">NEON</span><span class="rl-big">NP</span><span class="rl-bot">PULSE · 2026</span></span>
+          </div>
+          <span class="float-note fn1"><i></i><span>PERFECT</span></span>
+          <span class="float-note fn2"><i></i><span>COMBO × 128</span></span>
+          <span class="float-note fn3"><i></i><span>HOLD</span></span>
+          <span class="float-note fn4"><i></i><span>BPM <b id="artBpmFloat">143</b></span></span>
+          <div class="art-eq" id="artEq"></div>
+          <div class="art-caption">
+            <span class="art-cap-dot"></span>
+            <span class="art-cap-text"><b id="artTrack">手搓大战AI</b><small id="artMeta">HANDMADE VS AI · 143 BPM</small></span>
+            <span class="art-cap-live">NOW SELECTED</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="theme-strip" aria-label="舞台主题">
+        <div class="theme-strip-head">
+          <span class="kicker">STAGE THEME</span>
+          <span class="theme-strip-title">叠城 · 立体山城</span>
+        </div>
+        <div class="theme-quick" id="themeQuick" role="group" aria-label="舞台主题">
+          <button class="theme-pill active" type="button" data-theme-pick="citypop" aria-pressed="true" title="舞台主题 · 叠城"><img src="https://media.doubao.com/space/api/box/stream/download/all_by_mount_point/Q00bbBWhgoMHCOxtfmucPM1envb" alt="" decoding="async"><span><b>叠城</b><small>STACKED CITY</small></span></button>
+        </div>
+      </section>
+
+      <section class="select-panel" aria-labelledby="selectTitle">
+        <div class="select-head">
+          <div class="select-title-wrap">
+            <span class="kicker">TRACK SELECT</span>
+            <h2 id="selectTitle">选择你的节拍</h2>
+          </div>
+          <div class="difficulty-tabs" id="difficultyTabs" role="group" aria-label="选择难度">
+            <button class="diff-tab" type="button" data-diff="easy" aria-pressed="false"><strong>轻松</strong><small>EASY · 2★</small></button>
+            <button class="diff-tab active" type="button" data-diff="normal" aria-pressed="true"><strong>进阶</strong><small>NORMAL · 3★</small></button>
+            <button class="diff-tab" type="button" data-diff="hard" aria-pressed="false"><strong>极限</strong><small>HARD · 5★</small></button>
+          </div>
+        </div>
+        <div class="control-bar" id="controlBar" role="group" aria-label="演奏模式切换">
+          <div class="control-bar-info">
+            <span class="control-bar-head"><span class="kicker">PLAY MODE</span><b class="control-bar-title">演奏模式</b></span>
+            <small class="control-bar-hint" id="controlModeHint">戳气泡：虹彩气泡随真实鼓点生成，同屏至多 7 个；外圈倒计时环收拢贴住气泡时按 空格 / 点击画面戳破</small>
+          </div>
+          <div class="mode-seg" id="controlModeSeg" role="group" aria-label="选择演奏模式">
+            <button class="mode-opt active" type="button" data-mode="bubble" aria-pressed="true"><b>戳气泡</b><small>空格 / 点击</small></button>
+            <button class="mode-opt" type="button" data-mode="magic" aria-pressed="false"><b>网络空间</b><small>方向键 · X · Z · Shift</small></button>
+            <button class="mode-opt" type="button" data-mode="runner" aria-pressed="false"><b>跑酷模式</b><small>叠城屋脊 · 跳跃 / 滑铲</small></button>
+            <button class="mode-opt" type="button" data-mode="drive" aria-pressed="false"><b>飙车模式</b><small>← → / A D 变道</small></button>
+            <button class="mode-opt" type="button" data-mode="sword" aria-pressed="false"><b>无人机带飞</b><small>方向键 · X 导弹</small></button>
+            <button class="mode-opt" type="button" data-mode="tower" aria-pressed="false"><b>叠城警戒</b><small>Howard · 防御塔 · 警戒线</small></button>
+          </div>
+        </div>
+        <div class="song-grid" id="songGrid"></div>
+        <button class="btn btn-primary mobile-start" type="button" id="startBtnMobile"><span>开始演奏</span><span class="mm" id="startMetaMobile">手搓大战AI · 进阶</span></button>
+        <div class="how-row">
+          <div class="how-step"><span class="how-no">01</span><span><b>选曲定难度</b><small>8 首投稿热曲 · 六大全屏玩法，在选曲区切换模式</small></span></div>
+          <div class="how-step"><span class="how-no">02</span><span><b>戳气泡 / 网络空间 / 跑酷 / 飙车 / 无人机带飞 / 叠城警戒</b><small>戳气泡：同屏至多 7 个气泡，光环收拢时按 空格；网络空间：黑客帝国式赛博数据空间，CELINE 悬浮飞行，方向键移动、X 射击、Z 清屏、Shift 聚焦，前半段轮番刷新全息数据士兵与巡逻无人机，bridge 段全息 AI「UNITY」降临，拾取 S/H/L 换弹种、♥ 爱心回血；跑酷（叠城屋脊）：赛博朋克少年 6 帧跑步动画在霓虹都市的屋顶之间穿梭——平屋顶、上下坡、错层屋檐与楼缝缺口，屋顶上摆着大排档路边摊、空调外机与鱼筐，檐间吊着霓虹招牌、晾衣竹竿与竹棚横梁；空格 / ↑ 跳跃、↓ / S 滑铲，拾取金币加分与爱心回血（初始 3 / 上限 9 生命），踩空摔落扣 1 点生命后在下一栋楼顶重新起身；飙车：第一人称摩托视角，主角罗兰驾驶复古咖啡骑士摩托夜行重庆环城公路（叠城赛博三渲二实景三段：跨江大桥 / 盘龙立交 / 轻轨穿楼随里程流转），磨砂棕铜油箱、镀铬横把与双圆仪表；8 车道靠右行驶，← → / A D 压弯变道，¥ 金币与维修包只在正向车道刷新（初始 3 / 上限 9 耐久）；无人机带飞：白发少女 SWAN 背着无人机动力翼在高空夜城飞行，方向键上下左右、X 发射追踪导弹、Z 黑洞清屏、Shift 凝神，拾取电池升级火力（上限 Lv.9）与急救包回血，敌方巡检无人机 / 重装机甲 / 精英机甲轮番来袭，bridge 段执法官 HOWARD 登场，总伤害即总积分；叠城警戒：硅锚纪元 · 叠城赛博朋克主题，操控 High Guardian 领袖 Howard 防守警戒线抵御失控机械大军——← → / A D 移动英雄，自动射出手枪追踪等离子能量弹，空格 脉冲震荡；底部指挥台建造 / 升级防御塔（10 金币 · 最高 Lv.3），雇佣并升级警察干员 / 狙击手 / 机甲警卫（升级 50 · 最高 Lv.3），升级英雄（20 金币 · 攻击 Lv.1–9），警戒线 Lv.1 耐久 100 → Lv.2 1000 → Lv.3 10000，10 金币修复 50% 耐久；五架收币无人机自动捡回金币，失控机械掉落金币与 ♥ 治疗包；英雄初始 3 / 上限 9 生命、不会死亡，生命归零时攻击等级重置为 Lv.1</small></span></div>
+          <div class="how-step"><span class="how-no">03</span><span><b>歌曲结束即结算</b><small>网络空间模式初始 3 点生命、上限 9 点，火力上限 Lv.9；UNITY 没有血条，实时伤害累计为得分。飙车模式耐久归零或歌曲结束即结算；无人机带飞：总伤害实时累计为得分，BOSS 没有血条。叠城警戒：歌曲结束防守成功，或警戒线耐久归零警戒线失守，即按击杀得分 + 金币入账 + 警戒线剩余耐久结算，本模式不设塔防音效，歌曲音乐照常播放</small></span></div>
+        </div>
+      </section>
+
+      <footer class="menu-footer">
+        <span>音乐：8 首投稿热曲《Lone Rider》《Data Keeper》《人型家政机器人》《我就是归途》《Swan, Don't Fold》《Rooftop Chase》《叠城小酒馆》《飞过叠城夜》· 最佳成绩仅保存在本机</span>
+        <span class="footer-right">PULSE ENGINE v1.0 · 60 FPS</span>
+      </footer>
+    </div>
+  </main>
+
+  <!-- ================= 游戏界面 ================= -->
+  <section id="gameScreen" class="game-screen hidden" aria-label="演奏界面" tabindex="-1" data-mode="bubble">
+    <canvas id="gameCanvas" aria-hidden="true"></canvas>
+    <div class="game-hud">
+      <div class="hud-left">
+        <button class="pause-btn" type="button" id="pauseBtn" aria-label="暂停游戏" title="暂停 (Esc)">
+          <svg viewBox="0 0 20 20" fill="currentColor"><rect x="5" y="3.5" width="3.4" height="13" rx="1.2"/><rect x="11.6" y="3.5" width="3.4" height="13" rx="1.2"/></svg>
+        </button>
+      </div>
+      <div class="hud-center">
+        <div class="hud-song"><span id="hudTitle">手搓大战AI</span><span id="hudSub">NORMAL · 72 BPM</span></div>
+        <div class="hud-progress"><div id="progressFill"></div></div>
+        <div class="hud-time"><span id="timeNow">00:00</span><span id="hudDiff">进阶 · NORMAL</span><span id="timeTotal">01:22</span></div>
+      </div>
+      <div class="hud-score"><span id="scoreVal">0000000</span><span id="accVal">100.00%</span></div>
+    </div>
+    <div class="combo-wrap" id="comboWrap" aria-hidden="true"><span id="comboNum">0</span><span>COMBO</span></div>
+    <div class="judge-pop" id="judgePop" data-j="perfect" aria-hidden="true">PERFECT</div>
+    <div class="banner" id="banner" role="status" aria-live="polite"></div>
+    <div class="pads pads-alt" id="padsBubble" aria-label="戳气泡模式演奏键">
+      <button class="alt-pad" type="button" data-scope="all" aria-label="戳破气泡，按键空格或点击画面"><span class="key">戳气泡</span><span class="sub">光环收拢到气泡时 · 空格 / 点击画面</span></button>
+    </div>
+    <div class="pads pads-alt" id="padsMagic" aria-label="网络空间操作键">
+      <button class="alt-pad" type="button" id="magicFireBtn" aria-label="按住射击"><span class="key">射击</span><span class="sub">按住 · X</span></button>
+      <button class="alt-pad" type="button" id="magicBombBtn" aria-label="清屏"><span class="key">清屏</span><span class="sub">清弹幕 · Z</span></button>
+    </div>
+    <div class="pads pads-alt" id="padsRunner" aria-label="跑酷模式操作键">
+      <button class="alt-pad" type="button" id="runnerJumpBtn" aria-label="跳跃"><span class="key">跳跃</span><span class="sub">空格 / ↑</span></button>
+      <button class="alt-pad" type="button" id="runnerSlideBtn" aria-label="滑铲"><span class="key">滑铲</span><span class="sub">↓ / S</span></button>
+    </div>
+    <div class="pads pads-alt" id="padsDrive" aria-label="飙车模式操作键">
+      <button class="alt-pad" type="button" id="driveLeftBtn" aria-label="向左变道"><span class="key">◀ 左移</span><span class="sub">← / A</span></button>
+      <button class="alt-pad" type="button" id="driveRightBtn" aria-label="向右变道"><span class="key">右移 ▶</span><span class="sub">→ / D</span></button>
+    </div>
+    <div class="pads pads-alt" id="padsSword" aria-label="无人机带飞操作键">
+      <button class="alt-pad" type="button" id="swordFireBtn" aria-label="按住发射导弹"><span class="key">导弹</span><span class="sub">按住 · X</span></button>
+      <button class="alt-pad" type="button" id="swordBombBtn" aria-label="奇点黑洞清屏"><span class="key">奇点</span><span class="sub">黑洞噬弹 · Z</span></button>
+      <button class="alt-pad" type="button" id="swordFocusBtn" aria-label="按住凝神缩小受击判定"><span class="key">凝神</span><span class="sub">按住 · Shift</span></button>
+    </div>
+    <div class="tower-bar" id="towerBar" role="group" aria-label="叠城警戒指挥台">
+      <button class="tw-btn" type="button" data-tcmd="left" aria-label="英雄向左移动"><b>◀ 左移</b><small>← / A</small></button>
+      <button class="tw-btn" type="button" id="twSkillBtn" data-tcmd="skill" aria-label="释放脉冲震荡"><b>脉冲震荡</b><small>就绪 · 空格</small></button>
+      <button class="tw-btn" type="button" data-tcmd="right" aria-label="英雄向右移动"><b>右移 ▶</b><small>→ / D</small></button>
+      <button class="tw-btn" type="button" id="twTowerBtn" data-tcmd="tower" aria-label="建造或升级防御塔"><b>建造防御塔 10</b><small>3 座未建</small></button>
+      <button class="tw-btn" type="button" id="twHeroBtn" data-tcmd="hero" aria-label="升级英雄攻击"><b>升级英雄 20</b><small>Lv.1 → 2 · 攻击+7</small></button>
+      <button class="tw-btn" type="button" id="twInfBtn" data-tcmd="infantry" aria-label="雇佣或升级警察干员"><b>雇佣警察干员 30</b><small>Lv.1 → 3 · 近战 · 防暴盾</small></button>
+      <button class="tw-btn" type="button" id="twArcBtn" data-tcmd="archer" aria-label="雇佣或升级狙击手"><b>雇佣狙击手 40</b><small>Lv.1 → 3 · 远程 · 全屏狙击</small></button>
+      <button class="tw-btn" type="button" id="twCavBtn" data-tcmd="cavalry" aria-label="雇佣或升级机甲警卫"><b>雇佣机甲警卫 60</b><small>Lv.1 → 3 · 重装 · 冲锋</small></button>
+      <button class="tw-btn" type="button" id="twGateBtn" data-tcmd="gate" aria-label="升级警戒线"><b>升级警戒线 50</b><small>Lv.1 → 2 · 耐久×10</small></button>
+      <button class="tw-btn" type="button" id="twRepairBtn" data-tcmd="repair" aria-label="修复警戒线"><b>修复警戒线 10</b><small>警戒线完好</small></button>
+    </div>
+  </section>
+
+  <!-- ================= 暂停 ================= -->
+  <div class="overlay hidden" id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <div class="modal pause-modal">
+      <span class="kicker">PAUSED</span>
+      <h3 id="pauseTitle">先喘口气</h3>
+      <p class="modal-desc" id="pauseSong">手搓大战AI · 进阶</p>
+      <div class="pause-actions">
+        <button class="btn btn-primary btn-block" type="button" id="resumeBtn"><span>继续演奏</span><span class="mini-arrow" aria-hidden="true">→</span></button>
+        <button class="btn btn-block" type="button" id="restartBtn">重新开始</button>
+        <button class="btn btn-block" type="button" id="pauseSettingsBtn">设置</button>
+        <button class="btn btn-danger btn-block" type="button" id="quitBtn">返回选曲</button>
+      </div>
+      <p class="modal-foot">按 <kbd>Esc</kbd> 或 <kbd>P</kbd> 也可以继续</p>
+    </div>
+  </div>
+
+  <!-- ================= 结算 ================= -->
+  <div class="overlay hidden" id="resultOverlay" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
+    <div class="result-card">
+      <div class="result-hero">
+        <span class="kicker">RESULT</span>
+        <div class="rank-badge" id="rankBadge" data-rank="S"><span class="rank-glow"></span><span class="rank-letter" id="rankLetter">S</span></div>
+        <span class="rank-caption" id="rankCaption">演奏完成</span>
+        <div class="result-badges" id="resultBadges"></div>
+      </div>
+      <div class="result-detail">
+        <div class="result-head">
+          <span class="kicker" id="resultCode">TRACK 01 · NORMAL</span>
+          <h3 id="resultTitle">手搓大战AI</h3>
+          <p id="resultSub">HANDMADE VS AI · 143 BPM</p>
+        </div>
+        <div class="result-score-row">
+          <span class="result-score-label">SCORE</span>
+          <strong class="result-score" id="resultScore">0</strong>
+          <span class="result-acc" id="resultAcc">100.00%</span>
+        </div>
+        <div class="result-stats" id="resultStats"></div>
+        <div class="result-meta">
+          <span>最大连击 <b id="resultMaxCombo">0</b></span>
+          <span>物量 <b id="resultNotes">0</b></span>
+          <span>历史最佳 <b id="resultBest">0</b></span>
+        </div>
+        <div class="toy-submit-line" id="toySubmitLine" hidden aria-live="polite"></div>
+        <div class="result-actions">
+          <button class="btn btn-primary" type="button" id="replayBtn">再来一次</button>
+          <button class="btn btn-ghost" type="button" id="resultQuitBtn">返回选曲</button>
+          <button class="btn btn-ghost" type="button" data-open="toyRankOverlay" id="resultRankBtn">排行榜</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= B 站 Toy 排行榜 ================= -->
+  <div class="overlay hidden" id="toyRankOverlay" role="dialog" aria-modal="true" aria-labelledby="toyRankTitle">
+    <div class="modal toy-rank-modal">
+      <div class="toy-rank-head">
+        <div>
+          <span class="kicker">TOY RANKING</span>
+          <h3 id="toyRankTitle">B 站 Toy 排行榜</h3>
+          <p class="toy-rank-sub">榜位 1 为全玩法总榜，榜位 2–5 分别统计对应玩法 · 榜单只保留历史最高分 · 周期由平台按北京时间自动切分</p>
+        </div>
+        <div class="toy-rank-head-actions">
+          <button class="chip-btn" type="button" id="toyRankRefreshBtn" aria-label="刷新排行榜" title="刷新排行榜"><span class="toy-refresh-ico" aria-hidden="true">↻</span><span>刷新</span></button>
+          <button class="modal-close" type="button" data-close aria-label="关闭排行榜">×</button>
+        </div>
+      </div>
+      <div class="toy-rank-tabs" role="tablist" aria-label="榜位">
+        <button class="toy-tab active" type="button" role="tab" aria-selected="true" data-toy-board="1"><span class="toy-tab-no">01</span><span>全玩法总榜</span></button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-board="2"><span class="toy-tab-no">02</span><span>网络空间</span></button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-board="3"><span class="toy-tab-no">03</span><span>无人机带飞</span></button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-board="4"><span class="toy-tab-no">04</span><span>叠城警戒</span></button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-board="5"><span class="toy-tab-no">05</span><span>跑酷模式</span></button>
+      </div>
+      <div class="toy-rank-periods" role="tablist" aria-label="榜单周期">
+        <button class="toy-tab active" type="button" role="tab" aria-selected="true" data-toy-period="all">总榜</button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-period="month">月榜</button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-period="week">周榜</button>
+        <button class="toy-tab" type="button" role="tab" aria-selected="false" tabindex="-1" data-toy-period="day">日榜</button>
+      </div>
+      <p class="toy-rank-boarddesc" id="toyRankBoardDesc">收录全部 6 种玩法的单局最高分（戳气泡 / 网络空间 / 跑酷 / 飙车 / 无人机带飞 / 叠城警戒）</p>
+      <div class="toy-my-rank" id="toyMyRank" data-state="loading" aria-live="polite"><span class="toy-my-label">我的排名</span><strong class="toy-my-main">—</strong></div>
+      <div class="toy-rank-body">
+        <div class="toy-rank-cols" aria-hidden="true"><span>排名</span><span>玩家 · 备注</span><span>最高分</span></div>
+        <div class="toy-rank-list" id="toyRankList" role="list" aria-live="polite"></div>
+      </div>
+      <div class="toy-rank-foot" id="toyRankFoot"></div>
+    </div>
+  </div>
+
+  <!-- ================= 玩法 ================= -->
+  <div class="overlay hidden" id="howOverlay" role="dialog" aria-modal="true" aria-labelledby="howTitle">
+    <div class="modal how-modal">
+      <div class="modal-head">
+        <div><span class="kicker">HOW TO PLAY</span><h3 id="howTitle">三步上手</h3></div>
+        <button class="modal-close" type="button" data-close aria-label="关闭玩法说明">×</button>
+      </div>
+      <div class="how-list">
+        <div class="how-card">
+          <span class="how-ico cyan">01</span>
+          <div><h4>六种全屏玩法</h4><p><b>戳气泡</b>：真实鼓点变成虹彩气泡，屏幕上同时至多出现 7 个气泡；外圈倒计时光环收拢贴住气泡时，按 <kbd>空格</kbd> / 点击画面（或底部大按钮）把它戳破。<b>网络空间</b>：黑客帝国式赛博数据空间（三渲二），主角是 CELINE；方向键（或 <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>）移动，按住 <kbd>X</kbd> 发射数据弹，<kbd>Z</kbd> 清屏，按住 <kbd>Shift</kbd> 把判定体积缩小为角色几何中心的球形判定点。前半段持续刷新全息数据士兵与巡逻无人机（被击破会掉升级包与爱心），bridge 段（歌曲 66% 起）全息 AI「UNITY」降临，按节拍释放星弹、环弹、米弹与自机狙。触屏可拖动角色，并用底部「射击 / 清屏」按钮操作。<b>跑酷模式（叠城屋脊）</b>：成龙式港片跑酷——赛博朋克少年以 6 帧跑步动画（手臂前后摆动、双腿跨步）在霓虹都市的屋顶之间穿梭飞跃：地形是高低错落的平屋顶、上坡、下坡、错层屋檐与两栋楼之间的楼缝缺口；屋顶上搭着大排档路边摊（推车 / 蒸笼 / 条纹雨棚 / 蒸汽）、摆着空调外机与鱼筐木箱，檐间吊着霓虹招牌、晾衣竹竿与竹棚横梁，楼群立面上是港式竖排霓虹招牌与满墙灯窗——主屏背景仍是三渲二商业动画级的未来都市夜景。按 <kbd>空格</kbd> / <kbd>↑</kbd> / <kbd>W</kbd>（或底部「跳跃」）跳过路边摊等路障、跃过楼缝、抢上更高一层屋顶；按 <kbd>↓</kbd> / <kbd>S</kbd>（或底部「滑铲」）贴地滑过悬吊的霓虹招牌 / 晾衣竿 / 竹棚横梁——横梁下沿与滑铲状态下的头顶齐平。角色在屋顶上会顺着坡度起伏；冲出屋檐却没落到对面楼顶、或撞到更高楼体的侧面会踩空摔落损失 1 点生命，短暂无敌后在下一栋楼的屋顶重新起身。拾取沿途金币每枚 +100 分，每三枚金币中间的爱心回血包可回复 1 点生命（初始 3 点、上限 9 点）；撞到障碍损失 1 点生命并短暂无敌，生命归零或歌曲结束即结算。触屏也可以点击画面上半屏跳跃、下半屏滑铲。<b>飙车模式</b>：第一人称摩托车视角，主角「罗兰」驾驶做旧棕铜色复古咖啡骑士摩托夜行重庆环城公路（叠城主题）——磨砂棕铜油箱、镀铬横把、圆形后视镜与金属表圈双圆仪表，戴头盔面罩的雨夜高速视野；公路实景随里程在三段之间平滑流转：跨江大桥段（斜拉桥、渝中半岛层叠楼群与全息穹顶）、盘龙立交段（五层环形匝道盘旋交错）、轻轨穿楼沿山段（高架轻轨穿楼、过江缆车与霓虹隧道口）；路侧是「重庆环城 / 盘龙立交 / 两江夜景 / 轻轨穿楼 / 雾都夜」霓虹广告牌、环城公路龙门架（北碚 / 沙坪坝 / 九龙坡 / 南岸 … G5001）与高架路灯；主屏两侧是罗兰的三渲二立绘（左侧半身像、右侧罗兰与咖啡骑士摩托）；八车道靠右行驶——最左与最右是应急车道，左侧 3 条为对向来车车道，右侧 3 条为正向车道；按 <kbd>←</kbd> <kbd>→</kbd> 或 <kbd>A</kbd> <kbd>D</kbd>（或底部「左移 / 右移」、点击画面左右半屏）压弯变道；同向车按固定车距驶来、不会并排占道；拾取只在正向车道刷新的 <b>¥ 金币</b>（每枚 +100）与 <b>维修包</b>（+1 耐久，上限 9）；每撞一辆车损失 1 点耐久并短暂无敌（初始 3 点），耐久归零或歌曲结束即结算。<b>无人机带飞</b>：赛博朋克 · 三渲二商业动画级美术。白发少女 SWAN 凭背后一对无人机动力翼悬停于高空夜城（全息穹顶、数据雨、霓虹雾）之上；方向键 / <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>（或拖动画面）上下左右飞行，按住 <kbd>X</kbd>（或底部「导弹」按钮）发射追踪导弹；沿途拾取 <b>电池</b> 升级火力（上限 Lv.9）与 <b>急救包</b> 回复 1 点气血（初始 3 / 上限 9）；生命耗尽不会死亡（无限续命），只把火力重置回 Lv.1；敌方为巡检无人机、重装机甲与成对出现的精英机甲（每 6 只刷 1 台，三连散射弹幕），bridge 段（歌曲后段）关底执法官 HOWARD 的飞行机甲登场并释放弹幕；歌曲结束播放「BOSS 伏诛」动画后结算，对 HOWARD 与敌方单位造成的总伤害量即本关总积分，BOSS 没有血条、不显示血条。<b>叠城警戒</b>：硅锚纪元 · 叠城赛博朋克主题，三渲二商业动画级美术；操控 High Guardian 领袖 Howard 防守警戒线，抵御机器狗 / 重装机甲兵 / 干扰无人机 / 镇压者大军。按 <kbd>←</kbd> <kbd>→</kbd> 或 <kbd>A</kbd> <kbd>D</kbd>（或点按画面）移动英雄，英雄用手枪自动射出追踪等离子能量弹，按 <kbd>空格</kbd>（或底部「脉冲震荡」）施放范围技能；初始 60 金币，底部指挥台可建造 / 升级防御塔（购买 10、升级 10，最高 Lv.3），雇佣警察干员 30 / 狙击手 40 / 机甲警卫 60 并以 50 金币升级（最高 Lv.3），20 金币升级英雄攻击（Lv.1–9，每级 +7 伤害）；警戒线初始 Lv.1 耐久 100，升级 Lv.2 为 1000、Lv.3 为 10000，10 金币修复 50% 耐久；收币无人机会自动把地上的金币捡回城堡宝库，失控机械掉落金币与 ♥ 治疗包（+2 生命）；英雄初始 3 点生命、上限 9 点，不会死亡，生命归零时力竭复苏并把攻击等级重置为 Lv.1；歌曲结束防守成功或警戒线失守即结算，总分为击杀得分 + 金币入账×10 + 警戒线剩余耐久比例×2000 + 英雄等级加成。本模式不设塔防音效，歌曲音乐照常播放。演奏模式需在选曲区选好，进入演奏后不可更改。</p></div>
+        </div>
+        <div class="how-card">
+          <span class="how-ico pink">02</span>
+          <div><h4>网络空间 · 规则</h4><p>BOSS 会按节拍向全场释放星弹、环弹、米弹与自机狙。每次掉落会同时出现三种子弹升级包：<b style="color:#ffb347">S 散弹</b>（橙色宽扇形）、<b style="color:#d78bff">H 追踪弹</b>（紫色自动转向追 BOSS）、<b style="color:#7dff8a">L 激光</b>（绿色高速光束），弹体上都带对应字母；拾取任一种即可切换弹种并提升火力（上限 <b>Lv.9</b>，切换弹种不会降低等级），初始为青色 N 通常弹。还会掉落 <b>♥ 爱心血包</b>：初始 <b>3 点生命</b>、上限 <b>9 点</b>，拾取回复 1 点生命（满血转为额外伤害）；生命归零倒下，<b>火力回到初级 Lv.1</b>，随后自动满血续命、无限复活。清屏（Z）有 2.4 秒冷却，清空全场弹幕并对 UNITY 造成伤害。UNITY 不设血条，所有命中直接累计为伤害统计得分；该模式不播放模式音效（仅保留背景音乐）。</p></div>
+        </div>
+        <div class="how-card">
+          <span class="how-ico gold">03</span>
+          <div><h4>歌曲结束 · 按成绩结算</h4><p>每首歌从真实录音分离鼓轨生成全鼓点节奏谱，BOSS 弹幕、跑酷障碍与高速车流都随 BPM 节拍生成。BOSS 没有血条、不会倒地，命中伤害实时累计并直接显示为得分；歌曲结束时按对 BOSS 造成的总伤害值结算。跑酷模式按拾取金币与奔跑里程实时计分，生命归零或歌曲结束即结算，金币收集率越高评级越高。飙车模式（罗兰 · 重庆环城公路摩托夜行）按金币 ×100 与高速里程实时计分，耐久归零或歌曲结束即结算，金币收集率越高评级越高。</p></div>
+        </div>
+      </div>
+      <div class="how-tip"><span class="how-tip-dot"></span><span>小提示：第一次玩建议先试「戳气泡 · 轻松」，再挑战「跑酷模式」「飙车模式」与「网络空间」。想熟悉弹幕节奏可按住 <kbd>Shift</kbd> 聚焦——判定点只剩角色几何中心的一颗小球；觉得太快或太慢可以在「设置」里调流速，所有设置和最佳成绩都会自动保存在本机。</span></div>
+      <p class="modal-foot" style="text-align:left;line-height:1.7">音乐：《Lone Rider》《Data Keeper》《人型家政机器人》《我就是归途》均为用户投稿曲目，已按真实录音鼓点生成谱面。</p>
+      <button class="btn btn-primary btn-block" type="button" data-close>知道了，去演奏</button>
+    </div>
+  </div>
+
+  <!-- ================= 设置 ================= -->
+  <div class="overlay hidden" id="settingsOverlay" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal settings-modal">
+      <div class="modal-head">
+        <div><span class="kicker">SETTINGS</span><h3 id="settingsTitle">演奏设置</h3></div>
+        <button class="modal-close" type="button" data-close aria-label="关闭设置">×</button>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label"><label for="speedRange">音符流速</label><small>BPM 越高音符下落越快；调大调小整体倍率，判定窗口不变</small></div>
+        <div class="setting-control"><input type="range" id="speedRange" min="1" max="3" step="0.1" value="1.6" aria-label="音符流速"><output id="speedVal" for="speedRange">1.6×</output></div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label"><label for="volumeRange">音乐音量</label><small>当前曲目录音的播放音量（打击音另计）</small></div>
+        <div class="setting-control"><input type="range" id="volumeRange" min="0" max="100" step="1" value="82" aria-label="音乐音量"><output id="volumeVal" for="volumeRange">82%</output></div>
+      </div>
+      <div class="setting-row inline">
+        <div class="setting-label"><span class="label-like">打击音</span><small>命中时叠加清脆的节拍反馈</small></div>
+        <button class="switch on" type="button" id="hitSoundToggle" role="switch" aria-checked="true" aria-label="打击音开关"><span></span></button>
+      </div>
+      <div class="setting-row inline">
+        <div class="setting-label"><span class="label-like">舞台主题</span><small>叠城 · 三渲二立体山城（唯一主题）</small></div>
+        <span class="btn btn-sm setting-theme-btn" id="settingsThemeBtn" aria-label="当前舞台主题：叠城"><span class="theme-open-dot" aria-hidden="true"></span><span>叠城</span></span>
+      </div>
+      <div class="setting-divider"></div>
+      <div class="setting-row inline compact">
+        <div class="setting-label"><span class="label-like">本地纪录</span><small>清空八首曲目全部难度的最佳成绩</small></div>
+        <button class="btn btn-danger btn-sm" type="button" id="resetRecordsBtn">清空纪录</button>
+      </div>
+      <p class="modal-foot">设置即时生效并自动保存在当前浏览器，不会上传到任何服务器。</p>
+      <button class="btn btn-primary btn-block" type="button" data-close>完成</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<!-- 真实录音播放器（仅在选中/开始对应曲目时加载，节省流量） -->
+<div class="track-audios" hidden aria-hidden="true">
+  <audio id="audioDatakeeper" preload="none" playsinline src="assets/audio/datakeeper.ogg"></audio>
+  <audio id="audioJiqiren" preload="none" playsinline src="assets/audio/jiqiren.ogg"></audio>
+  <audio id="audioLonerider" preload="none" playsinline src="assets/audio/lonerider.ogg"></audio>
+  <audio id="audioHomecoming" preload="none" playsinline src="assets/audio/homecoming.ogg"></audio>
+  <audio id="audioSwandf" preload="none" playsinline src="assets/audio/swandf.ogg"></audio>
+  <audio id="audioRooftop" preload="none" playsinline src="assets/audio/rooftop.ogg"></audio>
+    <audio id="audioTavern" preload="none" playsinline src="assets/audio/tavern.ogg"></audio>
+  <audio id="audioNightfly" preload="none" playsinline src="assets/audio/nightfly.ogg"></audio>
+</div>
+<script src="assets/js/app.js"></script>
+<script>
+(function(){
+  function applyToyArea(st){
+    try{
+      if (!st || !st.safeArea) return;
+      var b = document.body, s = b.style, a = st.safeArea;
+      s.setProperty("--toy-top", Math.max(0, a.top || 0) + "px");
+      s.setProperty("--toy-right", Math.max(0, a.right || 0) + "px");
+      s.setProperty("--toy-bottom", Math.max(0, a.bottom || 0) + "px");
+      s.setProperty("--toy-left", Math.max(0, a.left || 0) + "px");
+      b.classList.add("in-toy");
+    }catch(e){}
+  }
+  function initToy(){
+    try{
+      var t = window.toy;
+      if (!t || typeof t.getContainerState !== "function") return;
+      var ok = true;
+      try{ if (typeof t.available === "function") ok = t.available(); }catch(e){ ok = false; }
+      if (!ok) return;
+      t.getContainerState().then(applyToyArea, function(){});
+      if (typeof t.onContainerChange === "function") t.onContainerChange(applyToyArea);
+    }catch(e){}
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initToy); else initToy();
+})();
+</script>
+</body>
+</html>
