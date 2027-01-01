@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/ai-clip/70242562753536-v162979/"><script>window.__TOY_META__={"toy_id":70242562753536,"author_mid":0,"room":false};window.__TOY_SLUG__="ai-clip";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70242562753536;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/ai-clip/70242562753536-v162979/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#070910">
+<title>AI 自动剪辑台 · 上传素材一键出片</title>
+<link rel="stylesheet" href="./style.css">
+<script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" defer></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path fill="#fff" d="M8.6 5.1v13.8c0 .8.9 1.3 1.6.9l11.2-6.9c.6-.4.6-1.4 0-1.8L10.2 4.2c-.7-.4-1.6.1-1.6.9z"/><path fill="#fff" opacity=".7" d="M4.4 7.2l3.4 4.8-3.4 4.8c-.4.6-1.4.2-1.4-.5V7.7c0-.8 1-1.1 1.4-.5z"/></svg>
+    </div>
+    <div class="brand-text">
+      <h1>AI 自动剪辑台 <span class="ver">TOY</span></h1>
+      <p>上传素材 · AI 自动去静音 / 挑高光 / 加字幕 · 导出 MP4</p>
+    </div>
+  </div>
+  <div class="top-right">
+    <span class="status-pill" id="apiPill" title="全本地模式：不依赖服务器"><i></i><span>本地模式</span></span>
+    <button class="btn ghost sm" id="btnReset">新建项目</button>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- ===================== 1 素材 ===================== -->
+  <section class="panel panel-assets">
+    <div class="panel-head">
+      <span class="step">1</span><h2>本地素材</h2>
+      <span class="hint">只在本机处理 · 不上传服务器</span>
+    </div>
+    <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="选择或拖入视频文件">
+      <div class="dz-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+      </div>
+      <div class="dz-main">点击选择视频，或拖拽文件到这里</div>
+      <div class="dz-sub">视频：MP4 / MOV / WebM / MKV · 音乐：MP3 / M4A / WAV（只在本机读取，不上传）</div>
+      <input type="file" id="fileInput" multiple hidden accept="video/*,audio/*,.mp4,.mov,.m4v,.mkv,.webm,.avi,.flv,.mp3,.m4a,.wav,.aac,.flac,.ogg">
+    </div>
+    <div class="uploads" id="uploadList"></div>
+    <div class="asset-list" id="assetList"></div>
+    <div class="asset-empty" id="assetEmpty">还没有素材，选择一个本机视频开始吧 👆</div>
+  </section>
+
+  <!-- ===================== 2 预览 / AI / 时间线 ===================== -->
+  <section class="panel panel-work">
+    <div class="panel-head">
+      <span class="step">2</span><h2>AI 自动剪辑</h2>
+      <span class="hint" id="assetHint">未选择素材</span>
+    </div>
+
+    <div class="preview-wrap">
+      <div class="preview-frame" id="previewFrame">
+        <video id="player" playsinline controls preload="metadata"></video>
+        <div class="preview-empty" id="previewEmpty">
+          <div>🎬</div>
+          <p>上传或选择素材后<br>在这里预览原视频</p>
+        </div>
+        <div class="time-badge" id="timeBadge">00:00 / 00:00</div>
+      </div>
+    </div>
+
+    <div class="ai-box">
+      <div class="ai-row">
+        <div class="seg" id="modeChips" role="group" aria-label="剪辑风格">
+          <button type="button" data-mode="smart" class="on" title="CookieAI 大模型读字幕挑片段并起标题">🤖 AI 精剪</button>
+          <button type="button" data-mode="talk">口播精华</button>
+          <button type="button" data-mode="hype">高能混剪</button>
+          <button type="button" data-mode="clean">仅去静音</button>
+        </div>
+        <div class="seg" id="targetChips" role="group" aria-label="成片时长">
+          <button type="button" data-target="15">15s</button>
+          <button type="button" data-target="30" class="on">30s</button>
+          <button type="button" data-target="60">60s</button>
+          <button type="button" data-target="0">完整精华</button>
+        </div>
+        <label class="check" id="capCheckWrap"><input type="checkbox" id="capCheck" checked><span>识别字幕</span></label>
+      </div>
+      <button type="button" class="btn primary xl" id="btnAI">✨ AI 自动剪辑</button>
+      <div class="ai-tip" id="aiTip"><b>AI 精剪（全程本地）</b>：浏览器内 whisper 识别字幕 → 本地 <b>CookieAI（微调 0.5B）</b>读字幕挑片段、起标题写简介；口播精华 / 高能混剪 / 仅去静音是本地信号算法。首次使用会下载约 380MB 的本地 AI 模型（之后缓存在本机），不经过服务器。</div>
+    </div>
+
+    <div class="jobbar hidden" id="jobBar">
+      <div class="job-top"><span id="jobStage">准备中…</span><b id="jobPct">0%</b></div>
+      <div class="bar"><i id="jobFill"></i></div>
+    </div>
+
+    <div class="result-banner hidden" id="aiBanner"></div>
+
+    <div class="timeline-box">
+      <div class="tl-head">
+        <span>时间线（点任意位置跳转预览）</span>
+        <span class="legend"><i class="lg keep"></i>保留<i class="lg cut"></i>剪掉</span>
+      </div>
+      <div class="timeline" id="timeline"><div class="tl-track" id="tlTrack"></div><div class="tl-playhead" id="playhead"></div></div>
+      <div class="tl-times"><span>00:00</span><span id="tlTotal">00:00</span></div>
+    </div>
+
+    <div class="clips-box">
+      <div class="clips-head">
+        <span>片段列表 · 共 <b id="clipCount">0</b> 段</span>
+        <div class="clips-tools">
+          <button type="button" class="btn ghost xs" id="btnAddClip">+ 在播放处加 5 秒</button>
+          <button type="button" class="btn ghost xs" id="btnResetClips">↺ 恢复 AI 建议</button>
+        </div>
+      </div>
+      <div class="clips" id="clipList"></div>
+      <div class="clips-empty" id="clipsEmpty">上传素材后默认整段保留；点「AI 自动剪辑」生成智能片段</div>
+    </div>
+  </section>
+
+  <!-- ===================== 3 导出 ===================== -->
+  <section class="panel panel-export">
+    <div class="panel-head">
+      <span class="step">3</span><h2>导出设置</h2>
+      <span class="hint">全程本地 · 浏览器内合成 MP4</span>
+    </div>
+
+    <div class="field">
+      <label class="flabel">画面比例</label>
+      <div class="ratio-grid" id="aspectOpts">
+        <button type="button" data-aspect="9:16" class="on"><i class="ratio r916"></i><b>9:16</b><span>竖屏</span></button>
+        <button type="button" data-aspect="16:9"><i class="ratio r169"></i><b>16:9</b><span>横屏</span></button>
+        <button type="button" data-aspect="1:1"><i class="ratio r11"></i><b>1:1</b><span>方形</span></button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="flabel">清晰度</label>
+      <div class="seg full" id="resOpts">
+        <button type="button" data-res="720p" class="on">720p 快速</button>
+        <button type="button" data-res="1080p">1080p 高清</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="flabel">字幕 · 字幕朗读 <em class="flabel-extra" id="subCount"></em></label>
+      <div class="sub-box">
+        <div class="sub-top">
+          <label class="check"><input type="checkbox" id="subCheck"><span>烧录字幕</span></label>
+          <div class="sub-tools">
+            <button type="button" class="btn ghost xs" id="btnSubAdd">+ 新建字幕</button>
+            <button type="button" class="btn ghost xs" id="btnSubImport">导入识别字幕</button>
+            <button type="button" class="btn ghost xs" id="btnSubClear">清空</button>
+          </div>
+        </div>
+        <div class="sub-style" id="subStyleOpts">
+          <div class="dots" id="subColors">
+            <button type="button" data-color="white" class="on" title="白色字幕">白</button>
+            <button type="button" data-color="yellow" title="黄色字幕">黄</button>
+            <button type="button" data-color="cyan" title="青色字幕">青</button>
+          </div>
+          <div class="seg sm" id="subSizeOpts">
+            <button type="button" data-size="normal" class="on">标准</button>
+            <button type="button" data-size="big">大字</button>
+          </div>
+        </div>
+        <div class="sub-list" id="subList"></div>
+        <div class="sub-empty" id="subEmpty">先「+ 新建字幕」写文案，或让 AI 自动剪辑后点「导入识别字幕」，再到下面选音色朗读。</div>
+      </div>
+
+      <div class="tts-box">
+        <div class="tts-head">
+          <b>🔊 字幕朗读</b>
+          <label class="check"><input type="checkbox" id="voiceCheck"><span>导出时加入朗读配音</span></label>
+        </div>
+        <div class="tts-row">
+          <select id="voiceSelect" aria-label="朗读音色"><option value="">加载音色中…</option></select>
+          <button type="button" class="btn ghost sm" id="btnVoiceSample" title="用当前音色试听">试听</button>
+        </div>
+        <div class="tts-row tts-wrap">
+          <span class="tts-lab">语速</span>
+          <div class="seg sm" id="voiceRate">
+            <button type="button" data-rate="-20%">慢</button>
+            <button type="button" data-rate="+0%" class="on">正常</button>
+            <button type="button" data-rate="+20%">快</button>
+            <button type="button" data-rate="+35%">更快</button>
+            <button type="button" data-rate="+50%">极快</button>
+          </div>
+        </div>
+        <div class="tts-row tts-wrap">
+          <span class="tts-lab">混音</span>
+          <div class="seg sm" id="voiceMix">
+            <button type="button" data-mix="replace" class="on">替换原声</button>
+            <button type="button" data-mix="duck">压低原声</button>
+            <button type="button" data-mix="mix">与原声混合</button>
+          </div>
+        </div>
+        <div class="tts-row tts-actions">
+          <button type="button" class="btn ghost sm" id="btnTtsBatch">🗣 按字幕生成朗读配音</button>
+          <button type="button" class="btn ghost sm" id="btnTtsAlign">⏱ 按朗读时长对齐</button>
+          <span class="tts-status" id="ttsStatus"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="flabel">标题 · 叠加在开头（选填，24 字内）</label>
+      <input type="text" id="titleInput" maxlength="24" placeholder="例：30 秒看完高能名场面" autocomplete="off">
+      <div class="suggest hidden" id="titleSuggest"></div>
+    </div>
+
+    <div class="field">
+      <label class="flabel">片尾文字（选填，24 字内）</label>
+      <input type="text" id="outroInput" maxlength="24" placeholder="例：感谢观看 · 记得三连" autocomplete="off">
+    </div>
+
+    <div class="field">
+      <label class="flabel">背景音乐（从已上传的音频里选）</label>
+      <div class="bgm-row">
+        <select id="bgmSelect"><option value="">不加背景音乐</option></select>
+        <input type="range" id="bgmVol" min="0" max="60" value="22" title="背景音乐音量">
+        <span id="bgmVolTxt">22%</span>
+      </div>
+    </div>
+
+    <details class="ae-box" id="aeDetails" open>
+      <summary class="ae-summary">
+        <span class="ae-badge">AE</span>
+        <b>动效合成</b>
+        <span class="ae-sub">转场 · 调色 · 镜头运动 · 文字动画 · 氛围</span>
+        <i class="ae-arrow"></i>
+      </summary>
+      <div class="ae-body">
+        <div class="ae-row ae-presets">
+          <span class="ae-label">一键预设</span>
+          <div class="seg sm wrap" id="aePresets">
+            <button type="button" data-preset="none" class="on">无</button>
+            <button type="button" data-preset="cinema">电影感</button>
+            <button type="button" data-preset="hype">高能动感</button>
+            <button type="button" data-preset="retro">复古胶片</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">转场</span>
+          <div class="seg sm wrap" id="aeTrans">
+            <button type="button" data-transition="none" class="on">无</button>
+            <button type="button" data-transition="dipblack">淡黑</button>
+            <button type="button" data-transition="flash">闪白</button>
+            <button type="button" data-transition="dissolve">溶解</button>
+            <button type="button" data-transition="slide">推拉</button>
+            <button type="button" data-transition="zoom">放大</button>
+            <button type="button" data-transition="circle">圆形</button>
+            <button type="button" data-transition="pixel">像素</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">转场时长</span>
+          <div class="seg sm" id="aeTransDur">
+            <button type="button" data-dur="0.3">0.3s</button>
+            <button type="button" data-dur="0.5" class="on">0.5s</button>
+            <button type="button" data-dur="0.8">0.8s</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">调色</span>
+          <div class="seg sm wrap" id="aeGrade">
+            <button type="button" data-grade="none" class="on">原片</button>
+            <button type="button" data-grade="clean">清透</button>
+            <button type="button" data-grade="teal">青橙电影</button>
+            <button type="button" data-grade="vintage">复古胶片</button>
+            <button type="button" data-grade="bw">黑白</button>
+            <button type="button" data-grade="warm">暖阳</button>
+            <button type="button" data-grade="cool">冷调</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">镜头动效</span>
+          <div class="seg sm wrap" id="aeMotion">
+            <button type="button" data-motion="none" class="on">无</button>
+            <button type="button" data-motion="push">缓慢推镜</button>
+            <button type="button" data-motion="poppunch">开场缩放</button>
+            <button type="button" data-motion="shake">剪拍震动</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">标题动画</span>
+          <div class="seg sm wrap" id="aeTitleAnim">
+            <button type="button" data-anim="fade" class="on">淡入</button>
+            <button type="button" data-anim="pop">弹入</button>
+            <button type="button" data-anim="slide">滑入</button>
+            <button type="button" data-anim="typewriter">打字机</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">字幕动画</span>
+          <div class="seg sm" id="aeSubAnim">
+            <button type="button" data-anim="fade" class="on">淡入</button>
+            <button type="button" data-anim="pop">弹入</button>
+            <button type="button" data-anim="none">无</button>
+          </div>
+        </div>
+        <div class="ae-row">
+          <span class="ae-label">氛围特效</span>
+          <div class="chips" id="aeFx">
+            <button type="button" data-fx="vignette">暗角</button>
+            <button type="button" data-fx="grain">胶片颗粒</button>
+            <button type="button" data-fx="glow">柔光</button>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <button type="button" class="btn primary xl" id="btnRender">🚀 导出 MP4</button>
+    <div class="export-tip" id="exportTip">剪辑、字幕、标题、BGM、朗读都在浏览器里合成并编码为 MP4（WebCodecs），素材不上传；成片直接下载。</div>
+
+    <div class="jobbar hidden" id="renderJobBar">
+      <div class="job-top"><span id="renderStage">准备中…</span><b id="renderPct">0%</b></div>
+      <div class="bar"><i id="renderFill"></i></div>
+    </div>
+
+    <div class="output hidden" id="output">
+      <div class="output-head"><h3>成片完成 🎉</h3><span id="outStats"></span></div>
+      <video id="outVideo" controls playsinline preload="metadata"></video>
+      <div class="out-actions">
+        <button type="button" class="btn primary" id="btnDownload">⬇ 下载 MP4</button>
+        <button type="button" class="btn ghost" id="btnCopyLink">复制下载链接</button>
+        <button type="button" class="btn ghost" id="btnCopyMeta">复制标题与简介</button>
+      </div>
+      <p class="out-tip" id="outTip">下载提示：如果 B 站 App 内无法直接保存，可点「复制下载链接」到系统浏览器打开下载。</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">猫猫虫出动喵 · AI 自动剪辑台 <span>全本地运行：素材与成片都在你的浏览器里，不上传服务器</span></footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="./mp4-muxer.min.js"></script>
+<script src="./localrender.js"></script>
+<script src="./localai.js"></script>
+<script src="./localanalyze.js"></script>
+<script src="./localasr.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
