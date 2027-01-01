@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/wuwei-advanced-practice/65324095385600-v172752/"><script>window.__TOY_META__={"toy_id":65324095385600,"author_mid":0,"room":false};window.__TOY_SLUG__="wuwei-advanced-practice";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=65324095385600;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/wuwei-advanced-practice/65324095385600-v172752/index.html");}</script>
+  <script id="toy-official-sdk" async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#101b26">
+  <title>无畏契约（模拟器）</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./command-home.css">
+  <link rel="stylesheet" href="./lobby-v17.css">
+  <link rel="stylesheet" href="./armory-v17.css"><link rel="stylesheet" href="./follow-gate-v101.css"><link rel="stylesheet" href="./landscape-v102.css">
+<link rel="stylesheet" href="./upgrade.css"><link rel="stylesheet" href="./season.css"><link rel="stylesheet" href="./districts.css"><script defer data-toy="65324095385600" src="./charge-source.js"></script><style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<main id="app" aria-label="无畏契约（模拟器） · 非官方">
+  <div id="viewport"><canvas id="game-canvas" aria-label="三维游戏画面"></canvas></div>
+  <div id="vignette"></div>
+  <div id="damage-flash"></div>
+
+  <section id="menu" data-edition="premium" class="panel screen" aria-label="训练大厅">
+    <div class="menu-art" aria-hidden="true"></div>
+    <div class="menu-shade" aria-hidden="true"></div>
+    <div class="v17-hero" aria-hidden="true"></div>
+    <div class="lobby-frame">
+      <header class="lobby-heading">
+        <div class="lobby-title">
+          <p class="lobby-series">训练大厅 <span>／ TRAINING RANGE</span> · 非官方</p>
+          <h1>无畏契约（模拟器）</h1>
+        </div>
+        <div class="kit-tools"><div id="kit" class="sv-select" data-label="开局武器" data-choices="[{&quot;value&quot;:&quot;vandal&quot;,&quot;label&quot;:&quot;狂徒&quot;,&quot;note&quot;:&quot;步枪 · 25 发&quot;},{&quot;value&quot;:&quot;phantom&quot;,&quot;label&quot;:&quot;幻影&quot;,&quot;note&quot;:&quot;消音步枪 · 30 发&quot;},{&quot;value&quot;:&quot;wasp&quot;,&quot;label&quot;:&quot;蜂刺&quot;,&quot;note&quot;:&quot;冲锋枪 · 24 发 · 近距高速&quot;},{&quot;value&quot;:&quot;lance&quot;,&quot;label&quot;:&quot;白鹭&quot;,&quot;note&quot;:&quot;轻型精射 · 16 发 · 半自动&quot;},{&quot;value&quot;:&quot;breach&quot;,&quot;label&quot;:&quot;雷鼓&quot;,&quot;note&quot;:&quot;霰弹枪 · 6 发 · 每发 10 弹丸&quot;},{&quot;value&quot;:&quot;rook&quot;,&quot;label&quot;:&quot;赤隼短铳&quot;,&quot;note&quot;:&quot;半自动手枪 · 13 发&quot;},{&quot;value&quot;:&quot;falcon&quot;,&quot;label&quot;:&quot;隼击&quot;,&quot;note&quot;:&quot;狂徒改型 · 12 发 · 2.1× 精射 · 不计榜&quot;},{&quot;value&quot;:&quot;swift&quot;,&quot;label&quot;:&quot;疾风&quot;,&quot;note&quot;:&quot;幻影改型 · 36 发 · 近距速射 · 不计榜&quot;},{&quot;value&quot;:&quot;iron&quot;,&quot;label&quot;:&quot;磐石&quot;,&quot;note&quot;:&quot;重型压制 · 64 发&quot;},{&quot;value&quot;:&quot;frost&quot;,&quot;label&quot;:&quot;霜线&quot;,&quot;note&quot;:&quot;远距狙击 · 8 发 · 3.2×&quot;},{&quot;value&quot;:&quot;arc&quot;,&quot;label&quot;:&quot;电弧&quot;,&quot;note&quot;:&quot;三发连射 · 27 发&quot;}]"></div><button id="aim-open" class="lobby-utility">灵敏度</button></div><button id="menu-more-button" class="lobby-utility" type="button" aria-controls="menu-more-panel" aria-expanded="false">更多</button>
+      </header>
+      <div class="lobby-main"><div class="support-actions"><button id="random-raid" disabled>随机突入</button><button id="home-charge" aria-label="自愿充电支持作者">ϟ 充电</button><button id="home-follow">＋ 关注解锁</button><p id="support-note" hidden role="status"></p></div>
+        <div class="v17-command" role="group" aria-label="训练配置">
+          <div class="v17-command-title"><span>训练配置</span><small>DEPLOYMENT&nbsp; / &nbsp;01</small></div>
+          <div class="lobby-field"><label class="lobby-label" for="sv-mode-trigger">训练项目</label><div id="sv-mode" class="sv-select" data-label="训练项目" data-choices="[{&quot;value&quot;: &quot;clear&quot;, &quot;label&quot;: &quot;包点清剿&quot;}, {&quot;value&quot;: &quot;rush&quot;, &quot;label&quot;: &quot;限时连战&quot;}, {&quot;value&quot;: &quot;clutch&quot;, &quot;label&quot;: &quot;绝境残局&quot;}, {&quot;value&quot;: &quot;stop&quot;, &quot;label&quot;: &quot;急停点射&quot;}, {&quot;value&quot;: &quot;precision&quot;, &quot;label&quot;: &quot;精准挑战&quot;}, {&quot;value&quot;: &quot;relay&quot;, &quot;label&quot;: &quot;核心守卫&quot;}, {&quot;value&quot;: &quot;roam&quot;, &quot;label&quot;: &quot;自由探索&quot;}, {&quot;value&quot;: &quot;glass&quot;, &quot;label&quot;: &quot;一击决胜&quot;, &quot;note&quot;: &quot;双方一击致命&quot;}, {&quot;value&quot;: &quot;budget&quot;, &quot;label&quot;: &quot;十八发挑战&quot;, &quot;note&quot;: &quot;共用 18 次攻击&quot;}, {&quot;value&quot;: &quot;fuse&quot;, &quot;label&quot;: &quot;极限续时&quot;, &quot;note&quot;: &quot;击倒加 8 秒&quot;}]"></div></div>
+          <div class="lobby-field"><label class="lobby-label" for="sv-map-trigger">战斗地图</label><div id="sv-map" class="sv-select" data-label="战斗地图" data-choices="[{&quot;value&quot;:&quot;legacy&quot;,&quot;label&quot;:&quot;亚海悬城 · Ascent&quot;},{&quot;value&quot;:&quot;haven&quot;,&quot;label&quot;:&quot;隐世修所 · C 包点&quot;,&quot;note&quot;:&quot;仅 C 包点，非整图&quot;}]"></div></div>
+          <div class="lobby-field">
+            <span class="lobby-label" id="area-heading">训练区域</span>
+            <div id="area-options" class="lobby-segments" role="group" aria-labelledby="area-heading">
+              <button type="button" data-area="a" class="selected" aria-pressed="true">A 区</button>
+              <button type="button" data-area="mid" aria-pressed="false">中路</button>
+              <button type="button" data-area="b" aria-pressed="false">B 区</button>
+              <button type="button" data-area="c" aria-pressed="false" hidden disabled>C 区</button>
+            </div>
+          </div>
+          <div class="lobby-field">
+            <span class="lobby-label" id="difficulty-heading">守卫强度</span>
+            <div id="difficulty-options" class="lobby-segments" role="group" aria-labelledby="difficulty-heading">
+              <button type="button" data-difficulty="easy" aria-pressed="false">热身</button>
+              <button type="button" data-difficulty="normal" class="selected" aria-pressed="true">标准</button>
+              <button type="button" data-difficulty="hard" aria-pressed="false">挑战</button><button type="button" data-difficulty="expert" aria-pressed="false">专家</button><button type="button" data-difficulty="master" aria-pressed="false">宗师</button>
+            </div>
+          </div>
+          <div class="lobby-loading">
+            <div id="startup-status" role="status" aria-live="polite">正在准备地图与装备…</div>
+            <div id="loading-track"><div id="loading-fill"></div></div>
+          </div>
+        </div>
+        <div class="v17-field-note">
+          <div id="role-label"></div><div class="v17-marker"><i></i> 训练简报</div>
+          <p id="sv-mode-desc">清除五名守卫</p><p id="area-detail"></p>
+          <canvas id="sv-map-plan" width="132" height="92" aria-label="C 点局部地图，IN 入口、C 包点、BK 后场" hidden></canvas>
+        </div>
+      </div>
+      <div class="lobby-footer" aria-label="备战操作">
+        <div class="lobby-launch">
+          <button id="retry-button" type="button" class="primary" hidden>重新加载</button>
+          <button id="start-button" type="button" class="primary" disabled><span id="start-label">准备场景中</span></button>
+          <button id="practice-button" type="button" class="secondary" aria-label="基础靶场，无需关注即可完整练习" disabled>基础靶场</button>
+          <button id="sv-start-clutch" type="button" class="secondary sv-clutch-shortcut" disabled aria-label="直达隐世修所 C 包点绝境残局">C 区残局</button>
+        </div>
+        <button id="home-arsenal" type="button" class="home-arsenal" aria-haspopup="dialog" aria-label="武器与角色" disabled>
+          <span class="home-gear-art" aria-hidden="true"><img id="home-gear-image" src="./assets/ui/vandal.webp" alt=""></span>
+          <span class="home-gear-copy"><strong>武器与角色</strong><small id="home-gear-caption">查看配装</small></span><span class="home-arrow" aria-hidden="true">›</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section id="menu-more-panel" class="panel overlay" aria-labelledby="lobby-more-heading" hidden>
+    <div class="lobby-more-frame">
+      <header class="lobby-heading">
+        <h2 id="lobby-more-heading">更多</h2>
+        <button id="menu-more-close" class="lobby-utility" type="button">返回大厅</button>
+      </header>
+      <div class="lobby-more-body">
+        <div class="lobby-gear">
+          <span id="gear-heading" class="lobby-label">初始装备</span>
+          <div id="loadout-options" class="lobby-guns" role="group" aria-labelledby="gear-heading">
+            <button type="button" class="selected" data-loadout="vandal"><img src="./assets/ui/vandal.webp" alt=""><span>狂徒</span></button>
+            <button type="button" data-loadout="phantom"><img src="./assets/ui/phantom.webp" alt=""><span>幻影</span></button>
+          </div>
+          <p id="loadout-detail">一发爆头 · 稳定点射 · 25 发弹匣</p>
+          <button id="appearance-button" type="button" class="lobby-appearance" disabled><span>枪皮与人物</span><strong id="appearance-summary">冠军 2021 · 捷风</strong></button>
+        </div>
+        <div class="lobby-tools">
+          <div class="lobby-tools-grid">
+            <button id="menu-layout-button" type="button" disabled>编辑按键</button><button id="menu-settings-button" type="button">训练设置</button>
+            <button id="help-button" type="button">操作指南</button><button id="menu-rank-button" type="button" hidden>排行榜</button>
+          </div>
+          <label id="leaderboard-entry" hidden><input id="rank-optin" type="checkbox"><span>允许把亚海悬城清剿成绩提交到 B 站榜单</span></label>        <label id="ai-disclosure" hidden><input id="auto-quip" type="checkbox" checked>
+          <span><strong>AI 赛后写梗</strong><small>使用本局击败、爆头、命中率和得分</small></span>
+        </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="hud" hidden aria-label="战斗信息">
+    <div id="hud-top"><div class="location"><span class="tiny-label" id="sv-mode-hud">SVIP</span><strong id="area-label">A 区</strong></div><div class="round-info"><span id="round-mode">包点清剿</span><strong id="timer">1:30</strong><div class="hud-opponents"><div id="sv-guard-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="enemy-count">剩余 <b id="remaining">5</b></div></div></div><button id="pause-button" type="button" class="small-button" aria-label="暂停">Ⅱ</button></div>
+    <div id="practice-stop-coach" hidden></div>
+    <canvas id="minimap" width="160" height="160" aria-label="小地图"></canvas>
+    <div id="optic" hidden aria-hidden="true"><span>1.85×</span></div><div id="crosshair"><i></i><i></i><i></i><i></i><b></b></div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="kill-badge" hidden><span id="kill-word">精准击杀</span><b id="kill-points">+150</b></div>
+    <div id="killfeed"></div>
+    <div id="objective-banner" hidden></div>
+    <div id="reload-progress" hidden><span>更换弹匣</span><div><i></i></div></div>
+    <div id="health"><img id="player-portrait" class="agent-portrait" src="./assets/ui/phoenix.webp" alt="不死鸟"><strong id="hp">100</strong><div class="armor"><span><img src="./assets/ui/heavy.webp" alt="">护甲</span><b id="armor">50</b></div><div class="health-track"><i id="health-fill"></i></div></div>
+    <div id="ammo"><span id="weapon-name">狂徒</span><div><strong id="ammo-current">25</strong><span>/ <b id="ammo-reserve">75</b></span></div></div>
+    <div id="weapon-bar"><button type="button" data-weapon="vandal" class="selected"><img src="./assets/ui/vandal.webp" alt=""><span>狂徒</span></button><button type="button" data-weapon="phantom"><img src="./assets/ui/phantom.webp" alt=""><span>幻影</span></button><button type="button" data-weapon="knife"><img src="./assets/ui/knife.webp" alt=""><span>战术刀</span></button></div>
+    <div id="help-tip">左侧移动 · 右侧滑动瞄准 · 按住开火</div>
+    <div id="controls"><button id="sv-interact" type="button" class="control sv-interact" hidden>寻找核心</button>
+      <div id="look-zone" data-control="look" aria-label="滑动瞄准区域"></div>
+      <div id="move-pad" data-control="move" role="button" aria-label="移动摇杆"><i class="pad-guide vertical"></i><i class="pad-guide horizontal"></i><span id="move-stick"></span></div>
+      <button type="button" id="fire-button" class="control fire" data-control="fire" aria-label="按住开火并拖动瞄准"><span class="cross-icon"></span><b>开火</b></button>
+      <button type="button" id="ads-button" class="control ads" data-action="ads"><span>⊕</span><b>开镜</b></button>
+      <button type="button" id="reload-button" class="control reload" data-action="reload"><span>↻</span><b>换弹</b></button>
+      <button type="button" id="jump-button" class="control jump" data-action="jump"><span>⌃</span><b>跳跃</b></button>
+      <button type="button" id="crouch-button" class="control crouch" data-control="crouch"><span>⌄</span><b>蹲下</b></button>
+      <button type="button" id="inspect-button" class="control inspect" data-action="inspect"><span>◇</span><b>检视</b></button>
+    </div>
+  </section>
+
+  <section id="pause-panel" class="panel overlay" hidden>
+    <div class="sheet pause-sheet"><div class="eyebrow">TACTICAL PAUSE</div><h2>暂时休整</h2><p>游戏已暂停，松开手指再继续。</p><button type="button" id="resume-button" class="primary">继续训练</button><button type="button" id="pause-layout-button" class="secondary pause-layout-entry">编辑按键</button><div class="button-row"><button type="button" id="pause-settings-button" class="secondary">灵敏度 / 设置</button><button type="button" id="restart-button" class="secondary">重新开始</button><button type="button" id="quit-button" class="secondary">返回大厅</button></div><p class="muted">调整按键时保持暂停，保存后继续训练。</p></div>
+  </section>
+  <section id="settings-panel" class="panel overlay" hidden>
+    <div class="sheet settings-sheet"><div class="sheet-heading"><h2>训练设置</h2><button type="button" id="settings-close" class="small-button" aria-label="关闭设置">×</button></div>
+      <label class="setting-row aim-switch"><span>自定义灵敏度 <b id="aim-mode"></b></span><input type="checkbox" role="switch" id="sens-enabled" checked></label>
+<label class="setting-row"><span>水平灵敏度 X <b id="sens-value">1.0</b></span><input id="sensitivity" type="range" min="0.4" max="2" step="0.1" value="1"></label>
+      <label class="setting-row"><span>垂直灵敏度 Y <b id="sens-y-value">1.0</b></span><input id="sensitivity-y" type="range" min="0.4" max="2" step="0.1" value="1"></label>
+      <label class="setting-row"><span>开镜倍率 <b id="zoom-value"></b></span><input id="sens-ads" type="range" min=".2" max="1.5" step=".01"></label>
+<div class="aim-options"><button data-aim="0.7,0.6,0.55">精准</button><button data-aim="1.1,0.9,0.75">均衡</button><button data-aim="1.6,1.3,0.9">快速</button><button id="sens-reset">恢复默认</button></div>
+      <label class="setting-row"><span>音量 <b id="volume-value">70%</b></span><input id="volume" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+      <label class="setting-row"><span>画面档位</span><div id="quality" class="sv-select" data-label="画质" data-choices="[{&quot;value&quot;:&quot;auto&quot;,&quot;label&quot;:&quot;自动调节&quot;},{&quot;value&quot;:&quot;low&quot;,&quot;label&quot;:&quot;省电&quot;},{&quot;value&quot;:&quot;high&quot;,&quot;label&quot;:&quot;高清&quot;}]"></div></label>
+      <label class="setting-row"><span>轻微瞄准辅助</span><input id="aim-assist" type="checkbox" checked></label>
+      <div class="settings-divider"><h3>陀螺仪瞄准</h3><span id="gyro-availability">正在检测原生能力</span></div>
+      <label class="setting-row" id="gyro-row"><span>启用陀螺仪</span><input id="gyro-enabled" type="checkbox" disabled></label>
+      <div id="gyro-options" hidden>
+        <label class="setting-row"><span>陀螺仪灵敏度 <b id="gyro-sens-value">1.0</b></span><input id="gyro-sensitivity" type="range" min="0.2" max="3" step="0.1" value="1"></label>
+        <label class="setting-row"><span>启用时机</span><div id="gyro-mode" class="sv-select" data-label="陀螺仪模式" data-choices="[{&quot;value&quot;:&quot;always&quot;,&quot;label&quot;:&quot;全程瞄准&quot;},{&quot;value&quot;:&quot;ads&quot;,&quot;label&quot;:&quot;仅开镜时&quot;}]"></div></label>
+        <div class="gyro-reverse"><label><input id="gyro-invert-x" type="checkbox"> 水平反转</label><label><input id="gyro-invert-y" type="checkbox"> 垂直反转</label><button id="gyro-calibrate" type="button" class="secondary">静止校准</button></div>
+        <p id="gyro-status" class="muted" role="status">轻转设备微调准星；仍可同时滑动瞄准。</p>
+      </div>
+      <div class="settings-divider"><h3>虚拟按键</h3><button id="layout-open" type="button" class="secondary">编辑按键</button></div>
+      <p class="muted">移动、开火、开镜、换弹、跳蹲、检视与切枪栏均可调整。</p>
+      <div id="ww-diagnostics"><button type="button" class="secondary" id="ww-orientation-toggle" aria-expanded="false" aria-controls="ww-orientation-stats">横屏诊断</button><output id="ww-orientation-stats" hidden></output></div><div id="toy-cloud-tools" hidden><div class="settings-divider"><h3>B 站云备份</h3><button id="toy-cloud-backup" class="secondary" type="button">备份本机配置</button><button id="toy-cloud-restore" class="secondary" type="button">恢复云备份</button></div><p id="toy-cloud-note" class="muted" role="status">可备份操控、已选外观和训练设置，不含战报。</p></div><p class="muted" id="settings-storage-note">设置在本次打开期间有效。</p>
+    </div>
+  </section>
+  <section id="appearance-panel" class="panel overlay" hidden aria-labelledby="arm-title">
+    <div class="sheet collection-sheet v17-arm">
+      <header class="arm-head"><div class="arm-title"><span class="arm-code">COLLECTION / 02</span><h2 id="arm-title">武器与角色</h2></div><button id="appearance-close" type="button" class="small-button" aria-label="关闭装备库">返回大厅 ›</button></header>
+      <div class="arm-nav" role="group" aria-label="装备分类"><button type="button" data-arm-tab="0" aria-pressed="true">枪械皮肤</button><button type="button" data-arm-tab="1" aria-pressed="false">训练角色</button><button type="button" data-arm-tab="2" aria-pressed="false">训练对手</button></div>
+      <div id="arm-controls" class="arm-controls"><div id="skin-weapon-tabs" class="collection-tabs" role="group" aria-label="选择枪械"><button type="button" data-skin-weapon="vandal" class="selected">狂徒</button><button type="button" data-skin-weapon="phantom">幻影</button></div><button id="home-set-loadout" class="home-set-loadout" type="button">设为开局枪械</button></div>
+      <p id="arm-role-intro" class="arm-role-intro" hidden></p>
+      <div class="arm-work">
+        <div class="arm-surface" data-arm-section="0"><div id="skin-options" class="skin-options arm-grid"></div></div>
+        <div class="arm-surface" data-arm-section="1" hidden><div id="player-agent-options" class="agent-options arm-grid"></div></div>
+        <div class="arm-surface" data-arm-section="2" hidden><div id="training-look-options" class="agent-options arm-grid"></div><div class="agent-preview"><img id="training-look-preview" src="./assets/ui/phoenix.webp" alt="角色造型预览"><div><strong id="training-look-name">训练守卫</strong><p id="training-look-detail">进入训练后查看三维造型。</p></div></div></div>
+      </div>
+      <footer class="arm-foot"><p id="appearance-status" class="muted" role="status">角色被动和改型武器不参与排名。</p><div class="arm-pages" role="group" aria-label="装备分页"><button type="button" id="arm-prev">‹ 上一页</button><span id="arm-page" role="status" aria-live="polite">1 / 1 页</span><button type="button" id="arm-next">下一页 ›</button></div></footer>
+    </div>
+  </section>
+
+  <section id="layout-panel" hidden aria-label="自定义虚拟按键">
+    <div class="layout-toolbar">
+      <div class="layout-heading"><h2>编辑按键</h2><button id="layout-fold" type="button" class="secondary" aria-controls="layout-fields" aria-expanded="false">调整</button><button id="layout-cancel" type="button" class="secondary">取消</button><button id="layout-save" type="button" class="primary">保存布局</button></div>
+      <p class="layout-selection">已选 <strong id="layout-selected-name">开火</strong><span> · 拖动位置，点「调整」改大小与透明度</span></p>
+      <div id="layout-fields" hidden><div class="layout-fields-row"><label>选中按键<div id="layout-control" class="sv-select" data-label="选中按键" data-choices="[]"></div></label><label>大小 <b id="layout-size-value">100%</b><input id="layout-size" aria-label="按键大小" type="range" min="0.75" max="1.65" step="0.05" value="1"></label><label>透明度 <b id="layout-opacity-value">80%</b><input id="layout-opacity" aria-label="按键透明度" type="range" min="0.25" max="1" step="0.05" value="0.8"></label></div><div class="layout-reset-row"><button id="layout-reset-current" type="button" class="secondary">恢复此键</button><button id="layout-reset" type="button" class="secondary">全部默认</button><span id="layout-status" role="status">每个按键都可单独调整。</span></div><p id="layout-storage-note">保存后生效。</p></div>
+    </div>
+  </section>
+  <section id="help-panel" class="panel overlay" hidden><div class="sheet help-sheet"><div class="sheet-heading"><h2>操作指南</h2><button type="button" id="help-close" class="small-button" aria-label="关闭指南">×</button></div><div class="help-columns"><div><h3>手机</h3><p>左摇杆移动，右半屏滑动瞄准。<br>按住开火，开火时也能拖动准星。<br>点击开镜、换弹、跳跃；按住蹲下。<br>底部切换狂徒、幻影与战术刀。</p></div><div><h3>自定义按键</h3><p>在大厅的「设置与帮助」或暂停页点击「编辑按键」。<br>直接拖动按键，调整到顺手的位置。<br>点击「调整」修改大小与透明度。<br>保存布局后继续训练。</p></div></div><p class="help-hint">准星停稳再射击，爆头能更快解决战斗。移动和连续扫射都会增加散布。</p><button type="button" id="help-done" class="primary">知道了</button></div></section>
+  <section id="result-panel" class="panel overlay" aria-label="本局结算" hidden>
+    <div class="sheet result-sheet">
+      <div id="result-overview">
+        <header class="result-heading"><div><span class="eyebrow" id="result-subtitle">AFTER ACTION</span><h2 id="result-title">任务完成</h2><p id="result-meta"></p></div><div class="score-box"><small>本局得分</small><strong id="result-score">0</strong></div></header>
+        <div class="result-stats"><div><strong id="stat-kills">0 / 5</strong><span id="stat-primary-label">击杀</span></div><div><strong id="stat-headshots">0</strong><span>爆头</span></div><div><strong id="stat-accuracy">0%</strong><span>命中率</span></div><div><strong id="stat-time">0 秒</strong><span>用时</span></div></div>
+        <div class="result-actions"><button id="play-again" type="button" class="primary">再练一局</button><button id="result-home" type="button" class="secondary">返回大厅</button><button id="result-report" type="button" class="secondary">本局战报</button><button id="result-rank" type="button" class="secondary" hidden>排行榜</button><button id="result-share" type="button" class="secondary" hidden>分享</button></div>
+      </div>
+      <div id="comment-tools" hidden>
+        <header class="report-heading"><button id="result-report-back" type="button" class="secondary">‹ 返回结算</button><h2>本局战报</h2></header>
+        <label for="comment-draft">编辑战报 · 确认时检测内容 <span id="draft-source" role="status">本地战报</span></label>
+        <textarea id="comment-draft" rows="3" maxlength="200" aria-label="编辑本局战报" aria-describedby="comment-status"></textarea>
+        <div class="comment-actions"><button id="confirm-draft" type="button" class="primary" disabled>确认编辑</button><button id="send-comment" type="button" class="primary" hidden>带到评论区</button><button id="ai-comment" type="button" class="secondary" hidden>生成 AI 梗</button></div>
+        <p id="comment-status" role="status"></p>
+        <p id="comment-unavailable" class="muted">返回结算时仅保留已确认的内容，不会自动发布。</p>
+      </div>
+    </div>
+  </section>
+  <section id="rank-panel" class="panel overlay" hidden><div class="sheet rank-sheet"><div class="sheet-heading"><h2>清剿排行榜</h2><button id="rank-close" type="button" class="small-button" aria-label="关闭排行榜">×</button></div><p id="rank-status">正在加载真实榜单…</p><div id="rank-list"></div><p id="my-rank"></p><button id="rank-retry" type="button" class="secondary" hidden>重试</button></div></section>
+  <section id="error-panel" class="panel overlay" hidden><div class="sheet"><span class="eyebrow">TRAINING INTERRUPTED</span><h2>暂时无法继续</h2><p id="error-message"></p><button id="error-retry" type="button" class="primary">重新准备场景</button><button id="error-home" type="button" class="secondary">返回大厅</button></div></section>
+  <section id="toy-follow-panel" hidden role="dialog" aria-modal="true" aria-labelledby="toy-follow-title" aria-describedby="toy-follow-copy">
+<div class="toy-follow-card"><div class="toy-follow-head"><small>TRAINING RANGE / 进阶训练</small><button id="toy-follow-close" class="secondary" type="button">返回</button></div>
+<h2 id="toy-follow-title">关注作者，解锁进阶训练</h2>
+<p id="toy-follow-copy">再解锁 11 张地图、9 款扩展武器、4 名角色与 8 项训练。亚海悬城和标准装备随时可玩，充电完全自愿。</p>
+<div class="toy-follow-buttons"><button id="toy-follow-go" class="primary" type="button">去关注，解锁进阶</button><button id="toy-follow-check" class="secondary" type="button">已关注，重新检查</button></div>
+<button id="toy-follow-basic" type="button">先去靶场练几枪</button><p id="toy-follow-status" role="status" aria-live="polite"></p></div></section>
+<div id="toast" role="status" hidden></div>
+  <div id="performance-status" hidden></div>
+</main>
+<script defer src="./selectors.js"></script><script defer src="./toy-platform.js"></script><script defer src="./landscape-v102.js"></script><script defer src="./toy-runtime.js"></script><script defer src="./preview-publisher.js"></script><script defer src="./access.js"></script><script defer src="./input-safety.js"></script><script defer src="./app.js"></script>
+<script defer src="./command-home.js"></script>
+<script defer src="./armory-v17.js"></script>
+</body>
+</html>
