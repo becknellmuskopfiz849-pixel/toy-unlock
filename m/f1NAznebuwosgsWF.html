@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="zh-CN" style="background:#1a1120">
+<head><base href="https://www.bilibilitoy.com/toy/f1NAznebuwosgsWF/70978675686400-v170508/"><script>window.__TOY_META__={"toy_id":70978675686400,"author_mid":0,"room":false};window.__TOY_SLUG__="f1NAznebuwosgsWF";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70978675686400;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/f1NAznebuwosgsWF/70978675686400-v170508/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#1a1120">
+<title>挂机勇者成名录</title>
+<style>
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1a1120; color: #f2e6d1; font: 15px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-text-size-adjust: 100%; }
+body { position: fixed; left: 0; top: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#canvas { position: absolute; display: block; outline: none; touch-action: none; image-rendering: auto; -webkit-tap-highlight-color: transparent; }
+#load { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #1a1120; text-align: center; }
+#load .card { position: absolute; left: 50%; top: 50%; width: 260px; margin-left: -130px; margin-top: -80px; }
+#load h1 { margin: 0 0 18px; font-size: 30px; letter-spacing: 4px; color: #f5c955; text-shadow: 0 3px 0 #0e0812; }
+#load .bar { height: 14px; padding: 3px; background: #0e0812; border: 3px solid #4a3854; }
+#load .bar i { display: block; width: 0; height: 100%; background: #e8b34e; }
+#load p { margin: 12px 0 0; color: #b8a6c7; white-space: pre-line; }
+#load small { display: block; margin-top: 14px; font-size: 11px; color: #7d6b8c; }
+#load.turned .card { -webkit-transform: rotate(90deg); transform: rotate(90deg); }
+#load button, #log button { margin: 16px 0 0; padding: 7px 14px; font: inherit; color: #f5c955; background: #21172a; border: 2px solid #a8742f; border-radius: 0; -webkit-appearance: none; appearance: none; }
+#log { position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 2; overflow: auto; -webkit-overflow-scrolling: touch; box-sizing: border-box; padding: 56px 14px 24px; background: #1a1120; }
+#log button { margin: 0 10px 12px 0; }
+#log pre { margin: 0; font: 11px/1.5 Menlo, "PingFang SC", "Microsoft YaHei", monospace; color: #d8c8e4; white-space: pre-wrap; word-break: break-all; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+</style>
+<script async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" onload="window.toyTried=1" onerror="window.toyTried=1"></script>
+
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="load">
+  <div class="card">
+    <h1>挂机勇者成名录</h1>
+    <div class="bar"><i id="fill"></i></div>
+    <p id="say">正在加载</p>
+  </div>
+</div>
+<script>var GAME = {"args":[],"canvasResizePolicy":0,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":3513272,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};</script>
+<script>
+// 引擎外壳：查内核、下载引擎和游戏包、定画布的大小和方向。
+// 这一段最先跑，只用最老的写法，内核太旧时才有机会把原因写出来。
+(function () {
+  var load = document.getElementById('load'), fill = document.getElementById('fill'), say = document.getElementById('say'), canvas = document.getElementById('canvas');
+  var RATIO = 16 / 9, SHARPEST = 1920; // 画面固定 16:9；画布最宽这么多像素，再清楚也看不出来，只会更卡
+  var LONGEST = 2.35; // 手机上画面最长到这个比例，再长两边留空
+  var CAPSULE = 130; // 胶囊按钮连着右边的空隙有多宽，照手机截图量的
+  var safe = { top: 0, right: 0, bottom: 0, left: 0 }, failed = false;
+  var boxed = false, room = null, swaps = false; // 在 App 里；App 说的可用大小；是从视频里打开的
+
+  // 手机用单独一套界面：小屏幕、用手指。平板和电脑还是原来的样子
+  var pocket = Math.min(screen.width, screen.height) < 600 && ('ontouchstart' in window || navigator.maxTouchPoints > 0) && !(window.matchMedia && !matchMedia('(pointer: coarse)').matches);
+
+  // 上次打开时死在半路没有。网页被系统关掉时来不及说原因，只能靠下次打开时看这个记号。连着两次就改用省内存的办法开，管 7 天。iPhone 容易整页闪退，一次就改
+  var MARK = 'idle-hero-boot', WEEK = 7 * 86400000, dead = 0, thrifty = 0, step = '下载';
+  try { var past = (localStorage.getItem(MARK) || '').split(','); dead = +past[0] || 0; thrifty = +past[1] || 0; } catch (e) { /* 不让存就算了 */ }
+  if (dead >= (/iPhone|iPad|iPod/.test(navigator.userAgent) ? 1 : 2)) { thrifty = Date.now(); dead = 0; }
+  if (Date.now() - thrifty > WEEK) thrifty = 0;
+  window.heroThrifty = !!thrifty; // 省内存：画布小一圈，也不出声，不请 App 转横屏，靠自己把画面转过来
+  if (thrifty) SHARPEST = 1280;
+  function mark(count) { try { localStorage.setItem(MARK, count + ',' + thrifty); } catch (e) { /* 同上 */ } }
+
+  // 日志。网页被系统关掉时什么都来不及说，所以边走边记在手机里，下次打开再给玩家看。
+  // 只记机型、走到哪一步、内存和报错。浏览器的整段标识里有 B 站的设备号，不能整段抄
+  var BUILD = '1231-1312有声', LOG = 'idle-hero-log', CRASH = 'idle-hero-crash', PEEK = 'idle-hero-peek';
+  var born = Date.now(), lines = [], repeats = 0, heap = null, frames = 0, rate = 0, pulse = '', using = true, sure = false;
+  function store(key, value) { try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* 同上 */ } }
+  function stored(key) { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } }
+  var last = stored(LOG), crashed = last.charAt(0) === '1', peek = stored(PEEK); // 头一个字是 1：上次正看着的时候断的
+  if (crashed) store(CRASH, last.slice(1));
+  store(PEEK, null);
+
+  function device() {
+    var ua = navigator.userAgent, found = [/Android [\d.]+|OpenHarmony [\d.]+|OS \d+[_\d]* like Mac/, /Chrome\/\d+|Version\/[\d.]+/, /bili[a-z-]*\/[\d.]+/i].map(function (what) { var got = what.exec(ua); return got ? got[0].replace(' like Mac', '').replace(/_/g, '.') : ''; });
+    if (/^OS/.test(found[0])) found[0] = 'i' + found[0];
+    return found.filter(Boolean).join('  ');
+  }
+  function report() {
+    var when = new Date(born), two = function (n) { return (n < 10 ? '0' : '') + n; };
+    return ['版本 ' + BUILD + '  ' + (when.getMonth() + 1) + '-' + when.getDate() + ' ' + two(when.getHours()) + ':' + two(when.getMinutes()), device(),
+      '窗口 ' + window.innerWidth + 'x' + window.innerHeight + '  屏幕 ' + screen.width + 'x' + screen.height + ' x' + (window.devicePixelRatio || 1) + '  画布 ' + canvas.width + 'x' + canvas.height + (thrifty ? '  省内存' : '')]
+      .concat(lines, '最后 ' + ((Date.now() - born) / 1000).toFixed(1) + ' 秒  ' + step + '  ' + pulse).join('\n');
+  }
+  function keep() { store(LOG, (using ? '1' : '0') + report()); }
+  function note(words) {
+    words = String(words).slice(0, 160);
+    var end = lines.length - 1;
+    if (end >= 0 && lines[end].replace(/^\S+ /, '').replace(/ x\d+$/, '') === words) lines[end] = lines[end].replace(/ x\d+$/, '') + ' x' + (++repeats); // 一样的只记次数
+    else { repeats = 1; lines.push(((Date.now() - born) / 1000).toFixed(1) + ' ' + words); }
+    if (lines.length > 60) lines.splice(20, 1); // 留开头和最近的
+    keep();
+  }
+  window.heroNote = note;
+  // 玩家正看着没有。切走或关掉以后再没的，不算闪退
+  function watching(yes) { if (failed) return; using = yes; if (!sure) mark(yes ? dead + 1 : 0); keep(); }
+  window.heroClosing = function () { note('关掉'); watching(false); };
+
+  // 日志页：不管手机怎么拿都正着放，好截图。加载时点开的话要先重新打开一次，免得看到一半又闪退
+  function showLog(words) {
+    var page = document.createElement('div'), text = document.createElement('pre'), copy = document.createElement('button'), back = document.createElement('button');
+    page.id = 'log'; text.textContent = words || '没有日志'; copy.textContent = '复制'; back.textContent = '进游戏';
+    copy.onclick = function () {
+      var range = document.createRange(), picked = window.getSelection(), fine = false;
+      range.selectNodeContents(text); picked.removeAllRanges(); picked.addRange(range);
+      try { fine = document.execCommand('copy'); } catch (e) { /* 换下面的办法 */ }
+      if (fine) picked.removeAllRanges();
+      var told = function (ok) { copy.textContent = ok ? '复制好了' : '没复制成，截图吧'; };
+      if (fine || !navigator.clipboard) told(fine); else navigator.clipboard.writeText(words).then(function () { told(true); }, function () { told(false); });
+    };
+    back.onclick = function () { location.reload(); };
+    page.appendChild(copy); page.appendChild(back); page.appendChild(text); document.body.appendChild(page);
+  }
+  function offer(words, act) {
+    var link = document.createElement('button'); link.textContent = words;
+    link.onclick = function (e) { e.stopPropagation(); act(); };
+    say.parentNode.appendChild(link);
+  }
+
+  // 写清楚原因，下面带一行机型和走到哪一步，玩家截图过来就能查。点一下重新打开
+  function fail(words) {
+    if (failed) return;
+    failed = true; mark(0); using = false; note('停下：' + words);
+    var old = say.parentNode.querySelector('button'); if (old) old.parentNode.removeChild(old);
+    load.style.display = ''; fill.parentNode.style.display = 'none'; say.textContent = words + '\n点一下重新打开';
+    var small = document.createElement('small'); small.textContent = [device(), step, thrifty ? '省' : ''].join(' '); say.parentNode.appendChild(small);
+    offer('看日志', function () { showLog(report()); });
+    load.onclick = function () { location.reload(); };
+  }
+
+  // 引擎用到的几样东西，缺一样都跑不起来
+  function missing() {
+    if (typeof WebAssembly !== 'object' || typeof Promise !== 'function' || typeof fetch !== 'function') return true;
+    if (typeof DecompressionStream !== 'function' || typeof TransformStream !== 'function') return true;
+    try { if (!WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]))) return true; } catch (e) { return true; } // SIMD
+    if (typeof WebAssembly.Tag !== 'function') return true;
+    try {
+      var gl = document.createElement('canvas').getContext('webgl2'); if (!gl) return true;
+      var lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); // 试完就还回去，手机上能同时开的画布不多
+      return false;
+    } catch (e) { return true; }
+  }
+
+  // 竖着拿手机时把整个画面转 90 度，横过来看正好。电脑上窄窗口不转。
+  // SDK 把右上角的胶囊按钮算成一整条顶边。横屏时高度最金贵，改成占满高度、从左边让开胶囊，哪种摆法画面大用哪种
+  function layout() {
+    var w = window.innerWidth, h = window.innerHeight;
+    if (!w || !h) { setTimeout(layout, 100); return; } // 有的 App 刚打开时还没有大小
+    var phone = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    var wide = Math.max(1, w - safe.left - safe.right), tall = Math.max(1, h - safe.top - safe.bottom), turned = phone && h > w;
+    if (pocket) { if (half(w, h)) squeeze(w, h); else spread(w, h, turned); return; }
+    var room = turned ? tall : wide, depth = turned ? wide : tall;
+    var top = safe.top, aside = turned || !safe.top ? 0 : Math.max(CAPSULE, safe.top * 1.95);
+    if (aside && Math.min(wide - aside, (tall + top) * RATIO) > Math.min(room, depth * RATIO)) { room = wide - aside; depth = tall = tall + top; top = 0; } else aside = 0;
+    var width = Math.floor(Math.min(room, depth * RATIO)), height = Math.floor(width / RATIO);
+    var left = safe.left + (wide - width) / 2; // 居中，碰到胶囊就往左挪
+    if (aside) left = Math.min(left, safe.left + wide - aside - width);
+    put(width, height, left, top + (tall - height) / 2, turned);
+  }
+
+  // 半屏：从视频里打开时，上面放视频，下面这块又窄又高，明显比整个屏幕矮。只有 App 里才有
+  function short(w, h) { return pocket && h > w * 0.7 && h < Math.max(screen.width, screen.height) * 0.8; }
+  function half(w, h) { return boxed && short(w, h); }
+
+  // 半屏不转方向，铺满这一块，窄的那边当 640
+  function squeeze(w, h) {
+    var unit = 640 / Math.min(w, h), shape = { half: true, swaps: swaps, wide: Math.round(w * unit), tall: Math.round(h * unit), bottom: safe.bottom * unit };
+    if (safe.top) { shape.capwide = Math.max(CAPSULE, safe.top * 1.95) * unit; shape.captall = safe.top * unit; }
+    window.heroShape = JSON.stringify(shape);
+    put(w, h, 0, 0, false);
+    if (window.heroReshaped) window.heroReshaped();
+  }
+
+  // 手机：画面铺满屏幕，宽度固定当 1280，多高告诉游戏。刘海和胶囊压在画面上，占了哪里也告诉游戏，让它把按钮挪开
+  function spread(w, h, turned) {
+    var room = turned ? Math.max(1, h - safe.top - safe.bottom) : w, depth = turned ? w : h;
+    var width = Math.floor(Math.min(room, depth * LONGEST)), height = Math.floor(Math.min(depth, width / RATIO));
+    var unit = 1280 / width, x = (w - width) / 2, y = (turned ? safe.top + room / 2 : h / 2) - height / 2;
+    var shape = { swaps: swaps, tall: Math.round(height * unit) };
+    if (!turned) {
+      shape.left = Math.max(0, safe.left - x) * unit; shape.right = Math.max(0, safe.right - x) * unit; shape.bottom = Math.max(0, safe.bottom - y) * unit;
+      if (safe.top) { shape.capwide = Math.max(0, safe.right + Math.max(CAPSULE, safe.top * 1.95) - x) * unit; shape.captall = Math.max(0, safe.top * 0.82 - y) * unit; }
+    }
+    window.heroShape = JSON.stringify(shape);
+    put(width, height, x, y, turned);
+    if (window.heroReshaped) window.heroReshaped();
+  }
+
+  function put(width, height, left, top, turned) {
+    var fine = Math.min(window.devicePixelRatio || 1, SHARPEST / width);
+    var pw = Math.max(1, Math.round(width * fine)), ph = Math.max(1, Math.round(height * fine));
+    if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+    canvas.style.width = width + 'px'; canvas.style.height = height + 'px';
+    canvas.style.left = Math.round(left) + 'px'; canvas.style.top = Math.round(top) + 'px';
+    canvas.style.transform = turned ? 'rotate(90deg)' : '';
+    load.className = turned ? 'turned' : '';
+    window.heroTurned = turned;
+  }
+
+  // 触点换算成画布上的像素，画面转了 90 度时横竖对调。打包时把引擎自带的 computePosition 换成调用这里
+  window.heroPoint = function (evt, rect) {
+    if (window.heroTurned) return [(evt.clientY - rect.y) * canvas.width / rect.height, (rect.x + rect.width - evt.clientX) * canvas.height / rect.width];
+    return [(evt.clientX - rect.x) * canvas.width / rect.width, (evt.clientY - rect.y) * canvas.height / rect.height];
+  };
+  window.heroSafe = function (area) {
+    ['top', 'right', 'bottom', 'left'].forEach(function (side) { safe[side] = Math.max(0, Math.min(200, +area[side] || 0)); });
+    layout();
+  };
+  // App 报来可用的大小。头一次报的时候定下是不是从视频里打开的
+  window.heroBox = function (size) { boxed = true; room = size; layout(); };
+  window.heroShort = function () { return short(window.innerWidth, window.innerHeight); };
+  window.heroHalf = function () {
+    swaps = half(room && room.width || window.innerWidth, room && room.height || window.innerHeight);
+    layout();
+    return swaps;
+  };
+  window.heroReady = function () {
+    if (failed) return;
+    load.style.display = 'none'; step = '游戏中'; note('进游戏了');
+    setTimeout(function () { if (!failed) { sure = true; mark(0); } }, 20000);
+  };
+  window.heroFail = fail;
+
+  layout();
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  canvas.addEventListener('webglcontextlost', function () { fail('画面断了，进度还在'); });
+  window.addEventListener('pagehide', function () { watching(false); }); // 自己关的不算
+  document.addEventListener('visibilitychange', function () { var here = document.visibilityState !== 'hidden'; note(here ? '切回来' : '切走'); watching(here); });
+  // 只管自己的脚本。SDK 和 App 塞进来的脚本报错不碍事，别把好好的游戏拦在门外
+  window.addEventListener('error', function (e) {
+    var crash = !!window.WebAssembly && e.error instanceof WebAssembly.RuntimeError;
+    note('报错 ' + e.message + ' ' + String(e.filename || '').replace(/[?#].*/, '').split('/').pop() + ':' + (e.lineno || 0));
+    if (step === '游戏中') { if (crash) fail('游戏停住了，进度还在'); } else if (crash || /\/(index|bridge)\.js/.test(e.filename || '')) fail('没能打开：' + e.message);
+  });
+
+  if (peek) { failed = true; showLog(stored(CRASH)); return; }
+  if (missing()) { fail('这个内核太旧，打不开游戏\n更新 B 站 App 或系统再试'); return; }
+
+  mark(dead + 1);
+  if (thrifty) say.textContent = '省内存打开，没有声音';
+  if (crashed) offer('上次闪退了，看日志', function () { using = false; keep(); mark(dead); failed = true; store(PEEK, '1'); location.reload(); }); // 看日志这一趟不算数
+  window.addEventListener('unhandledrejection', function (e) { var why = e.reason; note('没接住 ' + (why && (why.message || why.type) || why)); });
+  ['error', 'warn'].forEach(function (kind) {
+    var real = console[kind];
+    console[kind] = function () { note((kind === 'error' ? '错 ' : '警 ') + [].map.call(arguments, function (a) { return a && (a.message || a.type) || String(a); }).join(' ')); return real.apply(console, arguments); };
+  });
+  ['instantiateStreaming', 'instantiate'].forEach(function (way) {
+    var real = WebAssembly[way]; if (!real) return;
+    WebAssembly[way] = function () {
+      note('开始编译');
+      return real.apply(WebAssembly, arguments).then(function (made) {
+        var all = (made.instance || made).exports; for (var k in all) if (all[k] instanceof WebAssembly.Memory) heap = all[k];
+        note('编译好了'); return made;
+      });
+    };
+  });
+  // 刚进游戏的一分钟半秒记一次，之后五秒一次
+  var beat = Date.now(), beats = 0;
+  (function count() { frames++; if (window.requestAnimationFrame && !failed) requestAnimationFrame(count); })();
+  setInterval(function () {
+    var now = Date.now(); beats++;
+    if (failed || !using || (now - born > 90000 && beats % 10)) return;
+    rate = Math.round(frames * 1000 / Math.max(1, now - beat)); frames = 0; beat = now;
+    pulse = (heap ? '内存 ' + Math.round(heap.buffer.byteLength / 1048576) + '  ' : '') + '帧 ' + rate + (window.heroSound ? '  ' + window.heroSound() : '');
+    keep();
+  }, 500);
+  note('打开' + (crashed ? '，上次闪退过' : ''));
+
+  // 下到一半断了也没人报。半分钟没有一点动静，就当断了
+  var LOST = '没下载完，检查一下网络', moved = Date.now(), whole = 0;
+  var watch = setInterval(function () {
+    if (failed || step !== '下载') return clearInterval(watch);
+    if (document.visibilityState === 'hidden') moved = Date.now();
+    if (Date.now() - moved > 30000) fail(LOST);
+  }, 1000);
+
+  // 引擎和游戏包是压缩过的，边下边解。平台不一定会压 wasm，自己压最稳
+  var plain = window.fetch;
+  window.fetch = function (what, how) {
+    var name = typeof what === 'string' ? what : '';
+    if (!/^index\.(wasm|pck)$/.test(name)) return plain.apply(window, arguments);
+    return again(function () { return plain(name + '.bin', how).then(function (r) { if (!r.ok) throw new Error('network ' + r.status); return r; }); }).catch(function (e) { fail(LOST); throw e; }).then(function (r) { // 引擎不会把下载失败报出来，在这儿说
+      var seen = new TransformStream({ transform: function (part, out) { moved = Date.now(); out.enqueue(part); }, flush: function () { note(name + ' 下完了'); if (++whole === 2) step = '启动'; } });
+      return new Response(r.body.pipeThrough(seen).pipeThrough(new DecompressionStream('gzip')), { status: 200, headers: { 'Content-Type': /wasm$/.test(name) ? 'application/wasm' : 'application/octet-stream' } });
+    });
+  };
+
+  // 手机网络不稳，没下来的隔一会儿再试两次
+  function again(job, left) {
+    if (left === undefined) left = 2;
+    return job().catch(function (e) { if (!left) throw e; return new Promise(function (ok) { setTimeout(ok, 800); }).then(function () { return again(job, left - 1); }); });
+  }
+  function script(src) { return again(function () { return fetchScript(src); }); }
+  function fetchScript(src) { return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('network ' + src)); }; document.body.appendChild(s); }); }
+  var local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+  (local && /[?&]sdk/.test(location.search) ? script('fake_players.js').then(function () { return script('fake_toy.js'); }) : Promise.resolve()) // 本机测 SDK 用的假货，不进包
+    .then(function () { return script('bridge.js'); })
+    .then(function () { window.HeroBridge.begin(); return script('index.js'); })
+    .then(function () {
+      GAME.canvasResizePolicy = 0; GAME.canvas = canvas;
+      GAME.args = ['--audio-driver', 'Dummy']; // 引擎自己放声音，在 iPhone 上会把整个网页搞崩。音乐和音效都由 bridge.js 放
+      var engine = new Engine(GAME);
+      return engine.startGame({ onProgress: function (now, all) {
+        if (!all || failed) return;
+        fill.style.width = Math.round(now / all * 100) + '%';
+        if (now >= all) say.textContent = '马上就好';
+      } });
+    })
+    .catch(function (e) {
+      console.error(e);
+      var words = String(e && e.message || e);
+      fail(/fetch|network|load failed|abort/i.test(words) ? LOST : '没能打开：' + words);
+    });
+})();
+</script>
+</body>
+</html>
+
