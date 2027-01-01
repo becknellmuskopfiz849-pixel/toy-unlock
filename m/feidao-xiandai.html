@@ -1,0 +1,966 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/feidao-xiandai/54361799527424-v174515/"><script>window.__TOY_META__={"toy_id":54361799527424,"author_mid":0,"room":false};window.__TOY_SLUG__="feidao-xiandai";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=54361799527424;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/feidao-xiandai/54361799527424-v174515/index.html");}</script><meta charset="utf-8"><link rel="icon" href="data:,">
+<script data-legacy-polyfill>(function(){
+var A=Array.prototype,S=String.prototype,W=window,D=function(o,k,f){if(!o||o[k])return;try{Object.defineProperty(o,k,{value:f,writable:true,configurable:true});}catch(e){o[k]=f;}};
+D(Object,'fromEntries',function(it){var r={};Array.from(it).forEach(function(p){r[p[0]]=p[1];});return r;});
+D(Object,'hasOwn',function(o,k){return Object.prototype.hasOwnProperty.call(o,k);});
+function fl(a,n,o){for(var i=0;i<a.length;i++){if(!(i in a))continue;var v=a[i];if(n>0&&Array.isArray(v))fl(v,n-1,o);else o.push(v);}return o;}
+D(A,'flat',function(n){return fl(this,n===undefined?1:Number(n)||0,[]);});
+D(A,'flatMap',function(f,t){return fl(A.map.call(this,f,t),1,[]);});
+var at=function(n){n=Math.trunc(n)||0;if(n<0)n+=this.length;return n<0||n>=this.length?undefined:this[n];};
+D(A,'at',at);D(S,'at',function(n){return at.call(String(this),n);});
+D(A,'findLast',function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return this[i];});
+D(A,'findLastIndex',function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return i;return -1;});
+D(S,'trimStart',S.trimLeft||function(){return this.replace(/^\s+/,'');});
+D(S,'trimEnd',S.trimRight||function(){return this.replace(/\s+$/,'');});
+D(S,'replaceAll',function(a,b){if(a instanceof RegExp)return this.replace(a,b);return this.split(a).join(typeof b==='function'?b(a):b);});
+D(S,'matchAll',function(re){var o=[],m,r=new RegExp(re,re.flags||'g');while((m=r.exec(this))){o.push(m);if(!m[0])r.lastIndex++;}return o[Symbol.iterator]();});
+if(W.Promise){
+D(Promise,'allSettled',function(l){return Promise.all(Array.from(l).map(function(p){return Promise.resolve(p).then(function(v){return{status:'fulfilled',value:v};},function(e){return{status:'rejected',reason:e};});}));});
+D(Promise.prototype,'finally',function(f){var C=Promise;return this.then(function(v){return C.resolve(f()).then(function(){return v;});},function(e){return C.resolve(f()).then(function(){throw e;});});});
+D(W,'queueMicrotask',function(f){Promise.resolve().then(f);});
+}
+if(typeof globalThis==='undefined')W.globalThis=W;
+D(W,'structuredClone',function(v){return JSON.parse(JSON.stringify(v));});
+// Chromium 88 及更老：页面被旋转时，按键菜单这些 DOM 被压到 3D 画布下面，点得到看不见，小地图因为也是画布才露出来（2026-11-07 用老内核实测复现，隐藏画布后全部正常）。把最大画布的同级元素提成独立合成层就好；只对老内核生效，它会改变层叠上下文，新内核不碰
+(function(){var m=/Chrome\/(\d+)/.exec(navigator.userAgent);if(!m||+m[1]>=96)return;
+function lift(){var cs=document.getElementsByTagName('canvas'),c=null,a=0,i;for(i=0;i<cs.length;i++){var s=cs[i].width*cs[i].height;if(s>a){a=s;c=cs[i];}}
+if(!c)return;for(var n=c;n&&n!==document.documentElement;n=n.parentElement){var p=n.parentElement;if(!p)break;for(var e=p.firstElementChild;e;e=e.nextElementSibling){if(e!==n&&e.tagName!=='SCRIPT'&&e.tagName!=='STYLE'&&e.tagName!=='CANVAS'&&!e.style.willChange)e.style.willChange='transform';}}}
+setInterval(lift,1000);})();
+if(W.Element){var E=Element.prototype;
+D(E,'replaceChildren',function(){while(this.firstChild)this.removeChild(this.firstChild);for(var i=0;i<arguments.length;i++)this.appendChild(typeof arguments[i]==='string'?document.createTextNode(arguments[i]):arguments[i]);});
+D(E,'toggleAttribute',function(n,f){var on=f===undefined?!this.hasAttribute(n):!!f;if(on)this.setAttribute(n,'');else this.removeAttribute(n);return on;});
+}
+})();</script>
+<script data-capsule-guard>(function () {
+  var root = document.documentElement, pending = false, marked = [];
+  var targets = [
+    '#hud','#hud-layer','#cornerTools','#hud-top','#topBtns','#topbar',
+    '#menu','#modal','#panel','#pause','#dialog','#overlay','#menuStart','#menuPause',
+    '#menuOverlay','#pauseOverlay','#menuMain','#screen-menu','#settingsOverlay',
+    '.yj','.panelWrap','.screen-overlay','#ach-popup','#toast','.overlay','.screen','.modal','.menu-overlay','.menu-screen','.full-screen',
+    '[id$="-overlay"],[id$="Overlay"],[id^="screen-"],[role="dialog"]',
+    '#stage > nav,body > nav,body > header,body > button,#stage > button',
+    '#stage > .panel,body > .panel,#stage > .layer,body > .layer'
+  ].join(',');
+  var style = document.createElement('style');
+  style.textContent =
+    '[data-toy-edge="top"]{top:var(--toy-edge)!important;max-height:var(--toy-limit)!important}' +
+    '[data-toy-edge="left"]{left:var(--toy-edge)!important;max-width:var(--toy-limit)!important}' +
+    '[data-toy-edge="right"]{right:var(--toy-edge)!important;left:auto!important;max-width:var(--toy-limit)!important}';
+  style.textContent +=
+    '[data-toy-padded][data-toy-edge="top"]{padding-top:var(--toy-padding)!important}' +
+    '[data-toy-padded][data-toy-edge="left"]{padding-left:var(--toy-padding)!important}' +
+    '[data-toy-padded][data-toy-edge="right"]{padding-right:var(--toy-padding)!important}' +
+    '[data-toy-edge] > .panel,[data-toy-edge] > .menu-card,[data-toy-edge] > .modal-card,' +
+    '[data-toy-edge] > .card,[data-toy-edge] > .title-card{max-height:100%;overflow-y:auto}';
+  document.head.appendChild(style);
+
+  function clear() {
+    marked.forEach(function (el) {
+      el.removeAttribute('data-toy-edge');
+      el.style.removeProperty('--toy-edge');
+      el.style.removeProperty('--toy-limit');
+      el.style.removeProperty('--toy-padding');
+      el.removeAttribute('data-toy-padded');
+    });
+    marked = [];
+  }
+  function layout() {
+    pending = false;
+    var top = parseFloat(root.style.getPropertyValue('--toy-screen-top'));
+    if (!top || !document.body) return;
+    var stage = document.getElementById('stage');
+    var rotation = Number(root.getAttribute('data-toy-spin'));
+    var nodes = document.querySelectorAll(targets);
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.hasAttribute('data-toy-native') || el.closest('[data-toy-edge]') || el.querySelector('canvas#gl,canvas#game-canvas,canvas#c3d')) continue;
+      var r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.bottom <= 0 || r.top >= top - 0.5) continue;
+      var s = getComputedStyle(el);
+      if (s.position !== 'absolute' && s.position !== 'fixed') continue;
+      // 只处理贴边层。居中弹窗由外层约束，保留自身的 transform 和动画。
+      if ((s.transform !== 'none' && el.id !== 'ach-popup' && el.id !== 'toast') || r.top < -2) continue;
+      var spin = stage && stage.contains(el) ? rotation : 0;
+      var edge = spin === 1 ? 'left' : spin === -1 ? 'right' : 'top';
+      var pos = parseFloat(s[edge]);
+      if (!isFinite(pos)) continue;
+      var scale = r.height / ((spin ? el.offsetWidth : el.offsetHeight) || r.height);
+      var offset = Math.ceil((top - r.top) / scale);
+      var limit = Math.max(1, Math.floor((innerHeight - top) / scale));
+      var cap = spin ? s.maxWidth : s.maxHeight;
+      var old = /px$/.test(cap) ? parseFloat(cap) : NaN;
+      if (isFinite(old)) limit = Math.min(limit, old);
+      // 已用安全区做内边距的滚动菜单，改为限制滚动视口，避免双倍留白。
+      var pad = parseFloat(s.getPropertyValue('padding-' + edge));
+      if (offset >= 32 && pad >= offset) {
+        el.style.setProperty('--toy-padding', (pad - offset) + 'px');
+        el.setAttribute('data-toy-padded', '');
+      }
+      el.style.setProperty('--toy-edge', (pos + offset) + 'px');
+      el.style.setProperty('--toy-limit', limit + 'px');
+      el.setAttribute('data-toy-edge', edge);
+      marked.push(el);
+    }
+    marked = marked.filter(function (el) { return root.contains(el); });
+  }
+  function schedule() {
+    if (!pending) { pending = true; requestAnimationFrame(layout); }
+  }
+  function reset() { clear(); schedule(); }
+  window.addEventListener('toy-safe-layout', reset);
+  window.addEventListener('resize', reset);
+  function start() {
+    schedule();
+    window.addEventListener('load', reset);
+    setTimeout(reset, 400);
+    // 不监听每帧的数字、粒子与坐标。仅在切换面板、菜单或控件时重新检查。
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var m = records[i];
+        if (m.type === 'attributes' ? m.target.matches(targets) :
+            m.addedNodes.length && m.addedNodes[0].nodeType === 1 &&
+            (m.target === document.body || m.target.id === 'stage' || m.addedNodes[0].matches(targets))) {
+          schedule(); return;
+        }
+      }
+    }).observe(document.body, { subtree:true, childList:true, attributes:true, attributeFilter:['hidden','class','open'] });
+    document.addEventListener('click', schedule, true);
+    document.addEventListener('keydown', schedule, true);
+  }
+  if (document.body) start();
+  else document.addEventListener('DOMContentLoaded', start);
+})();</script>
+<script data-safe-area>(function () {
+  var doc = document.documentElement, stage = null, area = { top: 0, right: 0, bottom: 0, left: 0 }, hasSdk = false;
+  var N = ['--sat', '--sar', '--sab', '--sal'], P = ['--pt', '--pr', '--pb', '--pl'], V = ['top', 'right', 'bottom', 'left'];
+
+  function clamp(v) { v = Math.round(Number(v) || 0); return v > 0 ? (v > 160 ? 160 : v) : 0; }
+
+  // #stage 的旋转：读 matrix，b≈+1 是 rotate(90deg)，b≈-1 是 rotate(-90deg)
+  function spin() {
+    if (!stage) stage = document.getElementById('stage');
+    if (!stage) return 0;
+    var t = '';
+    try { t = getComputedStyle(stage).transform; } catch (e) { return 0; }
+    if (!t || t === 'none') return 0;
+    var m = t.match(/matrix\(([^)]+)\)/);
+    if (!m) return 0;
+    var p = m[1].split(','), b = parseFloat(p[1]) || 0;
+    if (b > 0.01) return 1;
+    if (b < -0.01) return -1;
+    return 0;
+  }
+
+  // 物理方向 -> 舞台方向
+  function map(a, r) {
+    if (r === 1) return { top: a.right, right: a.bottom, bottom: a.left, left: a.top };
+    if (r === -1) return { top: a.left, right: a.top, bottom: a.right, left: a.bottom };
+    return a;
+  }
+
+  function paint() {
+    var r = spin(), top = area.top;
+    // 横屏作者栏和展开胶囊、竖屏状态栏下的双胶囊。旧版仅返回状态栏，取下限而不重复叠加。
+    var portrait = matchMedia('(orientation: portrait)').matches;
+    var phone = /BiliApp|bilibili/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches;
+    // 0.15.10 机甲空战：人形态动态准星+第一人称视角 / 移动中干扰弹与导弹修复 / 自定义键位 / 变形机模型比例细节优化
+    // 0.15.9 榴弹炮高初速弹 / 对战沙盒 / BTR 系列 / 豹2A7V 与四款模型 / 软体机爆炸 / 手机 HUD 精简 / 黑鹰手感
+// 0.15.8 按玩家反馈修复界面整体被压下去挡住视野：有 SDK safeArea 时按实际安全区，不再额外硬加 56/100px；无 SDK 时只留极小兜底
+    if ((immersive || phone) && !hasSdk) {
+      top = Math.max(top, portrait ? 24 : 0);
+    }
+    var s = map({top:top, right:area.right, bottom:area.bottom, left:area.left}, r);
+    doc.style.setProperty('--toy-screen-top', top + 'px');
+    doc.setAttribute('data-toy-spin', r);
+    for (var i = 0; i < 4; i++) {
+      var val = clamp(s[V[i]]);
+      doc.style.setProperty(N[i], val + 'px');
+      // 老页面用的是 --pt/--pr/--pb/--pl（部分来自 env()）。
+      // 2026-11-25 修：SDK 已返回 safeArea 或页面已旋转（r !== 0）时，四个方向必须全部写入映射值（含 0px），
+      // 否则 removeProperty 会回落到未旋转的竖屏 env(safe-area-inset-*)，把 #stage 里的 --sat/--sab 覆盖错位。
+      if (hasSdk || r !== 0 || val > 0) doc.style.setProperty(P[i], val + 'px');
+      else doc.style.removeProperty(P[i]);
+    }
+    window.dispatchEvent(new Event("toy-safe-layout"));
+  }
+
+  var immersive;
+  function set(s) {
+    if (!s) return;
+    if (typeof s.immersive === "boolean") immersive = s.immersive;
+    if (!s.safeArea) { paint(); return; }
+    var a = s && s.safeArea ? s.safeArea : {};
+    hasSdk = !!(s && s.safeArea);
+    area = { top: clamp(a.top), right: clamp(a.right), bottom: clamp(a.bottom), left: clamp(a.left) };
+    paint();
+  }
+
+  function refetch() {
+    var sdk = window.toy;
+    if (!sdk || typeof sdk.getContainerState !== 'function') return;
+    try {
+      var r = sdk.getContainerState();
+      if (r && typeof r.then === 'function') r.then(function (s) { set(s); }, function () { /* 网页端没有容器状态 */ });
+      else if (r) set(r);
+    } catch (e) { /* 同上，unsupported 时按普通浏览器布局 */ }
+  }
+
+  // 先把四个变量给成 0，页面 CSS 里写 calc(... + var(--sab)) 不会整条失效
+  paint();
+
+  function boot() {
+    stage = document.getElementById('stage');
+    paint();
+    if (!window.toy && /BiliApp|bilibili/i.test(navigator.userAgent) &&
+        !document.querySelector('script[src*="/toy/app/sdk/toy-sdk.js"]')) {
+      var script = document.createElement('script');
+      script.src = 'https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js';
+      document.head.appendChild(script);
+    }
+    var tries = 0;
+    (function wait() {
+      var sdk = window.toy;
+      if (!sdk || typeof sdk.getContainerState !== 'function') { if (++tries < 40) setTimeout(wait, 500); return; }
+      refetch();
+      try { if (typeof sdk.onContainerChange === 'function') sdk.onContainerChange(set); } catch (e) { }
+    })();
+  }
+
+  // 横竖屏切换、窗口尺寸变化后要重读：方向和尺寸都会变，且旋转方向可能跟着变
+  var t1 = 0, t2 = 0;
+  function again() {
+    paint();
+    clearTimeout(t1); clearTimeout(t2);
+    t1 = setTimeout(function () { paint(); }, 80);
+    t2 = setTimeout(function () { paint(); refetch(); }, 320);
+  }
+  window.addEventListener('resize', again);
+  window.addEventListener('orientationchange', again);
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();</script>
+
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0e141c">
+<title>海陆空大作战</title>
+<link rel="stylesheet" href="style.css?v=0.19.1">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="stage">
+  <canvas id="gl" aria-label="游戏画面"></canvas>
+  <canvas id="mk" aria-hidden="true"></canvas>
+
+  <div id="hud" hidden>
+    <div id="hud-tl">
+      <div id="vname"></div>
+      <div id="hp-row" class="barrow"><span>耐久</span><div class="bar"><i id="hp-fill"></i></div></div>
+      <div id="part-hud" hidden></div>
+      <canvas id="xray" width="176" height="128" hidden></canvas>
+      <div id="spd"></div>
+      <canvas id="radar" width="150" height="150"></canvas>
+    </div>
+    <div id="hitcam" hidden>
+      <div id="hitcam-title">3D 命中回放</div>
+      <canvas id="hitcam-cv" width="210" height="132"></canvas>
+      <div id="hitcam-info"></div>
+    </div>
+    <div id="range-slider-wrap" hidden>
+      <span id="range-val">0m</span>
+      <input id="range-slider" type="range" min="0" max="6400" step="25" value="0">
+      <button id="range-zero" type="button" title="标尺归零">0m</button>
+      <span class="rsl-lbl">标尺</span>
+    </div>
+    <div id="hud-tr">
+      <button id="btn-quick" type="button" hidden>消息</button>
+      <button id="btn-iff" type="button" title="一键切换敌人红标（精简/隐藏/完整）">红标</button>
+      <button id="btn-hudtl" type="button" title="左上信息卡：完整 / 精简 / 隐藏（挡视野时点这里）">信息:全</button>
+      <button id="btn-fold-hud" type="button" title="收起/展开坦克弹药选择栏">收起弹药</button>
+      <button id="btn-view" type="button">视角：第三人称</button>
+      <button id="btn-pause" type="button" aria-label="菜单">菜单</button>
+      <button id="btn-full" type="button" aria-label="全屏">全屏</button>
+    </div>
+    <div id="objective" hidden><span id="objective-text"></span><button id="obj-toggle" type="button" aria-label="展开或收起任务目标">展开</button></div>
+    <div id="duel-hud" hidden aria-live="polite">
+      <div class="duel-hp-row ally"><span class="duel-tag">我方</span><b id="duel-ally-name"></b><div class="duel-hp-bar"><i id="duel-ally-fill"></i></div><span class="duel-hp-num" id="duel-ally-hp"></span></div>
+      <div class="duel-hp-row enemy"><span class="duel-tag">敌方</span><b id="duel-enemy-name"></b><div class="duel-hp-bar"><i id="duel-enemy-fill"></i></div><span class="duel-hp-num" id="duel-enemy-hp"></span></div>
+    </div>
+    <div id="range-bar" hidden>
+      <button id="rb-swap" type="button">换车</button>
+      <button id="rb-ammo" type="button">切弹种</button>
+      <button id="rb-target" type="button">靶车:M1A2</button>
+      <button id="rb-reset" type="button">重置靶车</button>
+      <button id="rb-refill" type="button">回血补弹</button>
+      <button id="rb-fireback" type="button">靶车反击:关</button>
+    </div>
+    <div id="cs-bar" hidden>
+      <button type="button" data-csf="engine_fire">1·引擎起火</button>
+      <button type="button" data-csf="break_lwing">2·断左翼</button>
+      <button type="button" data-csf="break_rwing">3·断右翼</button>
+      <button type="button" data-csf="break_tail">4·断机尾</button>
+      <button type="button" data-csf="break_gear">5·断起落架</button>
+      <button type="button" data-csf="full_breakup" class="danger">6·空中解体</button>
+      <button type="button" data-csf="midair_boom" class="danger">7·空中爆炸</button>
+      <button type="button" data-csf="reset_plane" class="safe">重置新机</button>
+    </div>
+    <button id="b-eject" type="button" hidden>跳伞逃生 (E)</button>
+    <div id="feed"></div>
+    <div id="quick" hidden></div>
+    <div id="demo-tag" hidden>无敌模式</div>
+    <div id="cross"></div>
+    <div id="wpn"></div>
+    <div id="tank-ammo-bar" hidden></div>
+    <button id="btn-ordcam" type="button" hidden>长按跟踪弹道 (U)</button>
+    <div id="inf-scope"><i class="ih h"></i><i class="ih v"></i><i class="ih dot"></i></div>
+  <div id="warn" hidden>导弹来袭！</div>
+    <div id="lockmsg" hidden></div>
+    <div id="hitmsg" hidden></div>
+    <div id="hurtmsg"></div>
+    <div id="killmsg" hidden></div>
+    <div id="vignette"></div>
+    <div id="gforce"></div>
+    <div id="banner" hidden></div>
+    <div id="toast" hidden></div>
+    <div id="wasted" hidden>被击毁</div>
+    <div id="replay" hidden></div>
+    <div id="keys-hint"></div>
+    <div id="fly-hint" hidden>右半屏拖动转向 · 挪动瞄准点</div>
+    <div id="touch">
+      <div id="joy"><span id="joy-lbl"></span><i id="joy-knob"></i></div>
+      <div id="fstick" hidden><i id="fstick-knob"></i></div>
+      <button id="b-fire" class="tbtn" type="button">开火</button>
+      <button id="b-atk" class="tbtn" type="button">攻击</button>
+      <button id="b-sub" class="tbtn" type="button" hidden>副炮</button>
+      <button id="b-alt" class="tbtn" type="button">导弹</button>
+      <button id="b-cycle" class="tbtn" type="button">换弹</button>
+      <button id="b-cm" class="tbtn" type="button">干扰</button>
+      <button id="b-boost" class="tbtn" type="button">加力</button>
+      <button id="b-brake" class="tbtn" type="button">减速</button>
+      <!-- 0.5.57 按玩家建议把炮镜 / 舰炮镜挪到武器键区（攻击键左侧、副炮键旁边），不再放在底部工具条 -->
+      <button id="b-scope" class="xbtn" type="button">炮镜</button>
+      <button id="b-range" class="xbtn" type="button">测距</button>
+      <button id="b-nvg" class="xbtn" type="button" hidden>夜视仪</button>
+      <button id="b-bombsight" class="xbtn" type="button" hidden>投弹镜</button>
+      <button id="b-bgunner" class="xbtn" type="button" hidden>自卫炮位</button>
+      <button id="b-nscope" class="xbtn" type="button" hidden>舰炮镜</button>
+      <!-- 0.5.87 战功支援菜单移到右侧武器键区，不再占底部一长排功能键条 -->
+      <button id="b-spx" class="xbtn" type="button" hidden>战功</button>
+      <div id="touch-extra">
+        <button id="b-mode" class="xbtn" type="button">空对空</button>
+        <button id="b-gear-d" class="xbtn" type="button" hidden>降档</button>
+        <button id="b-gear-u" class="xbtn" type="button" hidden>升档</button>
+        <button id="b-gunammo" class="xbtn" type="button" hidden>机炮:HE</button>
+        <button id="b-cmdscope" class="xbtn" type="button" hidden>车长镜</button>
+        <button id="b-vision" class="xbtn" type="button" hidden>热成像</button>
+        <button id="b-override" class="xbtn" type="button" hidden>车长超控</button>
+        <button id="b-back" class="xbtn" type="button">后视</button>
+        <button id="b-fix" class="xbtn" type="button" hidden>维修</button>
+        <button id="b-drop" class="xbtn" type="button" hidden>机降</button>
+        <button id="b-arty" class="xbtn" type="button" hidden>炮击</button>
+        <button id="b-tanker" class="xbtn" type="button" hidden>加油机</button>
+        <button id="b-gmsl" class="xbtn" type="button" hidden>遥控导弹</button>
+        <button id="b-swap" class="xbtn" type="button" hidden>换车</button>
+        <!-- 2026-12-04 玩家建议：载具做成快捷切换，一键直接上最近的坦克 / 战机，不用再开换车面板 -->
+        <button id="b-qtank" class="xbtn" type="button" hidden>上坦克</button>
+        <button id="b-qjet" class="xbtn" type="button" hidden>上战机</button>
+        <button id="b-cv" class="xbtn" type="button" hidden>接管舰载机</button>
+        <button id="b-dive" class="xbtn" type="button" hidden>下潜</button>
+        <!-- 2026-12-10 玩家「直升机的高度能不能专门操作？」：直升机专用升 / 降两个按键，按住单独控高度，不再只靠准星俯仰 -->
+        <button id="b-lift" class="xbtn" type="button" hidden>升高</button>
+        <button id="b-liftdown" class="xbtn" type="button" hidden>降低</button>
+        <button id="b-coax" class="xbtn" type="button" hidden>机枪</button>
+        <button id="b-sw" class="xbtn" type="button" hidden>机动</button>
+        <button id="b-gear" class="xbtn" type="button" hidden>收起落架</button>
+        <button id="b-flaps" class="xbtn" type="button" hidden>襟翼</button>
+        <button id="b-lockthr" class="xbtn" type="button" hidden>锁油门</button>
+        <button id="b-lockroll" class="xbtn" type="button" hidden>锁横滚</button>
+        <button id="b-vtol" class="xbtn" type="button" hidden>垂直悬停</button>
+        <button id="b-resupply" class="xbtn" type="button" hidden>战地补给</button>
+        <button id="b-radar" class="xbtn" type="button" hidden>接入雷达</button>
+        <button id="b-self" class="xbtn" type="button" hidden>自毁</button>
+        <button id="b-more" class="xbtn xbtn-more" type="button" hidden>更多</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="menu" class="overlay">
+    <div class="menu-box">
+      <h1>海陆空大作战<small>海 · 陆 · 空 · 3D</small></h1>
+      <p class="sub">开战机、坦克、驱逐舰、空天机甲，和赤狼军打一场海陆空立体战。<br>机甲空战 · 联合作战 · 迫降求生 · 一战战场 · 飞行模拟</p>
+      <p id="menu-prog" class="best"></p>
+      <div class="btns col">
+        <div class="row2 menu-entry-row"><button class="primary" data-act="modes" type="button">开始作战</button><button type="button" data-act="duel" class="duel-entry">1V1 单挑<small>给双方选车 · 你 vs AI</small></button></div>
+        <button type="button" data-act="mechaair" class="mechaair-entry">机甲空战<small>变形空天机甲 · 海空母舰护航 · 击坠浮空要塞</small></button>
+        <button type="button" data-act="mechaunion" class="mechaunion-entry">机甲联合作战<small>三态机甲 · 陆海空四类机甲协同</small></button>
+        <button type="button" data-act="blackhawk" class="blackhawk-entry">黑鹰坠落<small>摩加迪沙五阶段战役 · 城市突围</small></button>
+        <button type="button" data-act="jetfactory" class="jetfactory-entry">自造战斗机与导弹<small>拼装战机 · 设计导弹 · 试飞打靶</small></button>
+        <button type="button" data-act="airlab" class="airlab-entry">软体飞机解压沙盒<small>改装零件 · 自由碰撞 · 慢放回看</small></button>
+        <button type="button" data-act="duizhan" class="duizhan-entry">对战<small>上帝视角 · 双方摆兵 · 点击开战自动交战</small></button>
+        <button type="button" data-act="factory" class="factory-entry">自定义造车厂<small>底盘 · 炮塔 · 动力 · 行走 · 装甲模块拼装</small></button>
+        <div class="row2"><button data-act="crashsim" type="button" class="crashsim-btn">迫降求生<small>坠机模拟 · 软体折翼解体</small></button><button data-act="flightsim" type="button">飞行模拟<small>客机/战机起降巡航</small></button></div>
+        <div class="row2"><button data-act="range" type="button">试车场<small>自由打靶与试驾</small></button><button data-act="coop" type="button">联机<small>合作打电脑 · 玩家对战</small></button></div>
+        <div class="row2"><button data-act="settings" type="button">设置</button><button data-act="help" type="button">玩法说明</button></div>
+        <div class="row2"><button type="button" data-game-updates>更新日志<small class="upd-badge">近期大更新速览</small></button><button data-act="cloud" type="button">云存档<small id="cloud-st"></small></button></div>
+      </div>
+      <p class="menu-promo"><a class="fd-promo-btn fd-follow" data-author-home href="https://space.bilibili.com/16214353" target="_blank" rel="noopener noreferrer">关注飞刀班长</a><button type="button" class="fd-promo-btn fd-share" data-toy-share data-share-title="海陆空大作战">分享给朋友</button><button type="button" class="fd-promo-btn fd-more" data-toy-more>更多游戏</button></p>
+      <p class="foot">原创小游戏：敌方「赤狼军」为虚构阵营，模型、音效、配乐均为程序原创</p>
+    </div>
+  </div>
+  <div id="panel" class="overlay dim" hidden></div>
+  <div id="loading"><div class="ld-title">海陆空大作战</div><div id="ld-text">战区加载中…</div><button id="ld-retry" type="button" hidden>重新加载</button></div>
+</div>
+<script>window.FeidaoPerkConfig={"target":"涂装","plays":[{"id":"inf","name":"无限弹药","desc":"导弹、干扰弹、烟幕打不完（单机，开着不计星级和最高分）"},{"id":"gold","name":"鎏金涂装","desc":"战机、坦克、舰船与空天机甲换成金色涂装"},{"id":"mecha_overdrive","name":"机甲能源过载","desc":"机甲空战专属：全弹药极速装填、无限加力与护盾能量（单机生效不上榜）"}],"videos":[]};</script>
+<script>
+window.addEventListener('error', function (e) {
+  var t = document.getElementById('ld-text'), l = document.getElementById('loading'), b = document.getElementById('ld-retry');
+  if (!l || l.hidden) return;
+  if (t) t.textContent = '加载失败：' + ((e && e.message) || '资源读取出错') + '，请重试。';
+  if (b) { b.hidden = false; b.onclick = function () { location.reload(); }; }
+}, true);
+</script>
+<!-- 更新日志随游戏包发布；后续更新在此处向前追加记录。 -->
+<style>
+#game-updates{position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,.78);color:#eef0f4;font:16px/1.7 system-ui,sans-serif;touch-action:auto}
+#game-updates[hidden]{display:none!important}
+#game-updates .updates-card{box-sizing:border-box;width:100%;max-width:560px;max-height:85vh;overflow:auto;overscroll-behavior:contain;padding:22px;border:1px solid #4a9ad8;border-radius:12px;background:#1a2028;text-align:left}
+#game-updates h2{margin:0 0 14px;font-size:24px;color:#fff}#game-updates h3{margin:12px 0 4px;font-size:18px;color:#fff}#game-updates time{color:#8fd0ff}#game-updates p{margin:8px 0 18px}#game-updates button{display:block;width:100%;min-height:44px;padding:8px;border:1px solid #4a9ad8;border-radius:7px;background:#16324a;color:#fff;font:inherit;cursor:pointer}
+#game-updates #game-updates-close{position:sticky;top:-22px;z-index:1;margin:0 0 12px}
+#game-updates .updates-overview{margin:0 0 16px;padding:12px 14px;border:1px solid rgba(255,208,96,.55);border-radius:10px;background:linear-gradient(135deg,rgba(28,48,72,.92),rgba(18,30,44,.95))}
+#game-updates .updates-overview h3{margin:0 0 8px;font-size:16px;color:#ffd060}
+#game-updates .updates-overview ul{margin:0;padding-left:18px;font-size:14px;line-height:1.6;color:#e6eff8}
+#game-updates .updates-overview li{margin:4px 0}
+#game-updates .updates-overview b{color:#8fd0ff}
+#game-updates #game-updates-close{position:sticky;top:-22px;z-index:1;margin:0 0 12px}/* updates-close-top */
+</style>
+<div id="game-updates" hidden role="dialog" aria-modal="true" aria-labelledby="game-updates-title"><section class="updates-card"><h2 id="game-updates-title">更新日志</h2><button type="button" id="game-updates-close">返回主菜单</button><article><time datetime="2027-01-01">2027-01-01</time><h3>0.19.1 软体飞机断杆黑条修复 · 2027 跨年停火庆典</h3><p>按玩家反馈完成两项更新：① <b>修复软体飞机解压沙盒断杆黑条刺穿屏幕</b>：此前部分断杆或截面封盖在节点飞散后仍保持连接，导致三角形被拉成极端细长黑色尖刺；现已对所有面片、截面封盖与线框杆件增加初始跨度拉伸剔除与非有限值保护（实况与回放均生效），断杆后干净露出内部肋框；② <b>新增限时模式「2027 跨年停火庆典」（12月31日—1月10日）</b>：进入「开始作战 → 跨年停火庆典（限时）」，全员停火无敌对，蓝/红双方共 128 位成员（28 支步兵班 112 名士兵 + 8 辆装甲车 + 4 架直升机 + 4 架巡航战机）在夜色广场和平集结，伴随持续升空的彩色烟花共同迎接新年。注：固定翼起落架收放已内置（电脑端按 <code>G</code> 键，手机触屏固定翼下方常驻独立「放起落架 / 收起落架」按钮）。</p></article><article><time datetime="2026-12-31">2026-12-31</time><h3>0.19.0 双航母 · 破浪出击</h3><p>新增海战「双航母 · 破浪出击」，F-35C 搭载大展弦比折翼、强化起落架和活动尾钩。福特号可放飞实装舰载机，低速放轮从舰尾对正拦阻区，挂索后自动补给、再弹射。重塑歼-20 和歼-36 的机身、进气道与翼面，圆润 F-15 座舱和背脊。</p></article><article><time datetime="2026-12-31">2026-12-31</time><h3>0.18.8 步兵班全员协同开火</h3><p>按玩家「羲幕」反馈增强步兵班火力与协同表现：① <b>全班成员独立枪口协同开火</b>：修正此前步兵班 4 名成员只有单一中心枪口开火、其余 3 人不开火的问题，按模型站姿/蹲姿校准 4 个独立枪口位置，开火时各成员轮换/协同齐射并各自触发枪口火光与弹道（玩家高射速班每次 3 人协同、低射速班与 AI 步兵班每次 2 人协同，副射手伤害按 0.55× 平衡，同屏弹丸过多时自动降频保帧率）；② <b>玩家步兵班自动警戒压制</b>：未按开火键时，班组其他成员会自动向射程内前方有视线的敌方目标协同点射压制；③ <b>防空班多枪口曳光</b>：防空班（前卫-18 等）对空曳光改为从 4 名成员各自枪口同时射出。其余玩法、数值与存档不变。</p></article><article><time datetime="2026-12-30">2026-12-30</time><h3>0.18.7 新增美军 AIM-174B（484km级）超远程空空导弹 · F-22 挂载量对齐歼-20 · F-14 雄猫圆润流线精修</h3><p>按玩家「肥美的特靠谱」反馈完成三项升级：① <b>新增 AIM-174B（484km级）超远程空空导弹</b>：美军最新标准-6 空射型超远程空空弹，拥有游戏内顶级 16.5 公里超视距锁定距离（8 公里不可逃逸区）、1120 m/s 极速与 440 大威力，配独立白筒红黑环细长十字边条弹体与纯白长尾烟，已默认搭载并开放自由挂载于 <b>F/A-18E 超级大黄蜂、F-15EX、F-14 雄猫、F-22 猛禽</b>；② <b>F-22 猛禽挂载量全面对齐歼-20</b>：默认挂载提升至 4×AIM-9X + 12×AIM-120 + 2×AIM-174B + 4×GBU-39（干扰弹 30→50，自由挂载槽 12→24），同步配齐 10 处内置主/侧弹舱及翼下发射位；③ <b>F-14 雄猫 3D 模型圆润流线精修</b>：机头雷达罩与前机身升级 24 分段高密圆润椭圆放样并柔和过渡至宽体升力中段，双发短舱改用 20 分段圆柱流线曲面消除方盒感，背部背脊与海狸尾流线融合，水滴气泡座舱更修长圆润并配弧形座舱框，保留 20°↔67° 动态可变后掠翼、双人座舱内构、4 枚不死鸟与加力尾焰。</p></article><article><time datetime="2026-12-30">2026-12-30</time><h3>0.18.6 F-14 雄猫 3D 模型全面重做</h3><p>按玩家反馈全面重做 <b>F-14 雄猫（Tomcat）</b> 舰载战斗机 3D 模型：重塑细长尖锥机头雷达罩与机头下方 TCS/IRST 电视光电吊舱、左侧 M61A1 机炮口与防眩光黑带、宽体扁平升力机身与宽间距双发短舱（中央「煎饼」隧道挂载 4 枚 AIM-54 不死鸟远程导弹及海狸尾/着舰尾钩）、斜切矩形可调斜板双进气道、双人串列透明水滴气泡座舱（清晰透视前后两名飞行员头盔、双弹射座椅、绿光 HUD 与后座雷达屏）、固定翼套与随空速自动平滑展翼/掠翼的标志性可变后掠主翼、略微外倾双垂尾与双腹鳍、全动平尾、双发火鸡羽尾喷口与动态蓝橙加力尾焰，以及美国海军低可视灰与高辨识尾翼条纹涂装（兼容敌方与玩家自定义涂装）。</p></article><article><time datetime="2026-12-30">2026-12-30</time><h3>0.18.5 F-22 猛禽 3D 模型全面重做</h3><p>按玩家反馈全面重做 <b>F-22 猛禽</b> 战机 3D 模型：重塑菱形棱边隐身机头与雷达罩（含前缘折线边条与机背双发流线隆起）、机身两侧斜切加莱特（Caret）S 形进气道与附面层隔缝、琥珀金隐身镀膜一体化水滴气泡座舱盖（半透明可见内部弹射座椅、头盔、三联仪表盘与绿光 HUD）、42° 后掠大面积梯形菱形主翼与锯齿襟副翼、28° 大幅外倾双垂尾与全动后掠平尾、二元矩形推力矢量双尾喷口（上下锯齿收敛片 + 动态蓝橙发光加力尾焰），以及空优隐身灰双色几何迷彩与浅灰 RAM 吸波线条。</p></article><article><time datetime="2026-12-30">2026-12-30</time><h3>0.18.4 F-35A 与 F-35B 模型重做</h3><p>重塑机鼻、两侧进气道、梯形翼和外倾双垂尾，补上金色座舱盖、翼面分缝和尾喷口叶片。A 型增加左侧机炮整流罩。B 型进入悬停时会掀起背部舱门，升力风扇旋转，尾喷口向下偏转，切回平飞后收起。</p></article><article><time datetime="2026-12-30">2026-12-30</time><h3>0.18.3 战机箔条连发、F-15 重做、坠毁细节与操控修复</h3><p>按玩家反馈完成五项重点优化：① <b>飞机箔条/热诱连续抛射</b>：按一次干扰弹改为持续 3 秒连续多组抛射热诱弹与银白箔条云，有效干扰窗口更自然，冷却同步拉长至 8 秒；② <b>F-15 战机 3D 模型重做</b>：升级斜切矩形双进气道与附面层隔板、宽体双发机身与裸露钛合金尾段、高置切尖三角主翼与翼下挂架导弹、透明气泡座舱（含座舱框/弹射座椅/HUD）、非对称顶舱双垂尾、F100 双尾喷口及空优灰涂装；③ <b>坠毁锁死操控与特效细化</b>：飞机被击毁或严重坠毁后立刻切断俯仰/滚转/油门/开火输入，并新增三轴失控翻滚、起火浓烟拖尾、残片迸溅、触地/入水大火球与冲击波、燃烧残骸效果；④ <b>歼-50 归类、AI 站位与拟真受击提示</b>：修正歼-50 科技树误分冷战的问题；AI 导弹车、远程防空车与火箭炮自动停在后排安全射程内支援并遇敌逼近时后撤；拟真模式受击提示同步显示具体受损模块；⑤ <b>持续射击转视角与山顶弹道修复</b>：触屏按住开火/连射/副炮机枪按键时可直接拖动转动视角；修复 11 式轮式突击车等炮塔载具在山顶/斜坡射击时因坡面横滚角与方位修正符号偏差导致的弹道偏左问题。</p></article><article><time datetime="2026-12-29">2026-12-29</time><h3>0.18.2 优化黑鹰坠落视角稳定性</h3><p>按玩家反馈优化「黑鹰坠落」模式镜头跟拍与转向手感：① 第三人称相机改为极坐标圆弧低通阻尼跟拍（锚点、偏航角、进出门洞距高分离平滑），消除转向割弦甩尾与靠墙碰撞微抖；② 下调鼠标/触屏滑动与键盘转向灵敏度并限制单帧输入尖峰，移除触屏滑动重复累加与重进模式时的事件监听叠加；③ 触屏左摇杆新增横向小死区，前进时不再因手部微偏导致画面左右晃动。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.18.1 战况记录移至左侧</h3><p>按玩家「羲幕」反馈将战况记录从画面正中移至左侧安全区域（桌面端靠左下并避开炮镜标尺，触屏横屏置于左上信息卡与左下摇杆之间），精简宽度与半透明底色，不再遮挡屏幕中央视野。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.18.0 海岸战区 · 动态增援</h3><p>经典联合作战与大战场按争夺压力调配装甲、步兵、护航机和舰队。战况栏显示交战点及支援方向。陆地通信塔与海上航标随阵营变色，交战时琥珀灯闪烁。守稳己方据点 8 秒后，每秒恢复区内同类载具 1.2% 耐久，敌方入点中断维修。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.17.1 恢复原版程序合成音效与配乐</h3><p>按玩家「我不是abbie」反馈移除 0.15.18 接入的统一 mp3 采样层（<code>sound/*.mp3</code>），恢复原有 WebAudio 程序合成音效与配乐（含炮击、机炮、引擎、爆炸、锁定告警与分机型音色）；其余玩法、模型、晨昏光照与存档不变。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.17.0 晨曦与黄昏</h3><p>在设置的战场时段里选择晨曦或黄昏。流云随风移动，海面映出低角度金光，载具轮廓光、天空与远雾随时段变化。修复切换地图后试车场残留夜色的问题。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.16.0 载具战损与动态击毁回放</h3><p>单机击毁回放分为来弹跟踪、命中透视与残骸跟拍，点击可跳过。坦克弹痕跟随炮塔，战机和舰船遭到玩家重击时也会留下弹痕。沿用设置中的弹痕和回放开关。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.15.23 早期经典单位翻新升级（歼-16 / 歼-35 / 红旗-17 / PLZ-05 / 054A）</h3><p>按玩家「鹅的世界皓辰」许愿翻新首批 5 款较早期上线单位的外观建模与涂装层次（保留既有碰撞尺寸、操作手感与命名不变）：① <b>歼-16</b>：补齐空速管、雷达罩介电环、IRST 光电探测球、加受油探管整流罩、背脊航电罩与双刀状天线、防撞信标、进气道附面层隔板、翼尖挂架与航行灯、襟翼作动罩、尾锥与双腹鳍；② <b>歼-35</b>：增加机头菱形侧棱边条、锯齿雷达罩接缝、机腹 EOTS 光电窗、内置弹舱中缝、隐身背脊天线、锯齿喷口外环、翼尖/垂尾灯组与襟翼作动罩；③ <b>红旗-17</b>：补齐翼子板分段装甲侧裙、前大灯/尾灯护架、驾驶员潜望镜、动力舱散热格栅、舷侧工具箱、炮塔附加斜甲、垂发井围框、搜索雷达顶沿边框与驱动配重箱、光电复合观瞄头及天线；④ <b>PLZ-05</b>：新增分段重型侧裙、前/尾灯护架、炮管行军固定架、动力舱格栅、炮塔前斜甲与尾舱储物筐、四联烟幕弹发射器、车长塔与 12.7mm 高射机枪、炮长直瞄镜、隔热套箍环与炮口基准传感器；⑤ <b>054A 型护卫舰</b>：接入甲板护栏/舷梯/救生艇/救生圈细节，补齐舰桥遮阳檐与翼台、双卫通球形天线罩、前置光电火控罩、桅杆平台横桁与航海雷达、双排烟口、反舰导弹端盖环与发射架底座、机库门框与飞行甲板防坠网。同时复核触屏黄字信息栏（#wpn）层级与展开高度正常，并微调近期更新日志措辞。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.15.22 修复触屏黄字信息栏遮挡按键与信息截断</h3><p>按玩家 bili_69101368921 反馈修复：① 触屏模式下右上角黄字信息栏层级退回触屏按键层下方（仍可在空白处点按展开/收起），不再挡住右侧按键；② 放宽信息栏最大宽度与展开高度（46vw / 62vh），避免武器与导弹列表被截断；③ 折叠汇总行优先显示当前模式（空对空/空对地）并用「▶」标出当前选中武器或导弹。其余玩法、数值与存档不变。</p></article><article><time datetime="2026-12-28">2026-12-28</time><h3>0.15.21 来袭导弹红标 · T 键呼叫 A-10 对地支援 · 大战场联合会战 · 干扰弹冷却</h3><p>按本轮玩家反馈更新：① <b>来袭敌方导弹红色几何标记</b>：朝我方飞来的敌方导弹（不含鱼雷/遥控弹）在机身上方挂红色描边线框标记、面向镜头，随导弹出现与销毁同步回收，配合已有的机炮近距拦截；② <b>T 键呼叫 A-10 一轮俯冲扫射</b>：步兵与地面单位把准星压在 7 公里内地面目标上按 T，呼叫一架 A-10 入场对地扫射一轮（机炮扫射、音效与烟迹沿用现有 A-10 配置），90 秒整备冷却并在屏幕提示；③ 主菜单新增<b>「大战场 · 陆海空联合会战」</b>：复用联合作战骨架，坦克、战机、战舰、步兵、直升机混编争夺三大据点，兵力票池更深；④ <b>干扰弹施放冷却</b>改为明确可查的冷却字段（战机 3 秒、地面单位 5 秒），与诱饵保护窗口分开；⑤ 战机机身材质金属感与反射做了提升。其余玩法、数值与存档不变。</p></article>
+<article><time datetime="2026-12-28">2026-12-28</time><h3>0.15.20 新增 M50 昂图斯六联无后坐力炮履带车 · F-15EX 双座多用途战机</h3><p>按玩家许愿新增两款载具并接入选车/选机、图鉴与联合作战/对战列表：① <b>M50 昂图斯（Ontos）六联无后坐力炮履带车</b>：低矮 MT-LB 式履带底盘配两侧三联 106mm 无后坐力炮，体型小、机动灵活、近身反装甲火力猛，装甲轻薄需依托地形掩护；② <b>F-15EX 双座多用途战斗机</b>：复用 F-15 基础构型，加长串列双座座舱、机身两侧保形油箱与复合挂架，可携带更多中距弹与增程空地弹，制空与对地双任务。其余玩法、数值与存档不变。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.15.19 热成像画面更清晰、车辆轮廓不再糊</h3><p>按玩家「冬款的人」（324354432497 / 324402143857）反馈：原热成像滤镜对比度 330% 过高，亮部过曝、车辆糊成一片；现调整为对比度 185%、亮度 112%，保留热成像黑白观感的同时能看清车辆和场景轮廓。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.15.18 配乐与音效升级</h3><p>场景配乐换用原创电影配乐，操作和动作音效改用独立声音采样。</p></article>
+<article><time datetime="2026-12-27">2026-12-27</time><h3>0.15.17 修复黑鹰坠落 A/D 转向反了</h3><p>按玩家「易伤节」（324372333089）反馈修复黑鹰坠落模式左右控制：A / 左方向键向左转、D / 右方向键向右转，触屏摇杆左右方向同步纠正；其余玩法不变。</p></article><article><time datetime="2026-12-27">2026-12-27</time><h3>0.15.16 触屏黄字信息栏与常用武器按键恢复 · 弹药栏叠字与折叠按钮修复</h3><p>按玩家 bili_69101368921 反馈与实机截图修复：① 恢复手机触屏右上侧黄字信息栏（弹种、装填、炮镜倍率、热成像/夜视、稳定器等）的正常字号、深色底框与点按展开高度，不再被裁成 34px 的模糊小字；② 恢复「夜视仪/热成像」「舰炮镜」「副炮/机枪（同轴机枪）」常驻武器键区，不再被折进「更多」；③ 修复底部弹药栏按键角标「1」与「脱穿」文字重叠的问题，并恢复折叠按钮的「展开/收起」文字提示。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.15 联机大厅滚动修复 · A-10 贫铀穿甲弹与舔地火力强化</h3><p>按玩家 dyfuvu、琳可CoCo-唱见连 反馈：① 修复联机大厅（含联合作战任务选择、合作/对战分栏）一打开或向下滑动就被状态/房间列表推送整块重建、瞬间弹回顶部的问题：大厅同视图刷新时保留面板与任务列表滚动位置，手指拖动/惯性滚动/输入期间暂缓重建，停手后再补刷新；② A-10「疣猪」GAU-8 七管机炮射速 28→45、对地单发伤害 20→32、高爆弹对地溅射 9.5 米、有效射程 2000→2300；③ A-10 机炮新增两种弹种，按 B（触屏「机炮」按钮）切换：PGU-13/B 高爆燃烧弹（单发 32、溅射 9.5 米，舔地清步兵）与 PGU-14/B 贫铀穿甲燃烧弹（穿深 240、单发 46、小范围燃烧溅射 1.2 米，击穿装甲额外 +22% 后效并有 22% 概率引燃车内）；HUD 显示当前弹种名称，切换时提示具体数值。本版本与 0.15.14 改动一并构建，实际生效以 Toy 审核为准。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.14 沙皇坦克圆滑重构 · 舰炮镜光学重做 · 二战反射瞄具 · 两栖突击车与 M-50 / B-25 新载具</h3><p>按玩家 dyfuvu、请啊冷、此用户没注销冰冰冰 等反馈：① <b>沙皇坦克依据原版轮廓重做</b>：椭圆船形车体、木辐条大轮（厚木轮缘 + 铁箍 + 内加强环 + 16 根辐条 + 铁轮毂）、尾部圆管叉臂小滚轮、圆台穹顶炮塔与球形炮盾、渐缩圆管主炮与圆柱制退器、圆形侧舷炮廓与球形机枪座，不再有方盒车体与方炮管；② <b>舰炮镜改为 3x / 6x / 9x 三档</b>，每档严格按光学倍率换算视场角，开镜强制切舰桥瞄镜机位并隐藏本舰上层建筑，修正高倍率下观感奇怪、倍率不符与船体挡屏；③ <b>二战座舱反射式瞄准具按史实重做</b>：环形 + 中心点发光分划、45° 半反射镜片、遮光罩与镜框，校正与炮轴同轴投影；④ <b>黑鹰坠落步兵操控继续调校</b>：转向与起停更跟手，触屏辅助瞄准锥扩大，敌方民兵加入侧向绕行与同伴间距避让，不再直线叠成一团；⑤ 新增真正意义上的两栖载具 <b>ZTD-05 两栖突击车</b>：105mm 线膛炮 + 4 枚反坦克导弹 + 船型滑水车体/防浪板/双喷水推进器，深水自动切换浮渡（16 m/s）并带水花尾迹，登岸自动切回陆地行驶；⑥ 补齐玩家许愿 <b>M-50「莽汉」超音速轰炸机</b> 与 <b>B-25「米切尔」中型轰炸机</b>：独立精细 3D 建模、B-25 双发三叶旋转螺旋桨、自由挂载与选车图鉴；⑦ 修复自造战斗机工坊与试飞场景被不透明背景遮住 3D 画面的问题，并修正旧内核定位写法。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.13 迫降求生新增空中爆炸 · T-80BVM 与 A-10「疣猪」模型与武装精修</h3><p>响应玩家建议：① <b>迫降求生新增「空中爆炸」演出与场景</b>：新增第 5 关「油箱爆燃 · 空中爆炸求生」（油箱起火温度飙升，及时收油门控温可平稳迫降，超温或猛拉高过载将触发震撼空中大爆炸解体），自由坠机沙盒新增 <code>7·空中爆炸</code> 一键引爆按钮与快捷键，常规迫降极端险情（引擎着火长期满油门/持续极限过载）也会真实触发空中油箱殉爆，带来多阶段炽热大火球、3D 金属残骸四散与爆炸轰鸣（全程零震屏，不影响正常成功迫降，危急瞬间可按 E 弹射跳伞）；顺手修复地面重坠爆炸粒子调用；② <b>T-80BVM 主战坦克武装与建模升级</b>：补齐 4 枚 9M119M 炮射导弹与 3BM60 穿甲弹，精修车尾/炮塔后部格栅装甲、首上 Relikt 爆反阵列、燃气轮机尾排百叶、两侧 902B 烟雾弹、Sosna-U 热成像与顶置 12.7mm 机枪细节；③ <b>A-10 雷电II（疣猪）标识与模型精修</b>：补齐「疣猪」别名支持选车直搜，强化偏置七管 GAU-8 复仇者机炮箍环、Pave Penny 激光吊舱、座舱 HUD、翼下小牛导弹/火箭巢挂架与双垂尾告警天线细节。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.12 对战模式单位朝向修正 · 非殉爆击毁只车辆着火</h3><p>按玩家反馈：①「对战」沙盒开战后单位模型背对敌方的问题已修复——此前车头/机头/炮口朝向角与模型前向符号写反，导致开战后整辆载具用后方对准目标，现在部署和开战都会让车头、机头、炮口正确指向敌方并向前推进；② 按玩家「bvvd的技师」建议，区分殉爆与普通损毁：只有弹药架、弹药库、油箱或车内爆轰殉爆才触发大爆炸火光与金属零件飞溅，乘员全灭或车体结构损毁只让车辆着火冒烟，不再一律炸成大烟花。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.11 大黄鸭 Hs 129 B-3 · 摩天巷战与受击爆炸零件 · 3D X光部位放大 · 5 车照片重构 · 驱逐舰精确巡航导弹 · 25 款许愿载具</h3><p>① <b>伊尔-2 螺旋桨修复 + Hs 129 B-3「大黄鸭」+ 俄/中系前部油箱殉爆</b>：修复伊尔-2 强击机螺旋桨不转动问题；新增二战反坦克攻击机 <b>Hs 129 B-3「大黄鸭」</b>（机腹 4 号同款 75mm Pak 40 长身管反坦克炮，高穿深装药、低弹道下坠、3~6 倍可调观瞄镜）；俄系与中系坦克新增前部车体油箱受损区，被击穿可起火或直接爆燃殉爆。</p><p>② <b>受击爆炸强化 + 摩天巷战 + 高大树木 + 3D X光特写放大</b>：坦克/飞机/战舰被击中时的火光爆炸全面放大、放慢膨胀并延长持续时间，同时爆出翻滚的 3D 金属零件残骸；所有固定翼支持多倍机载观瞄系统；新增紧凑型城市巷战地图<b>「摩天巷战」</b>（高耸摩天大厦 + 可被坦克直接撞毁或炮弹轰塌的临街矮楼 + 街道两旁高大行道树），全图树木建模做高约 1.65 倍；3D 命中回放自动聚焦并动态放大受击部位（炮塔/首上/引擎舱等），清晰呈现穿入路径与成员/内构杀伤。</p><p>③ <b>按实拍图重构 5 款载具 3D 模型</b>：精修重塑<b>豹 2A7V</b>（箭簇复合颊+D甲首上+L55主炮）、<b>BMPT 终结者</b>（多层 Relikt 爆反侧裙+高耸双联30mm与4导弹无人武器站+灰白周视塔）、<b>T-58</b>（铸造圆润摇摆大炮塔+双侧大炮耳护罩+155mm主炮+首上白星）、<b>豹 2A8</b>（森林绿涂装+Trophy 主动防御雷达面板+4联烟雾弹）、<b>虎王</b>（亨舍尔炮塔三色点状伏击迷彩+双侧挂满备用履带板+88mm白色击杀环）。</p><p>④ <b>新增 5 款特色战机/实验机/飞翼轰炸机</b>：<b>F-37「禽爪」</b>六代前掠翼战机、<b>AD-1</b> 动态旋转斜翼实验机、<b>X-29</b> 前掠翼实验机、<b>「白帝」</b>第六代空天战机、<b>XB-35</b> 四发对转飞翼轰炸机。</p><p>⑤ <b>驱逐舰精确打击巡航导弹（指哪打哪）</b>：全线现代/冷战驱逐舰与巡洋舰新增「精确打击巡航导弹」，无需雷达锁定、垂直发射后按准星坐标或附近敌军高抛掠海精确命中，舰桥炮镜同步提示余量，AI 舰艇也会使用。</p><p>⑥ <b>补齐 20 款玩家许愿海陆空载具</b>：M60A1、T-90A（窗帘红眼）、490工程（152mm 四履带）、<b>450工程（T-74，乘员与弹药架完全隔离防殉爆）</b>、波兰 PL-01 隐身坦克、TOS-1「博拉蒂诺」喷火坦克、BM-30「龙卷风」、BRDM-1/BRDM-2、2S7「牡丹」203mm 重炮、SA-2 / SA-15 道尔 / SA-13 箭-10（SA-19 已标注入 2S6 通古斯卡）、Su-75「将杀」、Su-35SM、<b>狂风 IDS/IND 动态可变后掠翼攻击机</b>、戈洛夫科元帅级护卫舰、真正 10 发 <b>KM「里海怪物」原型地效飞行器</b>、提康德罗加级巡洋舰、基德级驱逐舰。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.10 机甲空战体验全面优化（人形态准星与第一人称、移动发弹修复、自定义键位、变形机建模升级）</h3><p>按玩家「我来监督福尔吐司」（324227530897）反馈优化机甲空战模式——① <b>人形态动态准星与第一人称视角</b>：将战机形态的动态地平仪刻度、锁定数量弧环、速度/高度读数及提前量圆圈完整带入人形模式；新增「第一人称」视角（按 <code>V</code> 或点击「视角」在标准跟拍 / 远景跟拍 / 第一人称间平滑切换，无跳变），第一人称下自动隐藏自身躯干并严格对齐武器瞄准中心，搭配微透座舱目镜 HUD；② <b>修复移动中无法释放干扰弹与导弹</b>：修复触屏多指操作时动作键 <code>click</code> 被摇杆/拖动瞄准吞掉及 <code>pointerId</code> 串扰问题（改为 <code>pointerdown</code> 即刻响应并严格按 <code>pointerId</code> 隔离），加入按键防拦截与输入缓冲，无锁定盲射时导弹也会立即发射并在飞行中自动索敌；③ <b>新增机甲空战自定义键位</b>：暂停面板与机库均提供「自定义键位」，可自由重绑变形/特技、加力、主炮、导弹、干扰弹、视角切换与移动键位，自动持久化到本机，支持冲突提示与一键恢复默认，HUD/告警提示实时同步新键位；④ <b>变形机模型比例与细节升级</b>：重塑「天穹 VF-01」与「炽羽前掠-19（CX-19）」头盔护颊/传感脊、双肩可变进气道（深腔+分流板+ lip 唇口）、阶梯式胸甲散热百叶、修长主翼与翼下挂架/襟翼滑轨、护臂板及侧矢量姿态喷口，人形比例更挺拔利落。</p></article><article><time datetime="2026-12-26">2026-12-26</time><h3>0.15.9 对战沙盒 + 榴弹炮高初速弹 + BTR 装甲车 + 豹 2A7V / 模型修复 + 软体飞机爆炸 + 手机 HUD 精简</h3><p>按 12-25 玩家评论与许愿全面更新——① 榴弹炮新增高初速直射穿甲弹 HV（初速 1520 m/s、弹道平直下坠小、穿深更高，保留原高爆/破甲/穿甲弹；载荷配置与局内弹种栏均可切换，电脑也会使用）；② 新增独立沙盒「对战」：上帝视角蓝/红双方自由摆放主战坦克、步战车、自行火炮、防空车、步兵班、武装直升机、战斗机、轰炸机、驱逐舰、岸防炮台，点开战自动寻敌交战，可撤销/清空/再来一局；③ 新增 BTR-80（14.5mm KPVT）与 BTR-82A（30mm 2A72）轮式装甲车，可驾驶射击、可两栖浮渡并载步兵班；④ 豹 2A7V 升级菱形楔形炮塔附加甲、首上重甲（正面等效近 1000mm）、120mm L55A1 长炮管与 6 秒装填 DM73，补强 BMPT、T-58、豹 2A8、虎王模型并修复 2A8 阵营涂装、BMPT 车体顶板等问题；⑤ 软体飞机解压沙盒新增「猎隼·双发战斗机」「堡垒·重型轰炸机」两种软体机型和撞击火球/烟团/火花爆炸效果；⑥ 手机触屏 HUD 默认精简信息、次要键收进「更多」；⑦ 黑鹰坠落优化转向/移动/镜头跟手与触屏空白处拖动转向、辅助瞄准。</p></article><time datetime="2026-12-25">2026-12-25</time><h3>0.15.8 修复手机端 UI 整体下滑挡住视野</h3><p>按玩家反馈（328087337488）：有 Toy SDK 返回安全区时按实际 safeArea 收缩 HUD，不再额外硬加 56/100 像素顶部偏移，手机横屏/竖屏旋转后 HUD 不再整体被压下去；无 SDK 环境只保留极小兜底。其它玩法、载具与存档不变。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.15.7 玩家许愿新增 13 款海陆空载具与选车智能模糊搜索</h3><p>按玩家「此用户没注销冰冰冰」（324198242561）反馈：① <b>新增 M1A2「标题党」主战坦克</b>（保留 M1A1「标题党」，并在选车搜索框支持忽略空格/横杠/引号与别名匹配，搜 <code>m1a2标题党</code>、<code>xb70</code>、<code>b52h</code>、<code>风暴s</code> 等均可秒出）；② <b>新增 6 款空中载具</b>——B-52H「同温层堡垒」改进型（TF33 涡扇短舱/机尾 M61 火控炮/默认配战略核弹+重型原子航弹+56 枚航弹自由挂载）、FC-31（歼-35 早期型）、B-57「堪培拉」战术轰炸机、F-15C「鹰」制空战斗机、米-26 重型运输直升机（8 叶巨型主旋翼/支持空投）、卡-58「黑色幽灵」隐身武装直升机（共轴双旋翼/暗黑折角隐身机身）；③ <b>新增 5 款地面载具</b>——T-80UM 主战坦克、T-80UK 指挥型（双红眼窗帘光电干扰）、T-72B3A（Arena-M 主动防护 APS）、凯撒（CAESAR）155mm 轮式卡车自行火炮、风暴-S（9P149）反坦克导弹车；④ <b>新增 1 款两栖攻击舰</b>——美利坚级两栖攻击舰（LHA-6，全通直甲板/轮流放飞 F-35B 垂直起降战机与直升机）；⑤ 注：XB-70 女武神轰炸机、T-64BV、T-14 阿玛塔、T-15 重型支援步战车与大型号战列舰（bismarck）库内原有保留。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.15.7 充电福利门槛下调至 6 元起 · 查询更稳</h3><p>按 B 站 Toy 最新包月充电规则，全站游戏内充电福利（单机爽玩开关与星辉外观）门槛由 12 元下调至 6 元及以上档位即可解锁，一次充电飞刀班长所有游戏通用；优化充电状态查询频率避免误触发限流，接口暂时不可用时不再误导重复付款；全部玩法与新章节继续全员免费。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.15.6 修复 0.15.5 启动加载报错</h3><p>修复 0.15.5 新增坦克炮弹名称表引用错误（TANK_AMMO_NAMES → SHELL_NAMES）导致脚本加载中断、进游戏提示加载失败的问题。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.15.5 机甲空战新增前掠翼「炽羽前掠-19」· 玩家许愿 12 款海陆空新装备与特殊白杨核导弹</h3><p>1. <b>机甲空战新增第 4 台可变形空优机体「炽羽前掠-19（CX-19）」</b>（回应玩家 324141320081）：采用象牙白 + 绯红 + 黑金条纹涂装、流畅镀金气泡座舱、前鸭翼、标志性可变前掠主翼、外倾双垂尾与长距双发推进器尾喷，支持前掠战机态 ↔ 人形格斗态无缝变形（人形态激活聚束脉冲炮），极速 235/395、盘旋机动顶级。</p><p>2. <b>玩家许愿新增 12 款独立建模载具与特殊核导弹</b>（回应玩家 324128358401；豹 1、豹 2A5、M1A1、M1A1 HC、M60、B-52 库内已存在）：① 坦克 6 款——豹 1A5（EMES-18 热成像/侧裙）、豹 2A7（超长 L/55 滑膛炮/APU）、豹 2A7V（首上增强复合装甲块/重型侧裙）、M1A1「标题党」（黑金红警示特涂装/高爆彩蛋款/战术灯条）、M10 布克（轻坦火力支援/3.8s 快装填）、梅卡瓦 MK.4M（前置动力舱/后置飞碟炮塔/战利品 APS）；② 战机与客机 5 款——协和号超音速客机（下垂尖鼻/S 形双曲三角翼/四发短舱）、SR-72 高超音速侦察机、SR-75 高空战略母机（机背挂载导轨/四发）、YF-12 高空截击机（粗短截击雷达罩/AIM-47 远程雷达弹）、无侦-8（深灰吸波菱形无人侦察机）；③ 特殊战功载具——<b>特殊白杨核导弹发射车</b>（500 战功部署，16 轮超长底盘 + 垂直起竖冷发射筒，按 M 地图选点打击 0.6～16 公里目标，落地触发 8 公里战略核爆冲击波与持久巨型蘑菇云）。</p></article><article><time datetime="2026-12-25">2026-12-25</time><h3>0.15.4 战舰主炮备弹上限提高到 1000 发</h3><p>按玩家反馈（324134955457）：战舰主炮备弹上限从 300 发提高到 1000 发，配置界面可调范围、存档校验与战斗内补给统一使用新上限；其余舰船、坦克与战机参数不变。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.15.2 槲寄生轰炸机：上方有人机可单独收放起落架，机场降落后可重新装配下方无人轰炸机</h3><p>按玩家 请用我内存（327985554416）反馈：槲寄生复合机不再提示「固定起落架」——按 G /「起落架」按钮可单独收放上方有人战斗机的起落架（下层无人轰炸机仍是固定起落架）；分离无人机后，在机场跑道降落停稳，再按 X /「分离打击」即可把下方无人轰炸机重新挂回机体（提示会区分「不在机场」和「已重新挂载」），之后还能再次分离打击。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.15.1 黑鹰坠落步兵操控手感优化</h3><p>按玩家反馈（327972241616「黑鹰坠落模式操纵手感怪」）：步兵转向更跟手顺滑（键盘/摇杆转向提速并带缓入，不再一顿一顿）；前后移动加入启停惯性，起步与停下不再瞬移般生硬，后退略慢更稳；鼠标锁定视角灵敏度上调；第三人称镜头进屋拉近/出门拉远和日常跟拍都改为平滑过渡，不再随门槛硬切跳变。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.15.0 战略核弹挂载 + 黑鹰目标房可进入修复</h3><p>① 所有战略轰炸机新增「战略核弹」自由挂载（默认 1 枚、上限 2 枚、4.5 秒冷却），落地冲击半径约 8 公里并升起持续近 1 分钟的巨型蘑菇云，联机同步；② 全部战略轰炸机默认携带并开放「重型原子航弹」自由挂载，Su-24/Su-34/F-111/飞豹等战斗轰炸机也可挂载；③ 修复黑鹰坠落第 1 阶段目标房屋实心盒进不去的问题：正面开 4.4×3.9 米大门、分墙碰撞、屋内实装 2 名情报目标，靠近按 F 抓捕后自动进入第 2 阶段。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.13.1 战轰配发原子航弹、新增战略核弹与修复黑鹰第1阶段进屋</h3><p>1. <b>战略轰炸机原子航弹</b>：全部战略轰炸机（图-4、图-95、图-160、图-22、B-52、B-2、B-21、B-1B、轰-6K、轰-20、轰-10、火神、女武神、B-29）默认配发 1 枚「重型原子航弹」，与歼-16 上已有的挂载同款，也可在专属挂载页自由增减；Su-34、飞豹等战斗轰炸机也补齐该挂载。</p><p>2. <b>新增挂载「战略核弹」</b>：所有战略轰炸机都能挂，默认带 1 枚、单架最多 2 枚，挂载页提供「战略核弹方案」「双枚战略核弹」一键方案。投下后受重力下落、触地或触海引爆：触发半径约 8 公里的超广域冲击，范围内敌方地面、海面与低空目标按距离衰减受到重创，大型舰船额外加成；爆点升起宽达约 2 公里的巨型蘑菇云（下粗上细烟柱、顶部环状伞盖、多团烟雾翻滚上升膨胀），持续约 58 秒再慢慢消散，连续投放间隔 4.5 秒。</p><p>3. <b>修复黑鹰坠落第 1 阶段目标房进不去</b>：原目标楼是整块实心大盒子加圆形碰撞体，任务点在实心楼体内部，装饰门洞又放在背向玩家的一侧并被实心墩和围墙挡住。现已重做为可真正走进去的四面分墙房屋，正面开设净宽 4.4 米、净高 3.9 米的大门，门口无门槛台阶和堵门物；屋内有 2 名带黄色光环的情报目标人物，走到身旁 4 米内按住 F（手机点「互动」）即可逐一抓捕，2 名全部抓获后自动推进第 2 阶段。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.14.0 玩家许愿：新增「自定义造车厂」</h3><p>按玩家「萧萧萧华」建议新增<strong>「自定义造车厂」</strong>：把现有地面载具的模块拆开重拼，组成一辆自己专属的战车。</p><p>1. <b>六类模块</b>：底盘、炮塔与武器、动力、行走、装甲、附加模块全部来自现有载具，选什么模块就继承它的真实参数（车体尺寸、装甲、主炮穿深与装填、极速、转向、耐久等），按权重汇总并设上限平衡，不同组合定位各不相同。</p><p>2. <b>实时 3D 与试射</b>：预览直接用所选底盘的车体、所选武器的炮塔与主炮现成 3D 模型组合，支持拖动旋转、滚轮缩放，还能调整炮塔方向与炮管俯仰并试射，查看后坐与弹道。</p><p>3. <b>保存与出击</b>：3 个方案槽保存在本机，保存后生成「自定义战车·破阵 / 疾风 / 铁壁」，可在 <strong>1V1 单挑</strong>（其他装甲分组或搜索「自定义」）与<strong>自定义会战</strong>的载具列表里选用；点「保存并去 1V1 试车」会直接用当前方案开打。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.13.0 玩家许愿：新增「1V1 单挑」模式</h3><p>按玩家许愿新增独立模式<strong>「1V1 单挑」</strong>：给敌方选载具、也给我方选载具，我方亲自驾驶、敌方 AI 操控，一对一正面交锋。</p><p>1. <b>入口与选车</b>：主菜单与「开始作战」模式列表均可进入；选车页左右并排显示我方与敌方选择，可切换<strong>坦克单挑 / 空战单挑 / 海战单挑</strong>三个同域擂台，按分组或搜索挑选型号，查看名称、类型、耐久与简介，支持一键随机更换敌方载具。</p><p>2. <b>对战与结算</b>：双方出生在开阔无遮挡、距离适中的位置，敌方 AI 会主动寻敌、接近、瞄准、开火与规避；顶部显示双方载具名与耐久条，击毁敌方获胜、自己被击毁失败。结算可点<strong>「再来一局」「换车重选」「返回主菜单」</strong>，局内暂停菜单或换车键也能换车重选。</p></article><article><time datetime="2026-12-24">2026-12-24</time><h3>0.12.3 修复红箭等瞄准线导弹长按跟踪视角时掉地</h3><p>按玩家「羲幕」（327920857824）反馈：100 式支援战车的红箭在水平发射后长按跟踪弹道视角，有时会直接掉到地上。原因是跟踪镜头挪到导弹后上方后带了一点俯角，旧逻辑按镜头方向算瞄准点，把地面当成了目标；现在跟踪镜头期间改按玩家自己的瞄准方向引导，单机与联机客人都修好。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.12.2 玩家许愿：新增大型运输潜艇「621工程」</h3><p>按玩家投稿（322236648433）新增<strong>「621工程」大型运输潜艇</strong>，独立多部件建模：宽体耐压艇身（消声瓦环带、艇艏声呐导流罩与水平舵、鱼雷管舱盖、舷侧声呐阵列）、长物资甲板（3 个车辆货舱盖 + 2 个物资舱盖、围框/铰链/液压撑杆/黄黑警示边、两舷投放舱门、2 台货舱吊杆、甲板栏杆与护舷）、指挥台围壳（舰桥窗、围壳舵、两舷白色救生舱筒、潜望镜/搜索雷达/通气管桅杆）、艇艏与艇艉各 1 座 57 毫米自动炮塔（双联炮管、供弹鼓、光电跟踪球、跟踪雷达）、甲板中段 360 毫米 4 联装火箭发射器（回转座圈、俯仰摇篮、4 根起竖 35° 发射管、火控雷达）、艉十字舵与 7 叶大侧斜铜质螺旋桨。</p><p>1. <b>部署与数值</b>：联合作战部署需 <b>400 战功</b>，可在选船列表直接选用（舰艇里耐久最高：9000）；航速很慢——潜航 8 节（约 14.8 公里/时）、水面约 16 节，按 Z /「下潜」键切换潜航与上浮，潜航时更深更隐蔽。</p><p>2. <b>登陆投送</b>：上浮并靠岸（离岸约 560 米内）后按 <b>X</b> 或「<b>投放</b>」按钮打开登陆投送面板：可向岸上投送 <b>5 辆中坦</b>（ZTZ-59D1）或 <b>8 辆轻坦/轮突</b>（ZTZ-62 轻型坦克与 ZTL-191 轮式突击炮各 4 辆），车辆会直接开上滩头自行推进；中坦 2 组、轻坦/轮突 3 组，每组投放后投放舱整备 9 秒，HUD 显示剩余次数。</p><p>3. <b>岸边补给箱</b>：同一面板可在岸边释放补给箱（4 个），己方坦克压过补给箱会回复约 50% 耐久并补满全部弹药；坦克满血满弹时不会浪费箱子。</p><p>4. <b>自卫火力</b>：1 座 <b>360 毫米火箭发射器</b>（4 联齐射、射程 5.2 公里、单发 520 伤害 / 穿透 430 / 溅射 42 米、9 秒一轮、备弹 24 发；鼠标左键或右键 / F 朝准星齐射，AI 舰船也会在 5 公里内使用）；两座 <b>57 毫米自动炮</b>（单发 40 伤害、穿透 130，火控自动索敌岸上车辆/阵地、海面舰艇与空中战机/直升机，无需手动操作）。</p><p>5. <b>其它</b>：接入选船列表、武器图鉴（360毫米火箭发射器 / 57毫米自动炮）、自定义战局与 AI 舰船池；新增 HUD 投送余量与条件提示、快捷键说明与玩法说明。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.12.1 削弱大过载甩弹、恢复霹雳-17 与战轰原子航弹</h3><p>1. <b>削弱大过载甩弹</b>：按玩家纠正「超截」其实是「超载」。Z 键 / 触屏「机动」的大过载防御机动改为每架次限用 2 次（界面显示剩余次数），甩弹半径从 1400 米收到 900 米，冷却从 10 秒（直升机 8 秒）延长到 16 秒；被动的大过载甩弹概率系数从 0.7 降到 0.25，来袭导弹不再那么容易被白嫖甩掉。</p><p>2. <b>恢复霹雳-17</b>：0.11.3 把「超载」误读成「超截」从而削弱了霹雳-17，现恢复原数值：射程 12 公里、不可逃逸区 6 公里、伤害 380、抗干扰 0.85、锁定 1.4 秒、弹速 940、转向 1.7；其它武器没有改动。</p><p>3. <b>战轰原子航弹</b>：给图-22、图-95、图-4、B-1B、B-2、B-21、F-111、苏-24、图-160、女武神、T-4、BV-238、Ju-287、B-17、Ju-88、火神、H-10、强-5 等其余战斗轰炸机 / 轰炸机补齐「重型原子航弹」自由挂载（需 200 战功，覆盖半径 900 米，联合模式出击时同步校验扣除战功）。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.12.0 玩家许愿八连更：拉-7、新导弹车、百夫长近防炮、音爆云锥、拟真红标与战机目视放大、选车折叠分组</h3><p>1. <b>新增拉-7 战斗机</b>：拉-5、拉-6 之后补上拉-7（独立绿灰迷彩机身），三门 20mm B-20 机炮，可挂 FAB-100 航弹与 RS-82 火箭，支持自由挂载，在空战、试车场等战机列表可选。</p><p>2. <b>炮弹名字补成真型号</b>：给大量坦克补上破甲弹、高爆弹等具体型号名，剩下的也按口径和国别自动配上型号代号（如 3BM、DM、M 系列、BK、OF、DTC 等），切弹种时不再只看得到「穿甲/破甲」这类统称。</p><p>3. <b>音爆凝结云锥</b>：战机（含电脑开的飞机）飞到接近/超过音速时，机身周围会出现淡白色凝结云锥，减速或脱离后平滑淡出。</p><p>4. <b>新增「61型远程导弹车」</b>：重型轮式越野底盘搭载 61型远程导弹，在特殊载具列表（试车场、联合/坦克战特殊栏）选用，按 M 或开火键打开战术地图在 0.5～12.5 公里内选点发射，备弹 3 枚，单发覆盖 175 米，适合砸阵地、工事和装甲集群。</p><p>5. <b>新增四档军衔</b>：大校之后继续升到少将、中将、上将、元帅，经验够了自动晋升，开局战功加成继续按军衔计算。</p><p>6. <b>新增「百夫长近防炮」</b>：HEMTT 8×8 大卡车底盘上装一座近防炮塔（在坦克/地面载具列表「自行高炮与近防炮」分组里）。它会自动用雷达拦截飞过来的敌方导弹、战机和直升机；你自己也能按左键手动用 20mm 六管机炮扫地面和低空目标。车皮薄，建议躲掩体后开火。</p><p>7. <b>拟真模式默认不亮敌方红标 + 战机目视放大</b>：进拟真模式每局默认隐藏敌人头上的红标，敌人光点仍在小地图雷达上显示；想切回红标，点右上角「红标」按钮、去设置里改、或按 F3 键都行。战机飞行时滚轮向上或按 = / ] 键即可 FOV 目视放大（1～8 倍），滚轮向下或按 - / [ 缩小，放到最大再往回收就回到 1 倍；它与 K 键光电瞄准镜倍率互不抢用（开瞄准镜时滚轮仍切瞄准镜倍率），Shift+滚轮仍是原来的调镜头远近。</p><p>8. <b>选车列表可折叠分组</b>：坦克战、试车场、联合作战等选车时，坦克和地面载具自动按主战坦克、步战/轮式、火炮、防空、歼击车等子类分成一组组，点组头展开或收起，系统会记住你上次展开的分组；也支持「全部展开 / 全部收起」，输入搜索词时匹配的分组会自动展开。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.11.9 修复试车场快捷栏遮挡</h3><p>修复试车场顶部靶场快捷栏遮挡任务目标与测距/夜视仪按钮的问题，重新排布位置避免重叠；同时去掉触屏试车场底部重复的「换车」按钮（保留试车场快捷栏里的「换车」），展开任务目标时也不互相遮挡、各按钮均可正常点击。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.11.8 取消新模式的充电抢先玩限制，全员免费开放</h3><p>取消 0.11.6 加入的充电抢先玩角标与入口拦截：「机甲联合作战」与「黑鹰坠落」两个新模式现全员免费直接开放，不需要充电或任何特权即可从主菜单进入；玩法、关卡与数值不变。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.11.7 坦克不再自己动、我方坦克血量上调</h3><p>按玩家「官志勇」反馈：① 坦克自动巡航改为默认关闭，松开油门就减速停稳，不会自己一直往前跑；想定速巡航仍可在设置里开启三档自动巡航；② 我方坦克血量整体上调（99A 900→1250、15式 640→900，其余步兵战车/突击车/自行火炮/防空车同步上调约四成），被击中后更耐打。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.11.6 新增「机甲联合作战」与「黑鹰坠落」两大独立模式</h3><p>按玩家「我是小学生DPCs」投稿：① 新增独立模式<strong>「机甲联合作战」</strong>——四类机甲（天穹空中机甲 / 铁壁地面机甲 / 三态机甲「山海」/ 怒涛海上机甲）可选，联合作战模式下玩家与 3 架 AI 僚机补齐四类机甲协同推进三阶段战役（夺取滩头 → 海上突破 → 摧毁移动要塞「铁幕」）；三态机甲按 <strong>T</strong> 在陆/空/海三形态间切换：陆战形态全武器（机炮、导弹、激光、电磁炮），空中形态禁用激光、机炮和可同时追踪空中与地面目标的导弹及电磁炮可用，海上形态激光恢复可用；另含三态试炼三波混合战。② 新增独立模式<strong>「黑鹰坠落」</strong>——按 1993 年摩加迪沙之战真实阶段改编的五阶段城市战斗：情报突袭抓捕目标 → 黑鹰坠落掩护撤离（摧毁 RPG 小组，超级61被击落）→ 超级61坠机点防御圈坚守 60 秒 → 超级64坠落营救飞行员 → 摩加迪沙长跑夜色突围至体育场救援车队；含精细多部件 UH-60 黑鹰直升机、悍马车队、士兵与民兵、程序化城市街区与烟柱特效，全程零震屏，兼容手机横竖屏。</p></article><article><time datetime="2026-12-23">2026-12-23</time><h3>0.11.5 新增「槲寄生轰炸机」复合机</h3><p>按玩家「请用我内存」投稿：新增复合载具<strong>「槲寄生轰炸机（槲寄生复合机）」</strong>——上层为有人寄生战斗机（气泡座舱、平直机翼、双联机炮、尾翼），下层通过前后主支柱、液压撑杆与交叉张线连接装满炸药的无人轰炸机（封闭观察窗、机腹装药舱与成型装药战斗部、双发短舱、大展弦比机翼、双垂尾与固定起落架），采用中性灰绿/深灰涂装与程序化多部件精细建模。驾驶复合体时按 <strong>X</strong>（触屏「<strong>分离打击</strong>」）让下方无人机脱离并沿准星/锁定目标俯冲起爆，对范围内地面、海面与空中敌方目标造成大范围毁伤；上方有人机保留双联机炮，可继续飞行作战或返航。已加入空战、试车场、飞行模拟等可选载具列表，并补充 HUD 操作提示与快捷键说明。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.11.4 普通模式受击与部件脱落损失更直观</h3><p>按玩家反馈（323943959745）「普通模式被打中，只有掉落模型没有可直观的损失」：标准血条模式下，机翼/尾翼/引擎首次被打断脱落时，除模型掉落外额外扣除 12% 最大耐久并弹出提示；自己被命中时屏幕中央新增「受击！耐久 -X」飘字并保留受击红晕，掉血一眼可见。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.11.3 下调霹雳-17 超远程截击弹</h3><p>按玩家反馈（323942896449）「这个超截太恶心了，削一下」：霹雳-17 超远程截击弹射程 12→10.5 公里、不可逃逸区 6→4.8 公里、伤害 380→330、抗干扰 0.85→0.72，锁定时间 1.4→1.8 秒，弹速与转向同步小幅下调，给干扰弹与机动规避留出反制窗口。其余中距弹与近距格斗弹数值不变。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.11.2 修复一战战场选载具为空</h3><p>按玩家反馈（327811196592）：在其他模式选过「我方国家/阵营」后进入一战战场，西线天空缠斗与无畏舰对轰的选车列表会被之前残留的国家筛选清空，显示当前筛选下暂无载具。现在一战战场固定展示全部一战装备（双翼机、赤红三翼、协约双翼、重型轰炸机与无畏号战列舰），不再受其他模式所选国家/阵营或搜索词影响。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.11.1 修复「破交战：拦截运输船」把 4 艘船全打沉仍只算 1 艘的问题</h3><p>按玩家「ZTZ-21A」截图反馈（327794439104）：护航舰队里的 4 艘运输船全部打沉后，结算还是显示「仅击沉 1/4 艘运输船，过多敌船逃脱」。原因是统计击沉数量时拿船只的编号字段对不上（用了不存在的字段），第一艘沉没后其余沉船都被当成重复记录跳过；现已改用实际编号统计，4 艘全部击沉即可正常判定完成「破交战」，同类的装甲战损统计也一并修正。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.11.0 全新独立大模式「机甲空战」（可变形空天机甲 · 海空母舰护航 · 击坠浮空要塞）</h3><p>响应玩家「新机战游戏」许愿，新增独立精品模式<strong>「机甲空战」</strong>：① <strong>海空大尺度立体战区</strong>：复用升级海面波浪与多层高空云海（支持晴空碧海 / 落日云海 / 暮色雷云三套氛围），在 28m 贴海低空与 1600m 云海之间自由穿梭，己方「沧澜号」空天护卫航母与两艘「神盾级」导弹驱逐舰编队护航并提供防空近防支援；② <strong>三款精细多部件原创军武空天机甲</strong>：「天穹 Valkyrie VF-01」（一键在高速战机巡航态 ↔ 人形悬停格斗态无缝变形，人形态激活高能聚束脉冲炮）、「海神重装机甲 HS-07」（右臂电磁轨道炮 + 双肩 8 联装防空垂发导弹 + 360° 偏导能量护盾）、「猎鹰截击机甲 LY-09」（前掠可变翼 + 双联旋转机炮 + 矢量超机动冲刺与自动诱饵弹）；③ <strong>三阶段海空机甲协同战役</strong>：破云拦截隐身无人机群与截击机甲 → 护航沧澜号母舰群 → 击坠 230m 级巨型浮空「霸王龙级空天战舰」4 大弱点核心与王牌敌机甲「赤煞 Phantom-X」，支持多目标雷达自动锁定齐射、干扰弹规避来袭导弹与 S/A/B/C 评级结算；④ <strong>充电专属福利</strong>新增「机甲能源过载」（全弹药极速装填 + 无限加力与护盾能量，单机生效不上榜）；⑤ 全菜单纯键盘导航、键鼠与手机横竖屏全端适配、程序合成变形/轨道炮/齐射音效，全程零震屏。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.10.3 新增「SR-71 黑鸟」高空侦察机</h3><p>按玩家 327784949584 评论「建议加一个黑鸟帧察机」：新增高空高速侦察机 <strong>SR-71「黑鸟」高空侦察机</strong>，独立 3D 建模（细长钛黑机身、前缘边条融合三角翼、翼下双发短舱、内倾双垂尾、机头光学侦察窗与空速管），极速 390、升限 26000 米、无武装；按 F /「侦察标记」可发动 12km 广域合成孔径扫描，飞越 2.4km 内自动标定敌方目标并把精确型号与坐标共享给友军。全程无震屏。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.10.2 新增六联装电磁战列舰「浙江舰」· 修复火箭滑翔弹接管后无法操控</h3><p>按玩家「我是小学生DPCs」建议（327781412080 / 327781545360）新增同系列升级型电磁战列舰<strong>「浙江舰」</strong>：复用江南舰科幻隐身舰体并在尾甲板加装第 6 座三联装电磁主炮，共 6 座 18 门（2.25 秒装填、14.5 公里射程），耐久 46000，配 100 枚鹰击-18 反舰弹、100 枚红旗-9B 防空弹、17 枚鱼-7 鱼雷与 10 座自动近防炮。按玩家反馈（327722144912）修复双发中型陆攻机接管火箭滑翔弹后“按钮有了但操控不了”：原先进了巡航视角会跳过着舰/飞机控制里的准星输入，现在接管期间直接用鼠标、触屏拖动和摇杆控制准星来导引滑翔弹并切回母机。全程无震屏。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.10.1 护送专机新模式 · 普通模式命中断翼解体</h3><p>按玩家反馈（323859989697）其他模式也改用自由坠机解体式：被命中打断左翼/右翼/尾翼/发动机时翼面脱落、残片带速度自旋掉下冒烟，击毁时空中解体散落残片，断翼一侧持续偏滚要反压杆才能飞（可返航机场/甲板迫降修理）；右下角武器面板新增机体状态图（左翼/机身/右翼/尾翼/引擎耐久，打断标红）。按玩家反馈（327730341472）新增独立模式「护送专机」：护送专机沿长航线飞行（专机护送、生死航线两任务），敌方战斗机分波从前方拦截并优先打专机，专机被击落即失败，护到航母空域完成。全程无震屏。</p></article><article><time datetime="2026-12-22">2026-12-22</time><h3>0.10.1 · 软体飞机解压沙盒</h3><p>独立入口，三款机型、七种试验场（含固定拉扯台）。调节各部件重量、刚度和断裂强度，拖动机体，观察实时弯折、凹陷、撕裂和慢动作回放。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.9.5 无尽模式改为 10 条命 · 设置新增「无限命模式」</h3><p>按玩家「我是小学生DPCs」（327726703792 / 327726836032）反馈：① 无尽模式生命从 3 条改为 10 条，HUD 与介绍同步显示「生命 x/10」，其他模式默认命数保持不变；② 设置面板新增「无限命模式（任何模式都可无限复活）」开关，打开后单机所有模式命数耗尽时仍可继续复活不会失败（联合作战/局部战区/拟真等战功模式保持战功充足可复活），联机以房主设置为准；开启后不计星级与最高分。全程无震屏。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.9.4 新增「无尽模式」（3 条命 · 无限波次）</h3><p>按玩家需求（327720461216）新增独立「无尽模式」：① 固定 3 条命，自由驾驶海陆空任意载具抵御无限波次混合敌军；② 敌军数量与耐久随波次曲线递增，每 3 波进入精英强化波，包含装甲集群、步兵分队、战机、直升机与海上舰艇混合编队；③ 每波清空后进入整备间隙，自动恢复 28% 耐久、补充少量弹药与干扰弹并奖励积分；④ HUD 顶部实时显示当前波次、剩余生命、剩余敌军与击杀数，3 条命耗尽后结算最终波次与击杀数、记录历史最高波次并支持再来一局。全程无震屏。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.9.3 飞机中部可断开 · 螺旋桨可脱离 · 拍地坠毁整机碎裂</h3><p>按玩家反馈（323851065409 / 323850910737）：迫降求生与自由坠机沙盒里，机体中段也能被撞断——中段断开时后半机身连同尾翼一起撕裂飞脱；螺旋桨飞机在剧烈触地/全机解体时桨叶组件会脱离旋转轴飞散；严重拍地坠毁改为机头、机身中段、双翼和尾翼同时断开，不再只掉两翼。重置新机时螺旋桨与机身都会恢复完整。全程仍无震屏。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.9.2 操控导弹按钮常驻显示 · 展开更多时不再挡住飞行按键</h3><p>按玩家反馈（327719311088）：双发中型陆攻机射出火箭滑翔弹后，「操控导弹 / 切回母机」按钮之前被折进「更多」里看不到；现在只要有活动滑翔弹，该按钮直接常驻屏幕下方主按钮区，不用再翻「更多」；同时手机点开「更多」展开横滚锁、收起、襟翼、锁油门等按钮时，悬浮的「长按跟踪弹道」会临时收起，不再盖住这些按键。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.9.1 航母迫降关卡修复 · 沙盒结算 · 操控导弹按钮 · 堑壕可视化</h3><p>① 修复航母海上逃生（断尾/水上迫降）关卡航母生成报错导致进不了关，驱逐舰让开迫降海域；② 二战空战改为先判全歼/敌战区胜利，再判玩家失败，不再打完仍报失败；③ 自由坠机沙盒落地与停稳给结算；④ 樱花攻击机/火箭滑翔弹有活动弹体时直接显示「操控导弹 / 切回母机」按钮；⑤ 测距按钮不再被射击键盖住，舰船加速/减速按钮常驻显示；⑥ 装甲会战反坦克堑壕加上沟槽、警示桩与木板桥渡口，看得见也能过。</p></article><article><time datetime="2026-12-21">2026-12-21</time><h3>0.9.0 全新独立快节奏模式「迫降求生（坠机与结构解体模拟）」</h3><p>合并玩家关于「简洁坠机模拟器」与「软体飞机模拟器」的建议，新增独立入口「迫降求生」：① 支持波音 747 天穹民航型、双层远程客机、C919、C-17、运-8、AC-130、图-95、歼-20、F-15 等全固定翼免费出击；② 四大故障场景——「双发失效 · 迫降跑道」「单翼重创 · 雷暴迫降」「航母断尾 · 紧急水上迫降」与「极限解体测试 · 自由坠机沙盒」（1-6 键/顶部按钮一键触发引擎起火、折翼、断尾、断起落架、空中解体与重置新机）；③ 通用程序化软体飞机结构损伤与解体：高速擦地、硬着陆、撞海或极限过载时，机身前段、机腹、左右翼、尾翼、引擎与起落架会产生可见的弯曲折叠、金属压瘪褶皱、断裂飞散独立物理残骸（带重力翻滚弹跳与拖烟火星）、起落架折断火花四溅，全程零震屏；④ 实时航空仪表与软体结构受损俯视图，支持放起落架（G）、开襟翼（P）迫降停稳获 S/A/B/C 评级，或危急关头按 E / 点击「跳伞逃生」弹射开伞滑翔落地结算；⑤ 补齐主菜单与全模式面板的纯键盘导航（WASD/方向键、Enter/J、Esc/K/Backspace）。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.25 新增二战战机「紫电（紫电改 N1K）」与海战「破交战」模式</h3><p>① 新增二战后期东亚截击战斗机「紫电（紫电改 N1K）」独立 3D 建模（流线型机身、粗壮星形发动机罩、四叶旋转金属螺旋桨、中低单翼与翼下双 20mm 机炮吊舱共四门 20mm 主炮、水泡式座舱盖、尾翼与起落架），中性历史涂装与代号，归入早期（二战）分房及东亚阵营可选机池。② 海战模式新增「破交战：拦截运输船」任务：生成 2 艘敌方武装货轮 + 2 艘重型油轮组成的慢速运输编队，搭配驱逐舰与导弹艇护航；玩家可驾舰艇、潜艇或战机追击拦截并击沉运输船获胜，HUD 实时显示剩余运输船数、最近目标方位距离与敌船航程进度。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.24 选船性能条补数字</h3><p>按玩家反馈（327608963824、327607818832）：选船卡片上的极速、加速、防护三条性能条旁直接标出数值，每条船都能看到具体评分。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.22 东亚新增 94/95/97 式历史载具 · 新增 C-17 运输机 · 潜艇下潜改点按切换</h3><p>① 东亚阵营新增 3 款早期独立 3D 载具（中性历史代号）：94 式装甲车早期型（小巧超轻型侦察豆坦克与机枪小炮塔）、95 式轻型战车（窄体斜甲与 37mm 主炮/同轴机枪）、97 式中型坦克（标志性环形无线电天线架与 57mm 短管主炮），均已登记进东亚阵营池与早期分房。② 新增大型战略运输机 C-17「环球霸王III」独立 3D 建模（高平直上单翼配翼梢小翼、4 发大涵道比涡扇发动机、T 型高平尾、宽体货舱与尾舱门），加入可选飞机池，支持按 C 切方案、320 米以上按 X 空投装甲分队或特战伞兵。③ 潜艇下潜/上浮操作优化：按玩家反馈将下潜键（电脑 Z / 手机「下潜」按钮）改为点按切换持续下潜或上浮，再点取消，不再要求长按。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.21 新增 3 架一战飞机 · 宁海号/樱花机/侦察机/黄字折叠防误触优化</h3><p>① 新增 3 架一战飞机（均使用中性历史代号与独立 3D 建模）：赤红三翼战斗机（三层帆布机翼、贯穿支柱与拉线、星形机罩木桨、双联机枪与 2 枚小型航弹）、协约双翼格斗机（平直上翼与上反下翼、驼峰式双联机枪罩与 2 枚小型航弹）、重型双发双翼轰炸机（宽展弦比上下双翼、双发木桨短舱、前后双开放座舱自卫枪与 6 枚小型航弹），已同步加入一战分房可选列表与敌我机池。② 宁海号机库核对与上限加固：确认宁海专用木质水上侦察机不会混入常规机库，宁海号仅能放飞水上侦察机且同时在空上限锁定为 2 架。③ 火箭滑翔弹（樱花机）优化：无目标时自动重锁敌方舰艇/地面目标直冲接近，消除原地绕圈；释放后可按 Y 键切入玩家自主操控，再次按 Y 或结束时自动返回原机，保留 2.2 秒点火与俯冲攻击。④ 禁止人机（AI）使用侦察机并移除 AI 侦察机在地面自动画红圈干扰视野的逻辑。⑤ 优化飞机模式任务目标黄字折叠按钮位置与防误触：折叠条本体透传不截屏，按钮改为短按防滑判定，触屏飞机模式下移至右上角避开飞行手势区。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.20 水上飞机都能海面起降 · 莱茵河巷战/航天基地地图修正 · 修复东亚阵营筛选为空与部分载具无法部署</h3><p>① 按 dyfuvu 反馈：所有带 seaplane 标记的水上飞机（含 PBY、青-6、BV238 等带起落架机型）都能在海面安全降落、滑行减停、低速恢复耐久并重新滑跑起飞；无起落架的木质侦察机仍只限海面，有起落架的机型保留陆地机场起降。② 修复「莱茵河畔巷战」和「航天基地」地图名未进地图白名单被回退成默认地图的问题；为早期「FT 轻型坦克」补上坦克模型别名，部署不再报错中断；宁海号两架木质水上侦察机不再单独出现在玩家科技树可选机列表，只随宁海号舰载放飞。③ 修复选车面板阵营与顶层「我方国家」两层筛选叠加导致「东亚阵营啥都没有」：切换任一层时同步重置另一层并保存。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.20 修复步战车与坦克炮管消失、无法开炮</h3><p>按玩家反馈（327576398672）「最近步战车和坦克都没有炮管，还没法发射炮弹」：修复坦克阵营配色取值错误——配色表是两套阵营色数组，却按阵营名字符串去取，取到空值后通用精细建模层报错中断，炮塔和炮管没建出来、开火逻辑也随之中断。已改为按蓝/红取对应阵营色，步战车与坦克的炮塔、炮管恢复显示，主炮可正常开炮。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.18 新增科幻战列舰「江南舰」</h3><p>按玩家投稿（327532389520 / 327532895296 / 327533340528）新增虚构科幻战列舰「江南舰」：332 米隐身折角舰体配流线能源舰桥、双倾散热桅、电光能量导光条、前后高密度垂发阵列与蓝光磁流体尾喷；前 3 后 2 共 5 座三联装电磁轨道主炮（15 门，2.3 秒装填、14.5 公里超远射程），26000 高耐久；配备 60 枚鹰击-18 反舰导弹、70 枚红旗-9B 防空导弹、15 枚鱼-7 鱼雷、8 座自动近防炮与多联装烟雾弹，出击战功 480，可在选船页直接选用。</p></article><article><time datetime="2026-12-20">2026-12-20</time><h3>0.8.17 触屏测距键贴近炮镜、无限战功上移</h3><p>触屏测距键移到炮镜键正上方；设置里的「无限战功」选项挪到设置面板最上方；选车界面继续支持关键词搜索车辆。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.16 手机界面适配</h3><p>手机横竖屏分别为左上作者栏和右上 Toy 按钮留出空间，调整菜单和状态面板。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.15 空中炮艇换装 40mm 机炮 / 60mm 榴弹炮 / 105mm 线控导弹，出击积分 500</h3><p>按玩家反馈调整空中炮艇（AC-130）：左侧舷炮改为 40mm 机炮（反步兵与直升机、打不穿坦克）、60mm 榴弹炮（反坦克）、105mm 线控导弹（打坦克与战斗机）；出击积分由 420 调整为 500。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.14 空中炮艇换装 40mm 机炮 / 60mm 榴弹炮 / 105mm 线控导弹，出击积分 500</h3><p>按玩家反馈调整空中炮艇（AC-130）：左侧舷炮改为 40mm 机炮（反步兵与直升机、打不穿坦克）、60mm 榴弹炮（反坦克）、105mm 线控导弹（打坦克与战斗机）；出击积分由 420 调整为 500。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.13 机场与甲板整机补给同步修满各部位耐久与副翼</h3><p>修复玩家反馈：在机场或航母甲板降落补给后，虽然提示整机修好、主耐久回满，但机身/左翼/右翼/尾翼/引擎各部位耐久与失效副翼没有恢复；现补给完成时一并回满全部部位耐久、复位副翼与襟翼。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.12 机翼擦地过重改为严重受损 · 外件损坏概率降低并 45 秒自动修复</h3><p>合并 0.8.9/0.8.10 改动并入 0.8.11 陆攻机版本：机翼擦地拖得太深或太久时，这一侧机翼会严重受损、升力尽失并持续向受损侧偏转冒烟，需要尽快返航修理；玩家载具被未击穿命中时外件损坏概率由 34% 降到 12%，炮管/履带 45 秒自动修好。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.11 新增双发中型陆攻机与特型火箭滑翔弹</h3><p>新增早期双发螺旋桨轰炸机型「双发中型陆攻机」（独立程序化 3D 建模：修长圆筒机身、透明机首、中置平直渐缩大翼展主翼、双星形发动机短舱与高耸垂尾），默认可选常规航空炸弹与航空鱼雷；专属新增特型挂载「火箭滑翔弹」（独立双垂尾滑翔弹 3D 模型，机腹分离后先滑翔 2.2 秒，随后火箭点火加速俯冲打击海面与地面目标）。按规则，携带「火箭滑翔弹」时本机仅限挂载此 1 枚特型弹，且在自定义编队/航母配机中只能单独携带本机、出战上限为 1 架。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.10 被机炮蹭到不再频繁永久坏炮管</h3><p>按玩家反馈（rpid 327512890304）「炮管总是坏」：未击穿的外件损伤以前对玩家载具也有 34% 概率把炮管或履带打坏，而且一坏就是整局（999 秒）只能手动修，敌方机炮连续扫几发就会一直坏。现在玩家载具被未击穿命中时外件损坏概率降到 12%，炮管/履带 45 秒后自动修好；按「维修」（X）仍可立刻修好。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.9 机翼擦地过重会损伤升力</h3><p>按玩家反馈（327509850672）：以前机翼擦地只是副翼失效、还能正常飞；现在右翼（或左翼）着地拖得深或持续时间长，这一侧机翼会严重受损——受损一侧升力尽失、飞机会持续向受损侧偏转并冒烟，需要尽快回机场或航母甲板修理，修好后恢复。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.8 任务目标黄字改为按钮展开/收起</h3><p>按动态评论反馈（327498446784）：黄色任务目标文字以前点一下文字（甚至点屏幕附近）就会触发折叠，容易误触；现在默认收成一行，只在右侧单独放「展开 / 收起」小按钮，点目标文字本身不再折叠，点按钮才展开全文、再点收起。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.7 宁海号木质水上侦察机（日本产/中国自研） · 准心区域标记 · 移除原两架自产战机</h3><p>按玩家建议（327497621584）：① 宁海号轻巡洋舰复用航母放飞舰载机机制，可放飞 2 架无武装、无起落架的木质双浮筒水上侦察机（按舰载指令放飞，Y 键接管/返回），分别为日本产「E6Y 木质水上侦察机」与中国自研「宁海-1 木质水上侦察机」，均采用独立木构帆布双浮筒建模；② 两架侦察机加入「海面识别为地面」起降逻辑，只能在海面安全降落、滑行整备与重新起飞，陆地（含机场跑道）无起落架不可安全降落；③ 新增准心区域标记功能：飞行时准心瞄准的区域会显示明显光圈标记（半径 220 米、持续 15 秒），被标记区域内友方单位攻击命中率大幅提高（散布缩减至 25%）；④ 移除了东方阵营另外两架自产早期战机「研驱-1 战斗机（yd1）」与「自造单翼战斗机（fz1）」。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.6 敌我国家单位自由选择 · 东亚阵营单位补全</h3><p>按玩家反馈（327496790000）：① 战前阵营设置拆分为「我方国家单位」与「敌方国家单位」，可自由组合不同国家阵营对阵（例如我方东亚打敌方美系），开战出兵按各自所选国家筛选，缺少对应年代/型号时自动保留原型号；② 轻型战斗机（零式）、零式（神风特攻挂载型）、巨型战列舰、O-I 超重型坦克、89式步兵战车、87式自行高炮、90式/10式主战坦克、F-2A 支援战斗机统一归入「东亚」阵营分组（东亚阵营共 23 款，覆盖早期/冷战/现代海陆空，涂装保持原样）。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.5 2026-12-19 0.8.5：修玩家反馈「米格-31 挂的是中国导弹、歼-50 被分到冷战前期」：米格-25/米格-31 的挂载按机型显示对应俄制型号（R-40T/R-40R、R-73/R-33），不再套用霹雳系列名称；歼-50 明确标为现代（五代隐身/未来栏），不再出现在冷战前期。</h3></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.4 航母舰载机自定义挂载</h3><p>按玩家建议（323600487553）给航母舰载机挂载自定义补齐闭环——航母载荷配置面板里，已选的每种舰载机下方新增「配挂载」入口与当前挂载摘要，点进去可像玩家座机一样逐项 ± 调整该机型的挂载方案（改动沿用原有存档自动保存），返回可直达航母配置；航母实际放出的 AI 舰载机在放飞时按这套自定义方案装填弹药（战略航弹仅由玩家座机携带，不自动挂到僚机上）。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.3 新增电磁炮战列舰 · 炮塔前侧装甲判定修正</h3><p>按玩家投稿（327456955152）新增「电磁炮战列舰」：17000 点耐久、四座三联装电磁轨道主炮共 12 门（2.4 秒装填、13.5 公里以上射程、蓝色加速线圈炮塔），相控阵雷达塔与四面雷达面板，两舷反舰导弹发射箱、后部 56 枚防空导弹垂发，6 座近防炮和两舷对空导弹组成反导拦截网，并配多联装烟雾弹发射器；舰体带隐身装甲带与舰尾直升机甲板，可驾驶、可部署。</p><p>按玩家反馈（323594940881）修正现代坦克炮塔装甲：耳轴硬甲与炮塔侧面前段脸颊一并按车体正面装甲结算，不再被当成薄弱区；只有炮塔侧后段才按薄侧面装甲计算。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.2 手机端左上信息卡缩小减淡</h3><p>手机横屏时左上角「信息:全」状态卡占屏大、深色底挡视野：现已压成紧凑双列卡片，标题/部件标签/飞行数据字号缩小，飞行数据与雷达并排，底色改为更透的深蓝半透明；电脑端样式与「信息:全/简/关」三档切换不变。</p></article><article><time datetime="2026-12-19">2026-12-19</time><h3>0.8.1 铁牛机枪分工与模型 · 原创配乐 · 轰炸 AI · APFSDS 整车毁伤 · 二战座舱表盘 · 冷热烟 · 标尺 6400 米 · 脱壳弹斜穿</h3><p>按玩家意见逐项落地：① 铁牛坦克车顶双联 7.9 毫米机枪改由玩家主控，车体前方球形枪座一挺交 AI 近身自卫，AI 与玩家两侧防御互不抢火；② 铁牛坦克模型再改：两座小炮塔缩小贴回车顶、枪口贴回车体不外露过长，车体与两侧履带外罩齐边一体，更贴近一战马克一型的菱形铆接感；③ 背景音乐换成新写的原创曲，去掉原来的锯齿波 / 方波铜管合成音色，改用三角波与正弦的弦乐、拨弦编排；④ 挂弹轰炸机 AI 专心轰炸地面 / 海面目标，不再中途转去抢制空，对空自卫交给后座自卫机枪炮塔；⑤ 二战舰船舰载机三查确认已是斯图卡（Ju 87）等二战机型建模，本次未改动机型；⑥ APFSDS 破片冲击可重创乃至直接摧毁整车：高剩余穿深命中叠加足够破片时可造成乘员全员阵亡、内部模块全毁，伤害按整车毁伤结算；⑦ 二战飞机第一人称座舱改用可动指针仪表（空速 / 高度 / 航向 / 油门 / 机体）+ 人工地平线 + 反射瞄准镜，对标《二战海陆空》座舱；⑧ 曳光弹烟迹开关与辅助锁定自动解算弹道开关维持既有；⑨ 烟雾弹分冷烟 / 热烟：带热成像 / 夜视的射手可穿透热烟遮蔽，冷烟在热成像里仍然可见；⑩ 自动装表与手动标尺上限由 2400 米提到 6400 米、步长 25 米，手机端滑块与拇指热区放大；补上缺旋翼规格直升机的兜底旋翼，避免旋翼偶发不显示；⑪ APDS / APFSDS 下坠更小、密位更细、斜穿更强，约 30° 侧面可击穿主战坦克。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.8.0 海空航标与联合指挥台</h3><p>机翼新增防撞灯、襟翼作动筒，舰艇配登舰梯和救生圈，装甲车增加牵引耳、尾灯与炮塔行装，步兵背负电台。战区增加屋顶天线、航道浮标和冷色轮廓光。更新作战面板与装填状态，倒计时结束前不再提前显示100%。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.6 新增辽宁舰（舷号 16）</h3><p>按玩家许愿（rpid 323556082801）新增 001 型辽宁舰，独立建模而不是山东舰改名：14° 舰首上翘滑跃甲板、两条舰首加一条舷侧共三条滑跃起飞线、甲板白色舷号「16」、右舷偏后的大型双层舰岛（四面相控阵 + 三个球形卫通罩 + 粗烟囱）、三座舷侧升降机与舷侧机库口，甲板停放歼-15 舰载机；玩法同滑跃航母，每 45 秒放飞歼-15，Y 键可接管。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.5 穿深衰减与侧面装甲量级 · 冷战争外弹照射 · 直升机吊舱观瞄 · 铁牛重做 · 水上迫降</h3><p>按玩家意见改七处：① 尾翼稳定脱壳穿甲弹的穿深衰减改成「每 1 公里约十几毫米」（16mm/km + 3mm/km² 二次项），不再按百分比一次掉一大截；击穿结算按「炮弹穿深 − 装甲厚度」给剩余穿深，命中提示直接写出剩余多少毫米。② 侧面装甲按真实钢板量级重排：豹 2A4 / 2A5 侧面 40 毫米，豹 2A8 前段 130 毫米、后段 40 毫米，苏制系列侧 80 毫米、美系同类 80 毫米量级；耳轴只让炮管轴线那一小块算厚甲，炮塔正面耳轴以外的颊部按薄装甲结算，不再整块炮塔都硬。③ 冷战红外格斗弹（冷战一代载机挂的近距离红外弹）必须持续把机头对着目标照射，偏离约 30° 超过半秒就脱靶；冷战后与现代机型的红外弹和主动雷达弹维持射后不管；反辐射弹出筒后自主扫描，4.5 公里内自己锁定敌方雷达、防空阵地或舰艇。④ 武装直升机新增吊舱观瞄：机鼻光电吊舱 6×/12×/20× 强倍率、开启默认热成像、靠近敌方坦克自动吸附锁定再打（滚轮切倍率，K / 瞄准镜键开关）。⑤ 热成像配色改为「车体、房屋、树木发白，地面与水面发黑」的高对比黑白热像。⑥ 原「信浓号」并入德系「齐柏林伯爵」：沿用德国舰名与涂装，不再挂日本舰名重复上架。⑦ 铁牛坦克按一战式外形重做：狭长铆接车体配全包覆履带，车体前方球形枪座一挺、左右两座小炮塔各一挺，共三挺 7.9 毫米机枪；另外飞机落水不再一碰就爆炸——姿态平稳触水判为水上迫降，机身入水减速，可弃机游出或漂在水面等救援，海面扩散圆环与白色弧线也加了名字提示（雷达扫描脉冲 / 反舰导弹弹道）。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.4 早期房步兵武器与拟真修正 · 早期涂装改原厂灰 · 轰炸机对地 · 「齐柏林伯爵」号航母 · 宁海号轻巡</h3><p>按玩家对早期房（二战房）的意见改六处：① 东方阵营三组步兵不再复用载具机枪挂件——步枪班全员手持 7.92 毫米栓动步枪（木托、拉机柄、弹仓）、狙击手加装 4 倍瞄准镜、爆破组手提集束手榴弹，开火口与射速都按手中武器走：步枪班约 2.4 发/秒、狙击手 0.85 发/秒且射程 900 米、爆破组只在 30 米内近身投掷（破甲 90），不再走车载机炮与反坦克导弹；② 步兵名称与文案改为「步枪班 / 爆破组 / 狙击手」，统一注明「东方阵营步兵」，不再直呼具体国家；③ 早期房东方坦克涂装由亮绿改原厂灰，早期引进的 FT 轻型坦克（37 毫米短管炮）归入东方可选；④ 轰炸机 AI 补上对地分支：带航弹的轰炸机按投弹高度算落点提前量，平飞对准地面集群与阵地投弹、炸完拉起重来，只有敌机贴到 1.4 公里内才转自卫空战；⑤ 早期舰队航母定名「齐柏林伯爵」号，舰载机按 50% 战斗机 / 50% 俯冲轰炸机轮流放飞；⑥ 海军补宁海号轻巡洋舰（三座 140 毫米单装主炮、轻装甲、六条鱼雷），早期自产战机收录研驱-1 与自造单翼战斗机各一款。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.3 一战独立模式 · 沙皇坦克方炮塔重做 · 喷火式口径订正 · 左上信息卡可收起</h3><p>① 一战从「年代分房里的一个选项」升级成独立模式「一战战场」：主菜单可直接进入，含陆战「无人区装甲突击」、空战「西线天空缠斗」、海战「无畏舰对轰」三张任务，进关自动锁死一战房，可选载具与敌方 AI 全部限定一战装备（A7V、马克 III、雷诺 FT-17、沙皇巨型轮式坦克、无畏号战列舰、双翼机）；同时修掉「选了一战房却一辆车都上不去」——原来房间代号取整失败，出击校验把每辆车都判成跨年代。② 沙皇巨型轮式坦克重做：顶部圆形机枪塔改成方形炮塔，四壁各一挺机枪十字环列；车体整理成方正铆接样式；两只大辐轮改挂车体两侧前方（原来是一整块薄轮盘从车体正中切过去），尾部补小滚轮；去掉横穿车体的细长轴状件，炮塔不再浮在车体上方三米。③ 喷火式战斗机口径订正：8 挺机枪按 12.7 毫米（.50）计——单发毁伤提高、射速略降、弹速更快、有效射程更远，机翼枪管加粗，展示名写清「12.7 毫米」。④ 左上信息卡新增「信息」按钮：完整 / 精简 / 隐藏三档，精简档收掉部位耐久栏并缩小雷达、底色更透，也可整块隐藏，开局默认仍是完整。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.2 机翼擦地副翼损伤 · 机炮穿深修正 · 早期房东方阵营扩充</h3><p>① 固定翼低空擦地改为可恢复损伤：机翼擦地伤到哪侧副翼，该侧滚转方向就失效（右翼擦地无法向右滚转、左翼擦地无法向左滚转），只要机体没被擦毁仍可继续飞行，回机场降落或到航母甲板补给修好后副翼复位，HUD 部件栏同步标出「左/右副翼失效」；② 所有步战车与机关炮载具的机炮 APFSDS 穿深统一按 110~120 毫米计，修正部分后期型号仍按 1.48 倍算到 136~181 的问题；③ 修复沙皇坦克模型引用错误导致选它出击时报错、无法部署的问题；④ 早期房（二战房）东方阵营补齐 3 组步兵（7.92 毫米步枪步兵班、集束手榴弹反坦克兵、狙击手）与 4 款载具（一号坦克、铁牛坦克、霍克 III 双翼战斗机、P-40 战鹰战斗机）；⑤ 喷火式战斗机改为 8 挺 7.7 毫米勃朗宁机枪（每侧机翼 4 挺），模型与挂载同步调整。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.1 拟真坦克起火 15 秒烧毁 · 发动机模块 · 随车灭火器</h3><p>按玩家反馈补齐坦克起火玩法：① 新增后置发动机模块（位于两片油箱之间），可被击伤、损坏后影响车速；② 油箱、发动机或散热器起火后统一进入 15 秒烧毁倒计时，15 秒内不扑灭会殉爆烧毁，敌方坦克同样适用；③ 玩家坦克随车配 2 具灭火器，发现起火时按 X 优先立即喷射扑灭并消耗 1 具，用完再退回原来的停车灭火；空投补给整备后补满。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.7.0 联合战备</h3><p>补强座舱框架、舰艇侧灯、履带裙甲与步兵装备；战区新增城镇屋顶和机场指示带，整修作战菜单、载具界面。坦克停车开炮的主炮补弹时间缩短12%。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.6.77 一战/二战分房 · 沙皇坦克重做 · 莱茵河畔巷战 · 航天基地拦截 · 多级分导火箭</h3><p>按玩家许愿落地五项：① 一战与二战载具拆分开房——选车页顶部新增「一战房」，A7V、马克 III、雷诺 FT-17、沙皇坦克与一战双翼机只进一战房，不再混进二战房；② 沙皇巨型轮式坦克按一战原型重做：前后两只 9 米级大辐轮托起铆接车体，顶部炮塔 4 挺机枪十字环列，下方大圆柱机枪塔再配 4 挺，左右侧舷各一门野战炮，车组含机械师（缺员修理变慢）与弹药搬运员（缺员装填变慢）；③ 新增「莱茵河畔巷战」地图：灰黑色调、密集损毁建筑与断掉的电车夹出窄巷，正中一座 100 米见方的公园树林，坦克战、拟真与联合作战均可选用；④ 新增「航天基地 · 拦截发射」任务：中心发射站竖立待发火箭，开局 200 秒点火倒计时，到站可停发；点火后 50 秒卫星入轨，期间可用炮、防空车、飞机拦截，火箭吃 3 发导弹击毁；⑤ 指挥官技能新增「多级分导火箭」：一级耗尽一二级分离、二级点火巡航、整流罩抛离，10 枚弹头分导（首枚飞 A、次枚飞 B、三枚飞 C，其余随机落点），高伤害高辐射，末级再入冲击波覆盖全图。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.6.76 补齐米格-25/米格-31 截击机 · 新增 E-50/E-100 坦克方案</h3><p>按玩家许愿补齐两款双发高空高速截击机：米格-25、米格-31，雷达制导中距弹拦击高速目标，极速与升限突出，低速盘旋偏笨重；同时加入两款未建成坦克方案：E-50 中型坦克（火力机动均衡，75 毫米长身管炮）、E-100 重型坦克（厚重倾斜钢甲与 128 毫米重炮，正面平推、机动迟缓）。另外螺旋桨活塞机引擎改为低沉轰鸣，喷气机涡扇声保持原样。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.6.75 新增 VP4 突击车七种改型</h3><p>按玩家投稿加入 VP4 突击车的七种改型，选车列表可直接选用：运兵型（车尾三排共 6 个乘员位，可载 6 个步兵班，按 X 让步兵下车成军）、重机枪型（车顶重机枪连射压制）、榴弹型（车尾三个固定发射管抛射压制）、迫击炮型（大仰角高抛弹道，可切高空炮兵视角看落点）、火箭炮型（车尾 4 联装火箭巢齐射 4 枚，导弹可被对方主动防御拦截）、救护型（42 米光环内友军步兵持续回复耐久，只回步兵不回载具）、侦察型（按 F 或「侦察雷达」按钮开关车载雷达，开启时 2.6 公里内敌方目标标示在小地图与头顶，关掉后淡出）。七种改型共用同一套车体与炮塔模型，只在车尾、车顶加挂不同装备。</p></article><article><time datetime="2026-12-18">2026-12-18</time><h3>0.6.74 89 式射界放宽 · 机翼擦地扣血</h3><p>按玩家反馈修两处：①「89 式反坦克炮射界太小」——89 式的水平射界由原来约 ±13° 放宽到约 ±24°，伴随车体瞄准更顺手；②「玩客机把机翼都插地里了还一点事没有」——固定翼低空侧倾飞行时新增左右翼尖触地检测，翼尖低于地面附近就按速度和下探深度持续扣机体耐久并提示「机翼擦地」，擦到耐久归零同样会坠毁，不再能拿机翼犁地无伤飞。</p></article><article><time datetime="2026-12-17">2026-12-17</time><h3>0.6.73 试车场舰船靶保持被动 · 机炮 APFSDS 穿深与 BMPT 弹种修正</h3><p>按玩家反馈修两处试车场与弹种问题：1）试车场没打开靶车反击时，各国舰艇靶不再自己开火，和坦克、战机靶一样保持停船被动；2）步战车 30 毫米机炮的 APFSDS 穿深改为按 110~120 毫米计算（04A 为 110、BMP-3 为 120），不再乘 1.48 变成 160 以上；BMPT 支援战车只保留 APDS 弹，不再出现 APFSDS 选项。</p></article><article><time datetime="2026-12-17">2026-12-17</time><h3>0.6.72 试车场新增「全部国家载具」同场陈列靶场</h3><p>按玩家反馈「靶车还是只有那么几辆，把所有国家的载具都放进一个试车场」：试车场顶部「靶车」按钮在 M1A2 后面新增「全部国家载具」档位——一键在同一个综合试车场里同场摆出各国主力坦克横排、战机低空编队与东侧海域舰艇编队，连同原有 200m/500m/1000m 固定与移动靶车、建筑靶标和空中靶机一起使用，不用再一辆一辆切单一靶车。原有单车型切换、重置靶车、回血补弹与反击开关全部保留。</p></article><article><time datetime="2026-12-17">2026-12-17</time><h3>0.6.71 指挥官可调 HUD 初始兵力 · 全地图地表细节纹理</h3><p>① 指挥官模式与指挥官自定义编成新增「我方初始兵力 / 敌方初始兵力」档位（50～5000，步进 50）：选图页、自定义编成页和局内「编队」面板都能直接调整顶部 HUD「兵力 我方 X : Y 赤狼军」里的开局票数，改完开局或局内立即生效并保存；只改兵力数值，不影响出战人数与地图布阵。② 所有地图的地表补了一层低对比度的程序化细节纹理（土粒、碎石斑点，四方连续平铺），步兵贴近地面行走时能看清地表纹理和移动参照，不再是一整片纯色。</p></article><article><time datetime="2026-12-17">2026-12-17</time><h3>0.6.70 APFSDS 弹托分离视觉 · 新增双层远程客机 · 豹 2A5 菱形炮塔</h3><p>① APFSDS 尾翼稳定脱壳穿甲弹改为独立细杆弹体，出膛后三片弹托向外飞散脱落；机炮配独立短弹体模型，整体比炮管细；伤害、穿深与命中判定与之前一致。② 新增「双层远程客机」：全通双层宽体机身、上下两排客舱舷窗、四发翼吊涡扇与后掠主翼，纯客机模式与飞行模拟均可选用。③ 豹 2A5 炮塔改为菱形（箭头楔形）造型，显示名称与玩法数值不变。</p></article><article><time datetime="2026-12-17">2026-12-17</time><h3>0.6.69 指挥官模式加入核电站厂区 · 自定义编成可调我方兵力 · 核电站关放宽 · 空投队伍可接管</h3><p>① 指挥官模式与指挥官自定义编成都新增「核电站」厂区地图：厂区封闭、没有海域，不刷海军、指挥官也不能部署舰船（相关舰船选项不出现）。② 自定义编成在敌方人数档位之外，对称补上我方初始兵力档位（1～12 档），双方按档位缩放开局出战数量，默认档位与之前一致。③ 放宽核电站关：厂区守军密度下调，本关步兵移动提速，停堆交互距离加大，正常推进也能完成紧急停堆。④ 修复指挥官空投队伍因目标解析报错没落地、落地后接管不了的问题：投下的步兵班与战车登记进可接管列表，选中后（或按切换键）即可接手操控。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.68 坦克巡航可开关 · 指挥官自定义编成可选地图 · 核电站倒计时与辐射节奏调整</h3><p>① 设置里新增「坦克自动巡航（三档定速）」开关，默认开启；关闭后坦克回到旧版操作（档位不再锁速、松手即减速、不自动保持巡航）。② 指挥官「自定义编成」新增作战地图选择：开局前可在「海陆空联合作战 / 极地峡湾 / 海岛要塞 / 西奈沙漠 / 雪原峡谷 / 山麓之邦」六张地图中自选，再分别勾选双方出兵白名单。③ 按玩家反馈调整「核电站 · 紧急停堆」：紧急停堆倒计时由 100 秒延长到 300 秒；超时反应堆爆炸不再直接判负，改为先给 20 秒预警，随后辐射扩散全图持续掉血，致死时间按兵种区分——重坦约 50 秒、轻坦（步战/突击车/防空车等）约 30 秒、飞机约 70 秒、战舰约 100 秒，步兵约 25 秒。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.67 载具模型复核 · 修复武装突击直升机进机报错</h3><p>对全部在册载具与装备模型做了一轮复核：修正一款武装突击直升机的建模引用错挂到喷气机注册表、导致选中进机即报错的问题；其余模型外观、玩法数值、碰撞体、命中判定与武器挂点均未改动。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.66 收紧主战坦克弱点判定：二战老炮与机炮不再穿正面耳轴/座圈</h3><p>按玩家反馈（323346688705）：主战坦克正面弱点区以前只要求穿深 ≥ 45，导致二战老炮与机炮也能随机摸穿炮塔正面/耳轴。现在车长观察窗弱点要求穿深 ≥ max(400, 正面甲×0.55)，车体炮塔三角区/炮塔座圈弱点要求穿深 ≥ max(360, 正面甲×0.55)，侧面下车体弱点不再把甲压到 95、最低按 175 计且穿深 ≥ 150，现代主战坦克正面弱点只有现代高穿深弹药能打穿。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.65 普通模式飞机补齐航空 HUD</h3><p>普通战役、空战、联合作战里开固定翼或直升机时，补齐与飞行模拟同款的航空 HUD：中央人工地平线与俯仰刻度梯、机头基准与引导框，左侧空速(km/h)，右侧离地高度与升降率，顶部 HDG 航向读数。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.64 海陆空模型精细化</h3><p>精细建模升级：履带车辆增加分段护板、挡泥板与尾灯，战机细化翼面与弧形座舱框，水面舰艇补充舷窗、护栏、系缆桩和救生筏，步兵增加背带、护具和分层背包。可在设置中关闭精细建模。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.63 坦克三档自动巡航 · 炮管晃动随档位 · 烟幕改 Z 键</h3><p>① 坦克新增三档行驶和自动巡航：Q/E 降档/升档（触屏新增「降档」「升档」按钮），一档低速、二档中速、三档极速，松开油门自动保持当前档位车速，按 S 倒车或制动即退出巡航。② 行进时炮管晃动按档位分级，一档最稳、二档适中、三档极速晃动较大。③ HUD 速度旁显示档位与「定速巡航」状态；坦克烟幕改为 Z 键，E 键用于升档。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.62 新增核电站地图 · 279工程粗炮管 · 四款坦克炮塔座圈补缝</h3><p>① 新增地图「核电站」：两队从厂区外侧的东西两端出生，中央是反应堆厂房、冷却塔与汽轮机房；选步兵出击，从厂房南门进去摸到最里面北侧的紧急停堆机，100 秒内停堆成功即胜，超时不停堆反应堆炸开、全图最高辐射持续掉血（重坦约 50 秒见底）；② 按玩家反馈修 279 工程炮管看不见：给它专用粗炮管、隔热套与炮口制退器，大口径炮弹的飞行弹体也按口径放大；③ 修 96 式、SU-85、11 式、15 式「头包悬空」：11 式与 15 式炮塔座圈原先差约 0.3 米才接上炮塔底、指挥塔埋在炮塔顶板下，现补足座圈高度并把指挥塔抬到顶面上，96 式与 SU-85 的座圈一并加高嵌实。</p></article><article><time datetime="2026-12-16">2026-12-16</time><h3>0.6.61 指挥官核弹可重复使用 · 指挥官模式自选地图</h3><p>指挥官模式的「毁灭1号」「毁灭2号」不再每局只能用一次，冷却结束后可再次呼叫；开启「免冷却」后核弹也立即解除冷却。选指挥官模式时先弹出六张地图可选：海陆空联合作战（经典海岸）、极地峡湾、海岛要塞、西奈沙漠、雪原峡谷、山麓之邦，按所选地图布阵与据点作战，海军部署会自动选择附近海域出生。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.60 女武神与T-4轰炸机 · 纯客机模式 · 螺旋桨与履带转动</h3><p>① 新增两款超音速轰炸机并独立建模：女武神轰炸机（细长针鼻机身、鸭翼加巨型三角翼、双垂尾、六发尾喷）和T-4轰炸机（细长无尾机身、两座大三角翼、四发成对翼下吊舱），飞行、投弹与电脑操控复用现有轰炸机逻辑；② 修掉96式、SU-85、11式、15式轻四款坦克炮塔顶盖悬空：逐车补上跨接车体与炮塔的座圈，并去掉按天线尖高点锚定的悬空观瞄包，几何尺寸未改；③ 螺旋桨飞机桨叶改为按转速旋转（单发机与多发轰炸机短舱逐个挂桨组），坦克履带纹理与轮式车辆车轮随行驶转动；二战飞机第一人称改用指针仪表加环形照门座舱，不再套现代屏幕与衍射面板；④ 新增纯客机模式：只能选客机与运输机，从跑道滑跑起飞、穿越航线导航圈巡航、返场精准着陆，全程没有战斗机。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.59 APFSDS 跳弹角订正 · 89式反坦克炮有限射界</h3><p>① 按玩家提问订正穿甲判定：APFSDS 尾翼稳定脱壳穿甲弹的跳弹角阈值统一按 81° 计算，不再随被打目标的年代降到 71°；破甲、高爆、老式穿甲等其它弹种的年代阈值维持不变，穿深与入射角计算口径也未改动；② 89式自行反坦克炮按实车固定战斗室还原：主炮水平方向只能左右摆动约 ±12°，炮管转到射界边缘后需要转动车体来对准目标；SU-85、SU-152、犀牛等其它无炮塔坦歼维持既有有限射界，本次没有新建模型资产。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.58 普通战役也有空速与高度读数</h3><p>按玩家提问「飞行模拟以外的模式都没有空速带和高度带」：除了飞行模拟那套完整航电 HUD，普通战役、空战、联合作战里只要你在开固定翼或直升机，左上角会多一个空速框（km/h）、右上角多一个高度框（离地米数 + 上升▲/下降▼箭头），手机窄屏自动缩小不挡触屏按钮。坦克、舰船这些地面/水面载具不显示。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.57 飞行模拟模式 · 米格-17 与火神轰炸机</h3><p>① 新增独立「飞行模拟」模式：含晴空起降、复杂气象（侧风与浓雾）、夜航仪表与特技飞行 4 项挑战，支持跑道静止滑跑起飞、起落架收放（G）、襟翼（F）、配平与侧风修正、3D 发光导航圈、PAPI 进近坡度灯与精准降落评分，配专业航空电子 HUD（人工地平线、空速/高度/VSI 垂直速度带、航向与引导框）；可自选「波音 747 民航客机（天穹民航型）」或全部固定翼军用战机；② 补齐许愿机型「米格-17 弗雷斯科」（机头圆进气道与分流板、45° 后掠翼每侧 3 道翼刀、气泡座舱与 37mm+23mm 重炮）与「英国火神 B.2 战略轰炸机」（无尾复合大三角翼、翼根内埋式双进气道、高耸单垂尾与 4 发并列喷口，配蓝钢导弹与重型航弹），均支持充电专属鎏金涂装。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.56 自定义战局照所选阵容生成</h3><p>按玩家反馈「自定义战局敌方选的全是苏俄载具，实际生成的却是约克和 M60 这种美系载具」修复：自定义战局里点名摆放的型号现在原样生成，不再被之前在别的模式页残留的阵营预设或年代分房随机改写（此前选车、开局和增援补员三处都可能把所选型号换掉）；打掉的单位增援也从所选名单里同系补员，名单里没有陆战车就不补陆战车。其他模式的阵营预设与年代分房行为不变。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.55 毁灭1号不再误伤我方</h3><p>按玩家反馈：指挥官模式放毁灭1号时自己人也跟着被清空。现在起爆的火光段与尘云段都只结算敌方单位，我方部队与自己的座车完全免疫，A/B 两点照旧全部失守、尘云扩散不变，起爆提示也写明我方不受伤害；单机、联机、AI 指挥同口径。</p></article><article><time datetime="2026-12-14">2026-12-14</time><h3>0.6.54 飞艇三档、苍环使徒与毁灭2号</h3><p>① 新增三种悬停飞艇（普通 220 战功 / 重型 340 战功血厚载弹多 / 齐柏林 300 战功速度快、海拔高）：椭圆气囊加吊舱、尾翼与两侧螺旋桨，悬停投弹，电脑也会开；② 新增幻想特殊单位「苍环使徒」（350 战功）：悬停环形发生器，每 18 秒释放圆形冲击环（预警圈先亮 1.6 秒，半径 180 米），环内步兵与轻单位被冲散，坦克、舰船吃重创；③ 指挥官技能新增「毁灭2号」（700 资源、每局一次）：6 秒后全图冲击波一次，之后 90 秒弱辐射持续（比毁灭1号弱很多）；④ 毁灭1号起爆改成蘑菇云升起动画：烟柱上升、伞盖扩散、地面冲击环与尘环，伤害数值不变；画面全程不震屏。</p></article><article><time datetime="2026-12-15">2026-12-15</time><h3>0.6.55 毁灭1号不再误伤我方</h3><p>按玩家反馈：指挥官模式放毁灭1号时自己人也跟着被清空。现在起爆的火光段与尘云段都只结算敌方单位，我方部队与自己的座车完全免疫，A/B 两点照旧全部失守、尘云扩散不变，起爆提示也写明我方不受伤害；单机、联机、AI 指挥同口径。</p></article><article><time datetime="2026-12-14">2026-12-14</time><h3>0.6.54 新增双联装自行火炮 · 联机防空炮对地修复</h3><p>① 新增一辆双联装自行火炮：履带底盘配旋转炮塔和两根并排长炮管，装填较快、高爆覆盖大，可在选车和指挥支援里选，电脑也会开；② 修复联机时自己开防空车、机炮打地面步兵没有伤害的问题：客人的防空炮开火现在会报给房主结算，防空车机炮能正常打地面目标。</p></article><article><time datetime="2026-12-14">2026-12-14</time><h3>0.6.52 重型战斗轰炸机改型</h3><p>按玩家反馈：原宽体客机壳的「天穹」载机改成战斗机造型——尖机头雷达罩、气泡座舱盖、大后掠主翼与前缘边条、双向倾斜垂尾、翼下进气道，重型空投与巡航弹齐射能力不变，座机键位与存档兼容。</p></article><article><time datetime="2026-12-14">2026-12-14</time><h3>0.6.51 AI 队友不再抢打大和号</h3><p>按玩家反馈：AI 队友总抢先集火大和号，玩家想自己击沉一次都难。现在 AI 选目标会给巨型战列舰加 2.4 倍距离权重，优先打驱逐舰、巡洋舰这些中小编队舰艇，大和号留给玩家自己收；防空与对空逻辑不变。</p></article><article><time datetime="2026-12-14">2026-12-14</time><h3>0.6.50 浅河整队过河 · 巨舰手动防空预瞄环</h3><p>① 浅河过河优化：AI 载具的避水深度按车辆实际涉水能力对齐，大中型可涉过浅河，轻型/小型只在深水边绕行，避免坦克卡在浅河边、整队过不了河；② 巨舰手动高射炮补上提前量预瞄环，与自行高炮瞄准线风格一致。</p></article><article><time datetime="2026-12-13">2026-12-13</time><h3>0.6.49 剧情模式新增「冲击富尔达」整章</h3><p>剧情模式新增冷战后期整章战役「冲击富尔达」：三面环山、仅南面有缺口的丘陵盆地，东北向东南两条低海拔狭窄谷道，山上分布大片树林与灌木丛可作埋伏；支持北约（东南·法兰克福方向进攻/山林埋伏）与华约（东北方向进攻）阵营二选一，限定冷战后期坦克与步兵参战。</p></article><article><time datetime="2026-12-13">2026-12-13</time><h3>0.6.48 补全全部历史更新日志</h3><p>补全全部历史更新日志（共 186 条），后续版本同步完整记录。</p></article><article><time datetime="2026-12-13">2026-12-13</time><h3>0.6.47 炮镜去黑环 · 测距刻度改竖列</h3><p>1) 坦克炮镜和车长镜默认档（3 倍）里左右两个大黑环修掉：上版只在第二档以上才隐藏车内手轮，默认档正好漏在外，手轮环面被放大成两个黑圈，现第一人称开镜全程隐藏车内构；2) 镜内 400~2000 米测距刻度由横排挤成一团改竖列：准星左侧一条竖脊，刻度自上而下竖排、当前装表距离居中对齐，手机和电脑一致。</p></article><article><time datetime="2026-12-13">2026-12-13</time><h3>0.6.46 按键卡死看门狗</h3><p>按玩家反馈「画面能动、也能死亡，但按键按不了」加固一处：主循环新增兜底检查——触屏自定义布局编辑器界面已经不在、内部标记却还留着时自动关掉编辑器；面板露在画面上但种类已空时一并关掉并解除暂停。这类不一致状态没有任何正常来路，过去一旦卡住只能重进，现在会自动恢复按键。</p></article><article><time datetime="2026-12-13">2026-12-13</time><h3>0.6.45 选车卡补画武器 · 球形闪电补双联炮管</h3><p>1) 选车界面的坦克俯视图原来只画车体矩形和装甲数字、没有炮塔也没有炮管或导弹，整栏看上去像武器全没了，现按车型补上：主炮画中央炮管、防空车画双管、导弹车画两侧发射筒、带导弹的步战车在侧面加发射筒，装甲数字与弹药架红点不变；2) 「球状闪电自行防空炮」实车缺失的双联 30mm 炮管补建成模（此前只继承到防盾、炮管从没挂上）；全 234 辆陆战车逐车复测炮管/导弹几何，其余车型的炮管与导弹均在位。</p></article><article><time datetime="2026-12-13">2026-12-13</time><h3>0.6.44 古斯塔夫履带巨炮 · 反坦克壕 · 德军可选 · 衣阿华布局纠错</h3><p>1) 新增「古斯塔夫 800mm 履带巨炮」（280 战功，早期/二战房可选）：双履带重型底盘不用铁道也能开到阵地前部署，巨炮长管、装填慢（14.5 秒一发）、单发毁伤大、射程远；真人驾驶为精细拼装模型（履带轮组、发动机舱散热栅、分段炮管与炮口制退器、装填吊车），电脑操控的同型车走同轮廓简化模型；2) 地图新增两条反坦克壕：坦克掉进去会被沟沿卡住横向出不来，只能沿沟低速开到端头出去，或让队友坦克（T-34 之类）从侧面顶推出来，沟沿有警示桩标示；3) 二战装甲会战新增明确的「德军（欧系）」筛选：点它只列德军坦克出击（三号/四号、虎式/虎王、犀牛、突击虎、半履带、球形闪电防空炮、古斯塔夫履带巨炮等），敌方仍按二战房原池分配；4) 衣阿华级按实舰布局纠错：上层建筑整体后移 12 米、2 号塔后移 10 米、1 号塔后移 4 米，舰桥与炮塔位置不再挤在船头，三塔齐射不变；5) 陆战栏武器建模消失反馈已按真实选车路径逐车型复测（预览与实战炮管/导弹计数正常），未复现。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.43 手游专用夜视仪键 · 开镜不再多一个黑圈</h3><p>1) 手机端新增专用「夜视仪」按键（在炮镜左侧武器键区常驻显眼位置，第三人称也能看到）：点一下自动切第一人称并在白光、热成像、夜视仪之间循环，黑夜模式照样穿透夜雾看清远处目标，不用再先找第一人称、再去底部功能条里翻小按钮；带热成像/夜视仪的车和现代步兵班都可用，桌面端不变；2) 坦克打开炮镜或车长镜放大时自动收起车内仪表与手轮，准星旁不再多一个放大的黑圈。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.42 平面内构按载具实时渲染 · 炮塔跟转 · 内衬入图与回放</h3><p>1) 拟真模式左上角平面内构图按当前载具实时渲染：车体长宽、履带或轮式、炮塔或固定战斗室都按所选车画，炮塔与炮管随炮塔转动同步旋转；2) 车组成员放大并移到对应战位（驾驶员在车体前部、炮手/车长/装填手在炮塔内随炮塔同转）；3) 防崩落内衬层画进平面内构图与3D命中回放，按本发破片扣耐久，耐久耗尽后内衬消失，目标耐久耗尽后回放里的整车模型也散架隐去。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.41 战车镜头跟随鼠标移动 · 桌面端免长按转动视角</h3><p>1) 电脑端坦克/战车鼠标瞄准默认改为「锁视角转镜头」：移动鼠标直接带动战车镜头与炮塔转动，不再停在原地；喜欢「指哪瞄哪（右键拖视角）」的玩家仍可在设置中切换；2) 修复未锁定指针环境下必须长按鼠标才能挪动视角的问题：桌面端在画面内移动鼠标即可直接转动镜头与炮塔。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.40 命中回放按真实命中点 · 击穿破片按剩余穿深 · 两款穿甲榴弹订正</h3><p>1) 3D 命中回放按实际命中位置播报：从侧面打车尾/发动机舱，回放就从侧面那一点打进去，带入射角与破片数，不再固定从正面中央进去；2) 击穿后效差异化：剩余穿深越少破片越多，弹头越重破片越多，破片多时一发可能打伤内部乘员与模块；3) 279 工程、T-58 的脱壳穿甲弹订正为穿甲榴弹（穿深减半，击穿后在车内引爆）。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.39 沙皇尾部连贯护板 · 炮镜隐藏舰桥 · 炮镜信息开关 · 步兵减伤</h3><p>1) 沙皇坦克尾部改成与车身连贯的护板与排气，去掉悬空尾梁和尾轮支架；2) 舰船进入炮镜时隐藏本舰上层建筑，避免高耸舰桥挡住视线；3) 设置面板新增「炮镜信息」开关，可按开关显隐倍率 / 测距 / 标尺；4) 导弹与破片对步兵的伤害系数、压制范围各调低一档，步兵低姿态推进额外减伤。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.38 清场增援冷却 · 选车列表搜索框 · 火箭炮气流声</h3><p>1) 联合作战里大范围航弹清场后，对面部队在一段冷却时间内不再立刻补齐整批，给我方推进留出窗口；2) 选车 / 选单位面板新增搜索框，任务限定的载具列表也能按名称或型号关键词过滤；3) 卡秋莎火箭炮齐射音效改回原本的气流扫频声。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.36 黑夜观瞄 · 车内结构细化 · 衣阿华三座炮塔同转放慢</h3><p>1) 黑夜模式：设置里开黑夜后环境压暗、夜雾变浓，远处目标基本看不见；第一人称按 N（或点热成像/夜视钮）启用观瞄仪的载具与现代步兵穿透夜雾看清目标，白光切回立即恢复夜雾，昼夜切换不重置战局，联机以房主设置为准同步；2) 车内结构细化：主战坦克与轮式突击车第一人称新增驾驶仪表/方向盘、操纵杆、炮手手轮、炮闩与侧壁弹架，部件带中文标签；3) 衣阿华级三座主炮塔全部跟随瞄准方位转动（原来只有第一座会动、另两座画死在船体上），转速由约 46°/s 放慢到约 5°/s 贴合战列舰量级，齐射逻辑不变。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.34 武器栏全弹种 · 队友侦察机 · 两款车模型加细节</h3><p>1) 武器栏改全：战机把空对空、空对地两组弹种和机炮都列出来，当前发射的是哪件带三角标；海军主炮也进同一张武器表，不再只显示一行主炮；2) AI 队友在现代编队里会出一架侦察机，并主动发动广域扫描标定敌方单位；3) 11式轮式突击车和 CM-11 勇虎主战坦克模型升级：炮管加粗并加隔热套与抽气装置，补侧面附加装甲、炮塔附件和轮毂细节，从后面看炮管不再细到看不见。</p></article><article><time datetime="2026-12-12">2026-12-12</time><h3>0.6.31 直-21 遥控机炮 · PT-91 主战坦克 · 沙皇坦克修复与履带滚动</h3><p>1) 直-21 的 30 毫米机炮改为机鼻下方球形遥控武器站，随视角瞄准、座位上直接操控开火，不占乘员位，图鉴里已注明；2) 选车新增 PT-91 主战坦克：低矮炮塔、附加装甲块与车顶武器站，现代主战档位，火力、装甲、机动居同代中上，弹药页可看穿深与弹速；3) 修复沙皇坦克车头铁杆与尾部白色大鼓（前轮部件错位生成），前大轮与尾轮改为按车速转动；4) 全部履带载具的履带面随行驶滚动起来，停车不动。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.30 战机低空掠过不再误判撞地</h3><p>按玩家「飞机低空飞过地面单位也被判撞机」：战机撞击地面单位的垂直判定从 30 米收紧到 10 米，离地 20 米掠过坦克、步兵不再算撞机；撞舰船的 40 米判定保持不变，真正贴地撞上去仍然会坠毁。坦克、步兵、舰船的其它判定没有改动。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.29 JPz 45 歼击车 · 二战空战 · 轰炸机投弹镜与自卫炮位 · 坦克与航母出发挂载补全</h3><p>选车新增 JPz 45 炮式歼击车（无炮塔低矮车体、车体转向瞄准；可选 320 穿破甲弹与穿甲弹两种弹种进弹药页，炮镜与车长镜倍率见图鉴）；空战新增「二战空战」模式（每方 16 架、8 个战区按公斤当量显示剩余需求、主机场防空炮、前线机场降落补给，开局可选西侧或东侧出战，敌方按同用途机型匹配）；大型与部分中型轰炸机新增投弹镜（最高 12 倍）与手动自卫机枪炮位（超出射界不开火并提示）；坦克出发配置页新增附加装甲与车顶机枪搭配、航母配置页新增防空弹装载量分配，每项数值影响在页面写明。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.27 装甲编队拉开间距 · 不再挤成一排</h3><p>按玩家「我方坦克组成马奇诺防线、对面却是散兵线，一大堆钢铁洪流挤在一起很怪」：同批生成的坦克、步战车与自行火炮改成按环形槽位均匀落位，间距随数量自动拉开，敌我增援都按同样的散开方式进场，不再同格重叠或排成一条直线。单辆载具的出生点判断保持原样，联机与存档不受影响。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.26 新增 KC-135 四发加油机 · 软管补给看得见</h3><p>选车新增 KC-135 四发加油机：纯补给定位，没有机炮也没有进攻挂载。飞近友军飞机 340 米内会放下软管锥套对接，持续给友军补弹、轻修机体并散热（本作没有单独油料系统），机尾另有加油臂部件；电脑加油机也会挂到友军旁边伴飞补给，战功呼叫加油机时 KC-135 也会轮到。选机页能看到它的极速、补给半径和补给速率。联机时补给由房主结算，软管放下状态会同步到各端。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.25 2S4 增程火箭弹 · 钢针过穿老车一发即毁 · 试车场自选靶车</h3><p>1) 按玩家「给 2S4 郁金香增加一个增程火箭弹」：240 毫米迫击炮多一型火箭增程弹，弹底火箭助推让它飞得更平、初速更高，爆炸半径和单发威力都高于普通榴弹，切弹种就能选到，信息栏显示余量；2) 按玩家「现代钢针打二战车一发死不了」：新增年代过穿判定，冷战与现代的长杆钢针打早两代的老式均质钢装甲，穿深明显压过首上装甲时一发贯穿全车，不再需要补第二发；3) 按玩家「试车场加一个自定义靶车，可以自己挑车辆来试射」：试车场顶部快捷条新增「靶车」按钮，按一下在 M1A2、T-90M、T-80BVM、挑战者2、KF51、279工程、虎式、M4A3、M60、ZTL-11 之间切换 500 米中距离靶车，切完立刻重生成靶场，任务栏同步显示当前靶车车型。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.24 载具信息栏汇总行 · 弹种余量一目了然</h3><p>按玩家「子弹看不见了、辅助瞄准也没了、空军弹药不显示」：信息栏一收起，武器和弹种余量就全被藏起来。这次在信息栏顶部加了一行汇总——主武器名字加当前/备弹，机炮与副弹种按「名称×余量」排出来，战机挂的导弹、火箭、炸弹也各自带余量，收起或展开信息栏都能看到。经典信息栏模式下不重复显示，避免叠字。辅助瞄准没被改动，如果还是没手感可以在设置里确认「辅助瞄准」开关是否被关掉。</p></article><article><time datetime="2026-12-11">2026-12-11</time><h3>0.6.23 新增可选载具 · 弱点与跳弹细化 · 回放窗口可调 · 选车看弹道数据</h3><p>1) 选车新增武直-19、石茶隼武装直升机、IT-1导弹坦克、XF-87战斗机、He-280喷气机（另有T-58、279工程、Strv 103可直接选用）；2) 坦克弱点细化：观瞄窗、炮塔顶部与下车体弱点按命中高度和穿深门槛判定，击穿后优先伤对应乘员；3) 跳弹按年代角度判定（现代约80度、早期约71度），炮管与履带受损有可见破损状态并影响性能；4) 3D命中回放窗口可在设置里开关并调大小，回放里能看乘员组状态；5) 选车卡片与弹药配置页可看各弹种弹速、穿深与跳弹角。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.22 命中判定反馈 · 经典信息栏 · 后置迫击炮造型 · 步兵刷新 · 阵营预设 · 分机型引擎音</h3>
+<p>1) 命中反馈只显示「击穿 / 未击穿」判定，不再弹出剩余耐久数字，伤害仍按穿深判定；2) 设置新增「经典信息栏」开关，开启后右侧面板常驻显示车辆受损部位与战机弹种，坦克弹种栏上移一档；3) 后置重型自行迫击炮取消封闭炮塔，改为开放式战斗室挂接一门朝后的重型迫击炮管；4) 早期房与冷战房按年代步兵配置正常刷新步兵班；5) 作战设置新增「阵营预设」，敌我双方统一使用所选阵营分组的型号；6) 战机引擎音按机型区分：喷气机、螺旋桨机、俯冲轰炸机与旋翼各有不同的合成引擎音色。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.21 命中判定反馈 · 经典信息栏 · 后置迫击炮造型 · 步兵刷新 · 阵营预设 · 分机型引擎音</h3>
+<p>1) 命中反馈只显示「击穿 / 未击穿」判定，不再弹出剩余耐久数字，伤害仍按穿深判定；2) 设置新增「经典信息栏」开关，开启后右侧面板常驻显示车辆受损部位与战机弹种，坦克弹种栏上移一档；3) 后置重型自行迫击炮取消封闭炮塔，改为开放式战斗室挂接一门朝后的重型迫击炮管；4) 早期房与冷战房按年代步兵配置正常刷新步兵班；5) 作战设置新增「阵营预设」，敌我双方统一使用所选阵营分组的型号；6) 战机引擎音按机型区分：喷气机、螺旋桨机、俯冲轰炸机与旋翼各有不同的合成引擎音色。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.20 一键新手简易操控</h3>
+<p>按玩家「现在虽然更真实，但是没有以前灵活好玩了」：设置里新增「新手简易操控（一键）」，点一下就把战机调成好上手的一档——转向降到「稳一点」、机翼自动放平不回弹、低空轻拉辅助打开、油门改固定按键防误触。想回到硬核手感，把对应几项改回去即可，其余手感不变。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.19 加油机直接召到头顶 · 新增轰油-6 / DC-10 · 后座机枪削弱</h3>
+<p>按玩家「能不能直接让加油机在召唤的时候，直接出现在机体上方直接靠近，另外除了运-20 还可以用轰六搞，再加个 DC10 的加油机」：呼叫加油机后直接出现在你机体正上方 120 米、机头朝你，出来就贴上来伴飞；加油机新增轰油-6 与 DC-10 两种，三种机型每次召唤轮流来，机库里也能直接选。另按玩家「二战飞机后座机枪手太无敌了」：后座机枪射程收到 85%、射速乘 0.55、单发伤害减半、命中率下调，咬尾突防不再一梭子被打下来。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.18 射击辅助让位 · 坦克弹道校准</h3>
+<p>按玩家「坦克开炮打不准，射击辅助老是抢控制权」：① 射击辅助只在玩家停手时轻轻带向附近目标，玩家一给方向立刻让位，带最短让位时间与牵引强度上限，设置里可整体关闭；② 主炮出膛方位全程对齐准星、收小随机散布，按距离补偿弹道下坠与移动提前量，静止与行驶目标都能命中，命中判定与既有火炮保持一致。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.17 直升机专用升 / 降键</h3>
+<p>按玩家「直升机的高度能不能专门操作？」：直升机新增「升高 / 降低」两个独立按键（电脑 PageUp / PageDown，手机右侧键区两颗按钮），按住时高度直接由按键控制、不再靠准星上下压，松手回到原来的准星俯仰操作，油门与前飞速度不变。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.16 战机部件血量 HUD 在所有模式显示</h3>
+<p>按玩家「能不能在飞机坦克上出一个每个部分的血量剩余，在其他模式里」：战机的机身、左右机翼、尾翼、引擎剩余血量在标准血条模式下也直接显示（原来只有开「部位命中」模式才看得到），挨打后哪块受损、剩多少一目了然。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.15 任务目标与武器信息黄字默认折叠，点一下展开</h3>
+<p>按玩家「太挡视野了，建议改成折叠式」「屏幕上显示的那一大堆黄字」：战斗中的任务目标提示与右下角武器信息面板默认只保留一行（超出部分省略），点一下展开全文与弹种/备弹说明，再点一次收起，视野不再被大段文字挡住。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.14 手机支援键收进「更多」 · 真人对决胜利分数可调</h3>
+<p>① 按玩家「手机上支援有些用不到，已经在屏幕外面了」：精简模式下战功支援、炮击、加油机、遥控导弹等支援键统一折进「更多」，展开时按钮自动缩一圈，键区按安全区留边，横屏矮屏也能全部点到；② 按玩家「真人对决的胜利分数可以手动调一下」：玩家对战大厅新增胜利分数 10 / 20 / 30 / 50 分可选，建房与快速匹配都按所选分数结算，房间设置随房同步；③ 同版本另修复赤狼军狼式主战坦克 / 鬣狗步兵战车 / 刺猬防空车 / 蝎式反坦克导弹车 / 豺式突击炮 5 款载具高精模型外挂部件悬空与重复叠加的问题。</p></article><article><time datetime="2026-12-10">2026-12-10</time><h3>0.6.13 新增 VT4B 主战坦克 · 遥控导弹与弹道跟踪归属绑定</h3>
+<p>① 新增「VT4B 主战坦克」：配备独立 3D 建模（加宽楔形复合装甲炮塔、FY-5 重型爆反、四面相控阵主动防御雷达与双联拦截筒、12.7 毫米无人遥控武器站与 125 毫米滑膛炮），支持出战与战功部署；② 修复切换寄生小战机或换乘载具后仍可接管/跟踪此前载具遥控导弹或炸弹弹道的问题，遥控导弹与弹道跟踪严格绑定发射载具本人。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.12 水上飞机补双主浮筒 · 俯冲与火箭炮呼啸重做 · 过载黑视柔化 · 遥控导弹改斜向滑翔并大幅提高伤害</h3>
+<p>① 按玩家「卡琳娜两侧应该有大浮桶」：水上飞机翼下补上一对大号主浮筒（尖头、筒身、尾锥、底龙骨与前后支柱、横撑），原来只有翼尖两个小浮筒；② 按玩家「俯冲声就是呼吸声、火箭炮呼啸不够吓人」：俯冲机改用音高一路爬升的警报哨，火箭炮齐射改用点火后拖长的尖啸；③ 按玩家「飞机上下飞时周围有黑杠」：过载黑视改成中心透明、向外渐深的柔和渐变，速度项封顶，爬升与缓俯冲不再压黑边，只有持续大角度俯冲才提示；④ 按玩家「遥控导弹是竖着飞的、伤害低得离谱」：遥控天降导弹改为从远处斜向滑翔接近（约 25 度）并放慢飞行，命中按弹道战斗部顶攻超压结算、直接命中再补全额伤害；⑤ 修复释放寄生小战机时出生高度不对、空降单位阵营固定的问题。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.11 坦克弹种栏支持折叠，手机上默认只占一格</h3>
+<p>按玩家「弹药显示很糟糕、也很挡视角，应该改成折叠式」：手机端弹种栏默认折叠，只留当前弹种与「展开」按钮，点「展开」看全部弹种与补给箱，再点一次收起；桌面端默认保持展开。选择会记住，下一局仍按上次的状态显示。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.10 早期战列舰新增手动防空炮与防空炮加强 · 修复手机触控断触</h3>
+<p>① 无畏号、南卡罗来纳号等早期战列舰增加自动防空炮数量并配备可切换的手动防空副炮，可随时切出亲自对空扫射拦截来袭战机；② 手机端摇杆与视角改用原生多点触摸 ID 独立跟踪，避免快滑或多指操作时发生断触。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.9 联机大厅新增合作/玩家对战分栏，一键直达蓝红对抗</h3>
+<p>联机大厅顶部新增「合作闯关（真人为队友）」与「玩家对战（蓝红对抗）」分栏切换：支持空战、坦克战、海战、联合四种玩家对战模式，可自由选择全年代/早期/冷战/现代分房与「只打真人」或「人不够电脑补」，并支持一键快速匹配与私人密码房。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.8 装甲跳弹与耐久条优化、空地范围毁伤增强、99A/99B 外观修正与换车修复</h3>
+<p>① 修复小口径火力穿透重甲正面的判定：小口径未击穿重型装甲时直接跳弹 0 毁伤且不磨损外甲，非拟真模式新增同屏耐久条显示（上限 12 个防遮挡）；② 修正战机大角度俯冲姿态翻转与直升机偏航对齐，提升航弹与火箭巢范围破甲威力，有效摧毁地面装甲目标；③ 修复拟真模式 99A / 99B 主战坦克外部多余悬空部件问题；④ 支持拟真模式按 U /「换车」切换载具并同步刷新 HUD 按键。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.7 新增 11 款载具、狂飙重弹与战术重弹、空中加油机、自定义双方编成与遥控天降导弹、全面模型与联机大修</h3>
+<p>① 新增 11 款独立 3D 载具：T-55AM-1、美洲虎主战坦克、沙皇坦克、古斯塔夫 800mm 铁道巨炮、F-22N（可变后掠翼）、运油-20 空中加油机（边打边加油）、安-124「鲁斯兰」、波音 747 改型、CL-1201 超级空中航母（一次投放 10 架护航战机）、福特号航母（CVN-78）、朱姆沃尔特级隐身驱逐舰（DDG-1000）；② 强-5 挂载狂飙-1 号、强-6 挂载狂飙-2 号（马兰花开空投重弹），重型机全系装配战术重弹；③ 战功新增「呼叫空中加油机（120 战功）」与「末敏遥控天降导弹（180 战功，第一视角亲自操控俯冲）」，自定义战斗升级为自由放置双方载具阵容后选车开打；④ 修复 99B 炮塔/裙板缺面错位、T-80U 车头异常模型及 50 余辆冷战/外系载具首上与炮塔前斜甲翘起模型问题，优化联机延迟与防空平衡。</p></article><article><time datetime="2026-12-09">2026-12-09</time><h3>0.6.6 战况记录折叠显示、火箭炮弹道弧线与俯冲呼啸音效</h3><p>① 战况淘汰记录改为折叠显示：默认只保留最近 3 条，点「展开」可查看全部历史，不再满屏遮挡视野；② 火箭炮火箭弹增加可见的下坠弹道弧线，开火时配气流呼啸声；③ 俯冲机进入俯冲阶段时播放气流呼啸音效。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.6.5 新增「零式（特攻挂载型）」战机与红狼方定位/导弹修正</h3><p>① 二战系新增独立 3D 建模「零式（特攻挂载型）」战机，挂载 500 公斤穿甲航弹并支持高速俯冲撞击舰船引爆；② 红狼方单位补齐专属导弹与武器命名、下调攻击机高空/过载参数使其符合低空定位，收紧红狼方 APS 为仅主战坦克保留 1 发并优化近炸残血补刀。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.6.4 夜战亮度与光柱优化、反坦克导弹命中判定修正、防空车火箭弹弹药修复</h3><p>① 黑夜模式去掉刺眼的探照灯体积光锥光柱，只保留照亮近处的前照灯光；整体压暗夜战环境光与月光、加密夜雾，只保留近处可见且光线过渡自然；② 反坦克导弹聚能战斗部判定优化：正面大倾角装甲不再额外折算穿深，对带防崩落内衬的重型载具穿透优于小口径化学弹，格栅装甲不再额外削减导弹伤害，正面车体/炮塔命中可有效生效；③ 修复 LAV-AD 防空车独立火箭弹按钮开局弹药未初始化、一点就显示打光的问题。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.6.3 PC 鼠标视角与坦克「指哪瞄哪」、键位与触屏布局精简</h3><p>① 修复端游鼠标视角与点敌人标志异常：未锁指针时不再随鼠标悬停乱转飞机/视角，进入指针锁定时过滤首帧跳变，点击敌方红标可直接锁定目标不再乱转；② 坦克 PC 端默认改为「指哪瞄哪」：自由光标对准地面或敌方标志即可转炮塔瞄准开炮，右键拖动转动视角、短按切弹种（设置内也可切回旧版锁视角）；③ 精简键位显示：PC 底部精简为核心常用键位，按 Tab/F1 或点击提示条可弹出完整快捷键速查；手机端默认将次要功能键收进「更多」折叠按钮（设置内可切完整展开）。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.6.2 LAV-AD 防空车独立火箭弹按钮</h3><p>LAV-AD 防空车「弹种」按钮改为直接发射防空导弹，并新增独立火箭弹发射按钮（14 枚）。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.6.1 战术地图选点修正与载具装甲分区判定</h3><p>① 导弹发射车在战术地图上的点选按旋转后的真实画面坐标重新换算，落点跟手；去掉连点两下直接发射，选好位置后要点「确认发射」；② 载具受击按弹药口径与装甲分区分别判定，小口径连发火力正面打在重型装备车体上基本只能擦伤，反坦克导弹与大威力穿甲弹照旧有效。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.5.100 战术地图选点修正与载具装甲分区判定</h3><p>① 按玩家反馈修战术地图选点：手机竖拿、画面自动转横屏时，点哪里落点都偏到别的位置，现在按旋转后的真实画面坐标重新换算，落点跟手；同时去掉「连点两下直接发射」，选好位置后要点「确认发射」，不再误触打出去。② 按玩家反馈调整载具受击判定：原先不管口径大小都按同一套穿深比对，小口径连发武器连扫一阵也能把主战坦克磨穿；现在按弹药口径与装甲分区分别判定，小口径连发火力正面打在重型装备车体上基本只能擦伤，侧后与顶部仍是薄弱区，大口径穿甲弹与反坦克导弹照旧有效，轻甲载具被小口径打仍有明显损伤。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.5.99 「演示模式」统一改名为「无敌模式」</h3><p>设置里的「演示模式」统一改名为「无敌模式」，基础无敌继续永久免费开放。</p></article><article><time datetime="2026-12-08">2026-12-08</time><h3>0.5.98 新增苏式螺旋桨战斗机「拉-5」与「拉-6」</h3><p>按玩家建议新增两款苏式拉沃契金星形气冷活塞战斗机，并归入俄系装备与二战螺旋桨房：① 拉-5（La-5）：粗壮圆筒星形气冷机头、机背进气道、梯形半埋座舱与灰绿迷彩涂装，配机鼻双门 20mm 施瓦克同步航炮及 FAB-100 航弹 / RS-82 火箭弹；② 拉-6（La-6）：低阻流线星形整流罩配全视野气泡水滴座舱与冷灰高空涂装，极速、滚转与爬升全面增强，配机鼻三门 20mm B-20 同步航炮与 6 枚 RS-82 火箭弹。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.97 空军火箭弹接入辅助锁定、Me 262 归入外军装备与初代喷气房</h3><p>① 按玩家「空军火箭弹的辅助锁定是不是没做完」：开火前用绿色锁定框咬住敌机并开启自动解算弹道时，火箭弹会按目标速度算出提前量直接朝解算点打出去，不再只能照准星方向硬打；没有锁定目标时仍按准星方向发射。② 按玩家「Me262 国籍错了」：Me 262 补上外军装备标记与所属国别，图鉴不再按本方装备显示，分房也从螺旋桨房改回初代喷气房，与米格-15、F-86 同场。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.96 陆地反坦克导弹被坡挡住时不再硬追锁定</h3><p>按玩家反馈「陆地导弹别强制锁定，有时候有个坡它拐不过去」：激光/视线制导的地面导弹以前会一直追着锁定的目标，中间隔着一道山脊就一头扎进土里；现在每帧检查导弹到目标之间的地形，被挡住就自动改回准星手动引导，玩家自己把弹道拉过坡顶就能接着打。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.95 新旧三套操控方案全部保留、局内与设置一键自由切换</h3><p>针对手机端飞机操控新旧手感分歧，将历代三套操控方案全部保留并彻底理顺，玩家可随时在「暂停菜单」顶部或「设置」最上方一键切换，且本地永久记忆：① <b>经典准星（旧版默认）</b>：右半屏拖动挪准星，左摇杆上下控油门、左右控横滚，恢复老玩家最熟悉的手感；② <b>经典摇杆（旧版复古）</b>：右半屏按住弹出虚拟飞行摇杆持续转向、松手自动改平，左摇杆专控油门；③ <b>新版分控（左杆拉升+油门键）</b>：左摇杆直接拉升与左右转向，右半屏微调准星，油门由右侧固定加/减速键步进控制防误触。同时修复 0.5.91 旧版开关下左摇杆仍叠加转向/拉升导致操控打架、以及左摇杆文字标注未随模式同步的问题；设置下方仍保留左摇杆、右半屏与油门方式三项独立微调。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.94 陆地反坦克导弹被坡挡住时不再硬追锁定</h3><p>按玩家反馈「陆地导弹别强制锁定，有时候有个坡它拐不过去」：激光/视线制导的地面导弹以前会一直追着锁定的目标，中间隔着一道山脊就一头扎进土里；现在每帧检查导弹到目标之间的地形，被挡住就自动改回准星手动引导，玩家自己把弹道拉过坡顶就能接着打。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.93 陆地反坦克导弹被坡挡住时不再硬追锁定</h3><p>按玩家反馈「陆地导弹别强制锁定，有时候有个坡它拐不过去」：激光/视线制导的地面导弹以前会一直追着锁定的目标，中间隔着一道山脊就一头扎进土里；现在每帧检查导弹到目标之间的地形，被挡住就自动改回准星手动引导，玩家自己把弹道拉过坡顶就能接着打。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.92 新增「试车场」自由练习模式、7 款中/西系轮式与履带步战车及特殊苏联「飞毛腿导弹」</h3><p>按玩家反馈完成 2 项重磅更新：① 新增「试车场」练习模式（主菜单与「开始作战」均可一键直达）：独立开阔军事试验场地形，配备 900 米测速直道加速带、缓坡/陡坡/波浪搓板三段起伏坡道、200m / 500m / 1000m / 1500m 醒目标距牌，布置轻/中/重型固定与移动装甲靶车、建筑靶标及空中靶机；全载具免费自由入场试驾，场内顶部提供「换车 / 切弹种 / 重置靶车 / 回血补弹 / 靶车反击开关」快捷控制条，命中靶标实时显示部位、击穿状态、伤害与距离反馈；② 实装 7 款玩家许愿轮式/履带步战车与苏联特殊导弹车（全套独立 3D 模型与贴地轮毂/履带）：中系重型步战车 VN-17（30mm 机炮 + 红箭导弹）、超重型步战车 VN-20（VT-4 重甲底盘 + 100mm/30mm 并列双炮 + 导弹）、重型装甲步战车 VN-50（高防护 + 高穿深 30mm 机炮 + 导弹）；美/西系轮式车 LAV-25（8×8 侦察步战车，25mm 链炮）、LAV-AD 独立 8×8 防空车模型（25mm 五管加特林 + 四联毒刺防空导弹）、LAV-300（6×6 轮式 90mm 突击炮）、LAV-AT（8×8 锤头双联陶式反坦克导弹车）；特殊苏联「飞毛腿导弹（9K72 / MAZ-543 8×8 发射车）」需 250 战功，部署与地图选点攻击同东风-11，配专用「飞毛腿导弹」弹种与起竖发射视觉效果，射程 8 公里，对建筑伤害 3200、对载具伤害 2800。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.91 手机空战旧版操控回归、步兵开镜与远距离弹道修正</h3><p>按玩家反馈做四处改动：① 设置新增「旧版操控（左摇杆控油门）」开关，一键切回旧版手感（左摇杆控速、右摇杆转向）；「加力 / 减速」固定按钮不再允许在自定义布局里被隐藏，手机端不会再找不到油门键；② 步兵第一人称开镜新增 2.2 倍视野、十字准线与镜筒暗角，开镜后瞄准与索敌都更清楚；③ 修复载具远距离射击弹道整体偏向一侧的问题：按炮口到准星的方位角修正水平指向，仰角与重力下坠保持原样；④ 剧情模式标注为架空年代与虚构战场。</p></article><article><time datetime="2026-12-07">2026-12-07</time><h3>0.5.90 新增黑夜模式与探照灯、手机端操控大改、二战防空高炮、机炮 HE/AP 切换、26 款经典与现代新载具及性能优化</h3><p>按玩家反馈完成 12 项重点更新与修复：① 全战场（含内河战与海陆空）新增「黑夜」模式（设置内随时切换）：深蓝夜空、月光繁星、舰船/载具探照灯与醒目夜战火光/曳光弹；② 手机端体验全面重构：触屏空战左摇杆直控拉升与转向、优化右下角开火防误触间距、东风导弹升级为垂直起竖高抛再俯冲弹道、紧凑不遮挡右下角的坦克弹药条（「收起弹药」仅收起弹药栏不再收走底部界面）、新增右上角一键切换敌人红标（默认精简防糊屏）与「固定按键」油门模式（防左手误触）；③ 性能优化：限制渲染像素比上限、粒子特效按画质封顶、远距 AI 单位更新节流；④ 修复指挥官模式端游鼠标指针隐藏问题、修复拟真模式下炮弹仍按十字准星补偿的问题（严格按炮管仰角、初速与重力抛物线下坠）、修正无人机在科技树中错归到一战/二战战机的问题；⑤ 二战战舰近防炮改为二战高射防空炮（降低射速、提高单发伤害、配合高炮黑烟爆裂效果），机炮（含 A-10 等）支持 HE 高爆弹与 AP 穿甲弹自由切换（B 键 / 触屏按钮）并在 HUD 显示；⑥ 补齐 26 款玩家许愿经典与现代载具/部队（M24、谢尔曼巨无霸、M3/Sd.Kfz.251 半履带车、M16、LVT-4、LAV-AD、AAVP-7A1、279 工程、三号、虎式 I、球状闪电、乌拉尔与 HEMTT 补给卡车、远洋综合补给舰、BMD-4M、90 式、10 式、隐身黑鹰、伊尔-76、F-2A、Su-34 与三角洲/海豹/阿尔法/VDV 特战步兵），补给车船自带范围回血补弹光环，运输/空投载具支持部署对应特战步兵；并进一步优化战机俯仰/滚转手感。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.89 新增「全频道阻塞干扰」剧情模式、修复 04A 拟真刻度与 A-10 溅射 Bug、优化 HQ-29 垂发弹道与二战分房过滤</h3><p>按玩家反馈完成 5 项重点更新与修复：① 全新「剧情模式 → 全频道阻塞干扰」三阶段原创战役上线：坚守青石镇等待干扰发射车充能，启动全频段阻塞干扰后双方雷达雪花瘫痪、制导导弹失锁偏航，在零制导电磁风暴中凭直瞄火炮与钢铁洪流反推鹰嘴高地摧毁敌方指挥中枢；② 修复 04A/BMP-3 等双炮步战车在拟真模式下错误走自动抬炮导致绿准心无下坠提示、切弹种炮镜刻度不变及 100mm 炮弹道失准的问题，并补齐 APFSDS/APDS 拟真重力对齐；③ 修复 A-10 机炮落地溅射因坐标向量复写导致全图敌方步兵瞬间团灭的严重 Bug；④ 优化 HQ-29 等重型垂直冷发射防空车弹道，升级为垂直冷弹射出筒 → 空中主引擎点火 → 燃气舵转向高抛中段 → 末段俯冲拦截；⑤ 彻底堵死二战分房漏入直升机与战列舰/航母自带海战导弹（及战功现代导弹打击/铁穹/电子战支援）的问题。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.88 精细模型浮空与碰撞修复、APFSDS/APDS/ATGM 弹种体系、车长镜/热成像/超控、飞豹 JH-7、3/9点机动与内构毁伤大升级</h3><p>按玩家反馈落实 5 大项升级与修复：① 修复精细建模下护裙/储物篮/观瞄镜/烟幕管与防空发射筒浮空问题，修正 L3/CC 超轻型坦克接地与防穿模，并为 P.1000 巨鼠/WZ-1919 等超重型巨兽补齐精准车体 OBB 碰撞箱；② 新增标准 APFSDS（尾翼稳定脱壳穿甲弹）、APDS（脱壳穿甲弹）、炮射 ATGM 与机炮 APFSDS/编程空爆弹，冷战中后期与现代坦克全面改配现代弹种，不再携带老式铁托 AP；③ 冷战中后期与现代坦克新增 3×～24× 车长周视镜（B 键）、高清热成像/微光夜视切换（N 键）与车长超控炮手开火（C 键/触屏按钮）；现代战机新增 3/9 点侧向正交高机动甩脱来袭导弹判定；④ 区分鹰击-12（超音速反舰）与鹰击-21（空射高超音速弹道导弹，对海对地通用），新增中国「飞豹 JH-7」独立 3D 建模战机，新增炸弹/火箭弹 CCIP 落点提前量、激光反坦克导弹自动追踪与设置项「辅助锁定自动解算弹道」；⑤ 完善坦克内构与弱点（前置传动轴、尾部双散热器吸片、方向机环圈、俄/美系正面弱点、火控受损失效与俄/中系 20 秒手动装填）、区分内衬对化学弹与 APFSDS 的吸能效果、新增未击穿累计外甲磨损/外件损毁机制，并优化步兵第三人称居中瞄准视角与战机操控顺滑度。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.87 跟拍界面精简、战功键归位与回放残留清理</h3><p>按玩家反馈做三处界面优化：① 长按 U 或点「跟踪弹道」进入弹道跟随视角后，自动隐藏开火/武器按钮簇、坦克弹种栏、准星与按键提示，只保留跟踪按钮和右上菜单，跟拍弹体飞行时不再被操作键遮挡；② 「战功」支援菜单从底部一长排功能键条挪到右侧武器键区附近，底部键条更短；③ 击毁回放环绕镜头期间强制退出炮镜/座舱覆盖层，避免回放结束后残留炮镜 UI。退出对应视角后按键与界面自动恢复。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.86 航弹与空地导弹威力上调、导弹回补与轨发修正、炮镜倍率刻度优化、炮艇锁航向</h3><p>按玩家反馈调整：① 收窄机炮弹散布，落地溅射范围下调并按陆地/水域隔离，落地溅射不再波及水面舰船，水面溅射不再波及地面目标；② 航空投掷弹与空地导弹威力、穿深与引信起爆范围上调；③ 车载反坦克/防空导弹增加车内弹药架被动回补；非垂直发射的防空/反坦克弹按轨发沿瞄准线出架，不再一律垂直升起，反坦克弹出架先抬小角度避免拍地；④ 炮镜新增 16× 档位，默认密位刻度改为精简；⑤ 一台重型慢速载具极速下调到现实低速；防空车配套便携防空弹按实装标注；空中炮艇炮手视角锁定航向平直飞行；火箭弹纳入弹道跟随视角；现代坦克穿甲弹标注 APFSDS。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.85 全系机炮散布收紧 &amp; 回归老玩家近期大更新速览</h3><p>按玩家反馈落实 2 项优化：① 全面核对并收紧战机/直升机机炮、步战车/防空车机关炮（修复原固定大散布未读取载具配置的问题）、坦克同轴机枪/机关炮、轰炸机炮塔与舰船近防/齐射散布（核心机炮收窄约 40%～50%，拟真与普通模式均生效），点射与短连射落点更紧凑跟手；② 主菜单「更新日志」按钮新增「近期大更新速览」醒目提示，并在更新日志顶部与「玩法说明」开头补充回归导读卡片，一眼看懂拟真纯内构、年代分房、海陆空联合作战、3D 命中回放与自由挂载等核心新玩法。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.84 3D 命中回放按实车建模渲染、拟真弹道对齐、战机挂载精准生效与大角度机动隐藏鼠标</h3><p>按玩家反馈落实 3 项升级与修复：① 3D 命中回放不再千篇一律复用通用坦克轮廓，改按实际命中的载具真实 3D 建模（主战坦克/轻坦/步战车/无炮塔坦歼/自行火炮/防空车/装甲车/水面舰艇/战机/直升机）实时线框投影，并还原命中瞬间炮塔朝向与对应内构模块布局；同时修复坦克主炮出膛未沿炮管真实仰角导致拟真标尺与绿准星落点偏差的问题；② 修复战机自由挂载只选重型炸弹时仍被自动塞入默认导弹的问题，出战严格按玩家所选挂载生效并同步外挂显示；③ 彻底修复 PC 端大角度机动时系统鼠标指针出现在外围的问题，对局操控态隐藏全屏及外围 HUD 光标，按 Esc/P/Alt 或打开菜单/暂停时自动恢复系统指针。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.83 拟真联合作战、99A炮镜循环、退主界面清残留、减速修复与自行火炮手感优化</h3><p>按玩家反馈落实 5 项升级与修复：① 修复从拟真模式/炮镜退回主菜单时底部残留座舱仪表框的问题，收拢座舱双屏避免与右下角按键重叠，并优化友军坦克索敌跳过建筑遮挡直接锁定视野内远距敌军；② 修复 99A 等坦克炮镜倍率卡在 8×/12× 来回跳的 Bug（顺次 3→5→8→12→3 循环且退出归位 3×），补全年代分房文案并点击即刻生效；③ 拟真模式新增 3 张海陆空联合作战地图（经典海岸/极地峡湾/海岛要塞）；④ 撤掉对局冗余「上坦克/上战机」按钮（保留「换车」），并修复战机/直升机按住「减速」键失效问题；⑤ 优化全部自行火炮俯仰角限位、俯仰速度与开炮后坐抖动。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.82 标尺补偿按弹种重力对齐、无炮塔载具射界生效</h3><p>按玩家反馈修两处：① 拟真与手调标尺下的抬炮补偿改按该弹种实际重力倍率计算，重炮炮弹不再出现「标尺调了仍打低、还要往上拉很多」的偏差；② 坦歼、突击炮这类只有炮管有限射界的载具，准星转到侧后方不再照准星方向开火，改按炮管实际指向射击并提示，射界不再只是动画。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.81 导弹车弹道按准星落点收敛</h3><p>修复玩家驾驶导弹车开火时导弹从炮口左侧飞出的问题：之前发射方向直接沿用镜头朝向，镜头在车体后方与准星落点存在视差，导弹看起来偏左；现在按「发射架位置 → 准星落点」计算方向，近中远距离都对准准星。</p></article><article><time datetime="2026-12-06">2026-12-06</time><h3>0.5.80 早期房禁舰船导弹、舰载直升机坠机返母舰与弹道导弹高爆超压修复</h3><p>① 彻底收口早期年代分房过滤：禁止早期房内舰船与阵地携带或发射任何导弹，补齐同期坦克与螺旋桨战机池并替换现代航母、直升机与步兵，敌我不再混入现代装备；② 加固两栖攻击舰与母舰放飞直升机坠毁后的返航逻辑，只要母舰存活即切回母舰继续操控、不判玩家阵亡；③ 修复东风-11 等重型弹道导弹命中坦克仍可能提示「未击穿 / 装甲抵挡」的问题，重型高爆战斗部直接触发超压毁伤并修正命中回放文案。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.79 年代分房、重型弹头命中判定、舰载机返航与导弹车弹道修正</h3><p>① 按年代与房间配置过滤出战载具，二战房只安排同期陆战车辆、战机与舰船，不再混入其他年代的导弹舰、现代坦克与战机；② 重型远程弹头命中重型装甲单位时按大威力破甲与超压结算，不再被偏低穿深误判为未击穿；③ 从母舰起飞的直升机与舰载机被击落后返回母舰，不直接计入剩余载具损失；④ 修复导弹车、火箭炮出膛方向滞后炮塔朝向、落点偏向一侧的问题，出膛方向跟随准星。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.78 补齐 25 辆坦克完整 3D 建模部件</h3><p>全面排查全部陆战载具 3D 模型，补齐 ZTZ-96/96A/96B、ZTZ-88/88A/88B、ZTZ-62、ZTZ-59/59D1、WZ1001、ZTL-191、M48 系列、M8 AGS、HSTV-L、XM975、M983、T95、SU-152、SU-85、ZSU-57-2、BMD-1/2/3 等 25 辆坦克/战车此前缺失的贴地履带、带轮毂负重轮、主动轮/诱导轮、8×8 轮式底盘、首下装甲、发动机散热格栅、炮盾、尾舱储物篮、车长塔与高射机枪等 3D 部件，同时消除东方系底盘悬空问题。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.77 坦克炮镜校准、穿深远距衰减、界面按钮收起与移动端科技树拖动修复</h3><p>按玩家反馈落实 8 项修复与体验升级：① 修复坦克开镜自动上抬问题（切入炮镜瞬间按第三人称已瞄准点校准视线，炮管视角改为沿准星前视不再正反馈上抬）；② 新增炮弹穿深随距离衰减机制（动能穿甲弹/机炮距离越远衰减越高，未击穿提示远距衰减；破甲弹/高爆弹不受距离影响）；③ 右上角新增「收起 / 展开」按钮，一键折叠底部功能键条与操作提示，减少挡视野；④ 设置里「同轴机枪左键协同」默认改为关闭（仅空格/触屏机枪键手动开火），想开可在设置随时切回；⑤ 校准炮镜密位标尺与拟真落点预测，刻度线按炮弹初速、重力与倍率实时投影，装表后对应刻度与中心十字重合，标尺旁新增一键「0m」归零按钮；⑥ 修复手机竖屏自动转横屏下战机科技树横向拖动不了的问题（支持旋转舞台双向触摸滑动与惯性）；⑦ 修复主界面星级总数多算「自定义战局」导致 111/114 颗星的问题，现与 9 个作战模式满星 111 颗一致；⑧ 加固联机大厅（修复高面板偏移露灰、把「开房间」置顶、补齐连接超时提示与联机客人切图同步）。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.76 固定翼座舱转弯视角跟随修正</h3><p>固定翼飞机座舱视角转弯时，镜头不再全量跟随机身横滚，只保留轻度坡度倾斜，地平线不再甩到接近侧倾，转弯与回正更平稳自然。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.75 对局界面减负、多挂机炮与导弹归属修复</h3><p>按玩家反馈落实 6 项：① 电脑键鼠对局内隐藏系统鼠标指针，打开面板、暂停或触屏时自动恢复；② 选机科技树支持鼠标滚轮横滑和按住拖动翻页；③ 坦克弹种切换栏移到右下角并缩小，副炮与同轴机枪合并为一个按钮，对局 HUD 撤掉自毁入口；④ 修复多挂机炮只从第一个挂点开火的问题，机炮与机枪弹补上稀疏尾烟；⑤ 修复玩家导弹击落目标却记成 AI 击毁的归属问题，命中者丢失时回退到最后命中的玩家；⑥ 设置新增「炮弹下坠（拟真弹道）」开关，关闭后炮弹按平直弹道飞行、炮管不再按标尺抬升。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.74 新增新泽西号战列舰、修 T-80BVM 闪退与阵亡视角、步战车导弹锁定开关</h3><p>按玩家许愿与反馈落实 4 项更新：① 新增「新泽西号战列舰（BB-62 黑龙）」，修长飞剪舰首、柚木甲板、两舷 62 舷号与三座三联装 406 毫米重炮 9 发齐射，配 32 枚战斧/鱼叉反舰弹与 4 座密集阵近防炮；② 修复 T-80BVM 选车进入闪退问题（车尾油桶建模参数错位导致内存暴涨）；③ 修复阵亡后视角被固定在复活点的问题，阵亡后可在阵亡位置自由拖动环绕观战，复活时平滑切回新载具视角；④ 设置面板新增「步战车导弹发射模式」开关，支持在「手动准星引导（SACLOS）」与「锁定主动发射（发射后不管）」间切换并本地记住。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.73 战场障碍物、弹药自定义与补给箱、飞机年代科技树与弹道跟随视角</h3><p>按玩家长建议落实 9 项更新：① 地面战场新增可破坏障碍物（砖墙、沙袋、木棚、路障、护栏），穿甲弹击碎后继续穿透飞行，破甲与高爆弹命中提前引爆；② 地面载具支持自定义携带弹种与配比并持久化保存；③ 地面载具新增随身弹药补给箱（按 H 或 HUD 按钮放置，靠近持续补弹）；④ 选机界面升级为按年代从左到右横向展开的科技树，点击机型直达专属挂载配置界面；⑤ 修正多款地面与空中载具外观比例与部件细节；⑥ 发射导弹或投弹后长按 U 键或按钮可切换跟踪弹道相机；⑦ 坦克弹种切换栏移至屏幕正下方居中排布，避免被命中回放遮挡，并修复多款地面载具导弹备弹数显示。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.72 战场障碍物、弹药自定义与补给箱、飞机年代科技树与弹道跟随视角</h3><p>按玩家长建议落实 9 项更新：① 地面战场新增可破坏障碍物（砖墙、沙袋、木棚、路障、护栏），穿甲弹击碎后继续穿透飞行，破甲与高爆弹命中提前引爆；② 地面载具支持自定义携带弹种与配比并持久化保存；③ 地面载具新增随身弹药补给箱（按 H 或 HUD 按钮放置，靠近持续补弹）；④ 选机界面升级为按年代从左到右横向展开的科技树，点击机型直达专属挂载配置界面；⑤ 修正多款地面与空中载具外观比例与部件细节；⑥ 发射导弹或投弹后长按 U 键或按钮可切换跟踪弹道相机；⑦ 坦克弹种切换栏移至屏幕正下方居中排布，避免被命中回放遮挡，并修复多款地面载具导弹备弹数显示。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.71 测距自动装表与旧存档挂载修复</h3><p>按玩家反馈修两处：① 04A、05 式载具重新接入现代火控测距，按测距键显示距离并自动装表；② 旧存档复活后缺失的机载挂载按机型默认配置补齐，玩家明确取消的仍然保持取消。</p></article><article><time datetime="2026-12-05">2026-12-05</time><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.70 04A 测距自动装表、机载挂载修复</h3><p>按玩家反馈修两处：① 04A 步兵战车和 05 式两栖战车的主炮重新接入现代火控测距，按测距键显示距离并自动装表，不再只能手动调标尺；② 修复武直-10 等机型复活后机载挂载显示为空：旧版存档的自定义挂载没有记录后来新增的挂载项，复活时整份配置被覆盖，现在未记录过的挂载项按机型默认配置补齐，玩家明确取消的仍然保持取消。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.69 新增德系「旋风式高炮」与空降反坦车「鼬鼠 1A2」</h3><p>按玩家许愿新增两款德系经典陆战载具：① 二战德系「旋风式高炮（Flakpanzer IV Wirbelwind）」：四号坦克底盘搭配标志性九边形开放式装甲炮塔与四联装 20mm Flak 38 高射机关炮（双上双下 4 根炮管齐射与后坐伸缩动画、360° 旋转、86° 高仰角对空弹幕），兼具强力防空拦截与对轻甲/步兵平射杀伤，拟真模式无稳定器，接入二战年代分房与全部模式；② 冷战后期/现代德系「鼬鼠 1A2 反坦克导弹车（Wiesel 1A2 TOW）」：超紧凑低矮楔形履带车身、极小受弹面积、四角空降吊环与烟雾弹发射器，顶置可俯仰旋转 BGM-71 TOW-2 反坦克导弹发射架（1250mm 破甲穿深可打穿重型主战坦克，开火后准星实时引导）+ 辅助机枪，支持 C-130 / 运-8 / 运-20 / 运-20B 运输机空投伞降。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.68 拟真坦克稳定器、二战高装药穿甲弹全内构毁伤、娱乐模式「世界之战」</h3><p>按玩家建议新增三项核心机制与玩法：① 拟真模式新增坦克稳定器区分——二战坦克（美系 M4 谢尔曼系列特例为单向垂直稳定器）与冷战前期坦克均为无稳定器，开炮后坐、急停或行驶在崎岖山地时炮管与炮镜瞄准线会出现明显阻尼摇晃，现代及冷战后期主战坦克双稳保持稳定，HUD 与炮镜实时标示稳定器状态；② 二战坦克穿甲弹配置真实装药克数（英系实心穿甲弹等为 0g，其余按口径配置，85/88/90/105/122/152mm 等重炮 >200g），装药超过 200g 的穿甲弹击穿装甲后直接触发车内高爆破片毁伤、损坏全车内构模块与乘员，并在 3D 命中回放清晰提示；③ 模式选择新增娱乐模式「世界之战 · 外星入侵」：驾驶海陆空载具与友军协同抗击三波外星入侵，击破能量护盾、摧毁高大三脚战机（热射线激光）、高速外星飞碟与最终巨型外星母舰 Boss！</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.67 对战大厅新增「电脑补位」开关</h3><p>按玩家反馈在对战大厅加了一个补位选择：「人不够电脑补」保持原来的满编对打；选「只打真人」后房间不再补电脑，人少就是少打多，也不会有电脑来抢人头分。设置会跟着房间走，快速匹配和房主开局都按这个开关同步给所有进房的人。</p></article><article><time datetime="2026-12-05">2026-12-05</time><h3>0.5.66 襟翼与自制炮镜、冷战中英法意装备、年代分房、点击雷达锁定与多项修复</h3><p>按玩家反馈全面升级：① 修复 PC 端无指针锁定时炮塔无法转动、二战开镜点击无法射击以及坦克装填进度条显示为 0 的问题；② 新增战斗机襟翼系统（P 键 / 触屏「襟翼」，展开增大升力与盘旋速率，超速持续将拉断失效），并在设置里新增「自定义坦克炮镜」编辑器（样式/颜色/线宽/刻度/外圈实时预览并保存）；③ 设置新增炮弹十字落点、拟真炮镜视角（关=炮管视角）、地面车辙、曳光弹烟迹、3D 弹体模型、装甲弹孔/跳弹痕与载具精细建模开关；④ 无炮塔坦歼改为有限炮管射界，防空车允许对地俯射且双管/四管防空车发射多条弹道；⑤ 补齐冷战中/英/法/意 18 款主力载具（63式水陆、直-5、051旅大、035明级、百人队长、酋长、武士、鹞式 GR.3、无敌级、AMX-30、AMX-13、幻影 III、超黄蜂、克莱蒙梭级、OF-40、OTOMATIC、G.91、加里波第级），完善 903 花尾鸽与 904 小鹰地效翼艇并新增全局年代分房模式（全年代/二战/冷战/现代）；⑥ 修复联机对战飞机撞击坦克无伤害、敌机混用我方专属机型与空空弹单发威力偏低问题；⑦ 左上角雷达支持直接点击敌方红点稳定锁定目标，晃动不乱跳。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.65 黑视红视/辅助瞄准/HUD 大小开关、散布收紧、全域导弹打击支援</h3><p>按玩家反馈调整：① 设置新增「黑视红视特效」开关（默认开，关闭后过载不再压黑泛红遮挡画面）、「辅助瞄准」开关（默认开，关闭后机炮不做提前量修正、也不显示黄圈），手游 HUD 大小提供紧凑/标准/放大三档；② 玩家机炮与机枪散布收紧一档，导弹尾烟粒子与浓度下调；③ 炮塔转速按年代分档：早期最慢、冷战居中、现代最快，宽松档过载上限上调；④ 机炮/机枪命中来袭导弹可令其在空中引爆，对地与反舰弹也可锁定飞机和舰船，已锁定目标保持优先、减少晃动中跳锁；⑤ 新增「全域导弹打击」支援（700 战功，覆盖全图敌方载具，命中后血量压到一成）；⑥ 新地图敌方占点速率下调一档；⑦ 轻型喷气战斗机（空中李向阳）更正为短距起降，去除垂直起降表述。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.64 早期机型限速、早期电脑单位改机炮自卫、新增无限战功开关</h3><p>按空战手感反馈调整：① 下调早期机型极速，早期喷气机与二战螺旋桨战机不再冲到接近九百公里时速，速度曲线更贴近同期机型；② 二战/早期战机与早期防空车的电脑单位不再发射空对空与防空导弹，改用机炮和火箭自卫；③ 设置新增「无限战功」开关（本地调试、仅单机生效、不计星级），打开后炮击、空投与导弹支援不再扣战功。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.63 新增触屏「自定义按钮布局」编辑器</h3><p>按玩家建议在设置面板与局内暂停菜单中新增「自定义按钮布局」功能：进入编辑模式后，可自由拖动摇杆、开火、攻击、副炮、导弹、换弹、干扰、加力、减速、炮镜/舰炮镜、底部功能键条及视角栏到顺手位置，选中单个按钮还可调节大小缩放、透明度与显示/隐藏；保存后自动记住布局并在横竖屏切换与安全区变化时自适应重排，也可随时一键恢复默认，不影响默认布局与电脑键鼠操作。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.62 测距自动装表、装填进度、进场先选车</h3><p>按玩家反馈修四处：① 现代坦克按年代统一自动装表，0.5.60 新增的现代车不再需要手动测距；② 待发弹打空、车组搬弹时，装填进度条改显示搬弹进度，不再一直贴 0；③ 进对局不再直接塞一辆 99A，先弹选车面板，选好再出击，进场后按 U 或「换车」随时换；④ 占点模式里我方电脑占完全部据点后不再挤在点上发呆，会继续向对方出生地前压。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.61 过载上限改宽松，设置里能调也能关</h3><p>按玩家反馈：原来战机拉一下就过载解体、转个圈就散架。现在默认「宽松」档——大约 10～12G 才会让机翼撑不住，而且要连着拉一阵才会断，平时急转只会在屏幕四角发黑提示；设置里新增「战机过载上限」，可选宽松（默认）／标准／关闭（永不散架，只留黑视提示），改动下一局生效。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.60 新地图「山麓之邦」、空战分房、占点模式、自定义战局与 14 款海陆空新载具</h3><p>1. 新增 14 款海陆空载具并独立「德系」阵营筛选：空中新增无侦-2 高空长航时侦察无人机、UH-60 黑鹰直升机、UH-1 休伊直升机、B-1B 枪骑兵战略轰炸机、CH-47 支奴干重型直升机；陆战新增德系鼬鼠 1A4 防空车（20mm 机炮高射速 51mm 穿深）、德法 EMBT 主战坦克（豹 2 车体+勒克莱尔炮塔、5 秒自动装填）、CM-25 反坦克导弹车、法系 FCM F1 独立双炮塔重型坦克、日系 89 式步兵战车、苏俄 T-26 轻型坦克、美系 M247 约克中士防空车、日系 87 式自行高炮；海军新增德系俾斯麦号战列舰（四座双联 380mm 主炮塔 8 炮齐射）。</p><p>2. 新增地图「山麓之邦」（已接入拟真模式、联合作战、坦克战与占点模式）：中央南北浅河大中型载具可涉水通行、小型/轻型载具入河会进水淹毁，东西两侧高耸山崖分布城市建筑群。</p><p>3. 新增玩法与设置：空战单机与联机对战新增「机型分房（BR/时代分级）」（导弹机房 / 初代喷气房 / 二战螺旋桨机房），自动匹配同代对手避免代差碾压；新增「占点模式」（支持随机匹配普通/逆战模式与随机抽图）；新增「地图编辑 / 自定义战局」面板（自定义基础地图、作战规则、出生点距离、双方载具数与目标分数）；设置中新增「敌我标识」开关，关闭可体验硬核无标识作战。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.59 载具快捷键：一键上坦克 / 上战机</h3><p>按玩家建议，联合作战类关卡里新增「上坦克」「上战机」两个快捷按钮（在换车键旁边）：点一下直接原地换成这一关第一辆可用的坦克或战机，不用每次开换车面板翻；战斗中原地换，不扣战功、不扣剩余载具。想细挑具体型号还是走「换车」面板。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.58 炮镜按钮挪到武器键区</h3><p>按玩家建议把「炮镜」「舰炮镜」两个按钮从底部功能条移到右手武器键区，紧挨「攻击」「副炮」按钮，开镜不用再抬手去底部找；开飞机时自动上移一档，避开加力与减速键，按钮位置不再遮挡其它按键。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.56 瑞典科技树、M109/M107/2S6通古斯卡/T-58/BV 238、库尔斯克地图与超压/待发弹药/自卫机枪视角</h3><p>1. 新增 9 款海陆空载具与瑞典系筛选分类：美系新增 M109 155mm 自行榴弹炮、M107 175mm 超远程自行加农炮、T-58 摇摆炮塔重型坦克（2.6 秒自动装弹机、155mm 高装药碎甲弹、正面重叠 400mm 等效甲、极速慢下坠明显），并核准 F-86 佩刀战斗机；俄系新增 2S6「通古斯卡」弹炮合一防空车（双联 30mm 高射速机炮 + 8 枚防空导弹）；德系新增 BV 238 六发螺旋桨巨型水上轰炸机（机身坚固、多向自卫机枪火力强）；新增「瑞系」阵营筛选，含空军 J35 龙（轻巧灵活双三角翼）与陆战 IKV 103（400 穿破甲高下坠）、Strv 74（高倍镜、高穿低后效脱穿、15° 超大俯角）、CV90120（快装填 120 炮轻坦）、Strv 103C（71° 大倾角无炮塔车体转向 S 坦、4 秒 324 穿脱穿、12 倍炮镜）。</p><p>2. 空战操控与轰炸机升级：设置与局内工具条新增「固定油门 / 锁定横滚」开关（键鼠与触屏均支持，开启后松手不回弹、保持当前油门与平飞横滚）；轰炸机新增自卫机枪切换视角（按 V 或视角键切入，自动平飞巡航，360° 手动操控多座自卫炮塔齐射追击敌机）。</p><p>3. 陆战核心机制全面深化：实装炮塔待发弹药架（打空后进入搬弹慢装填，停火自动补弹，HUD 实时显示余弹与补弹进度）；副炮/同轴机枪支持电脑端左键协同/自动/手动切换，触屏攻击键上方新增独立「副炮」按钮；实装高装药超压机制（HE/HEAT/HESH/ATGM 球状冲击波命中薄甲/车顶/炮盾可一击超压击毁）；现代主战坦克全系实装防崩落内衬（大幅吸收内部破片与乘员伤害）；二战坦克炮镜调整为 3x～5x 写实倍率。</p><p>4. 新增陆战历史地图「库尔斯克」：中部为密集城镇巷战区、东西两侧为开阔麦田平原对狙区，限定二战坦克出战。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.55 瑞典科技树、M109/M107/2S6通古斯卡/T-58/BV 238、库尔斯克地图与超压/待发弹药/自卫机枪视角</h3><p>1. 新增 9 款海陆空载具与瑞典系筛选分类：美系新增 M109 155mm 自行榴弹炮、M107 175mm 超远程自行加农炮、T-58 摇摆炮塔重型坦克（2.6 秒自动装弹机、155mm 高装药碎甲弹、正面重叠 400mm 等效甲、极速慢下坠明显），并核准 F-86 佩刀战斗机；俄系新增 2S6「通古斯卡」弹炮合一防空车（双联 30mm 高射速机炮 + 8 枚防空导弹）；德系新增 BV 238 六发螺旋桨巨型水上轰炸机（机身坚固、多向自卫机枪火力强）；新增「瑞系」阵营筛选，含空军 J35 龙（轻巧灵活双三角翼）与陆战 IKV 103（400 穿破甲高下坠）、Strv 74（高倍镜、高穿低后效脱穿、15° 超大俯角）、CV90120（快装填 120 炮轻坦）、Strv 103C（71° 大倾角无炮塔车体转向 S 坦、4 秒 324 穿脱穿、12 倍炮镜）。</p><p>2. 空战操控与轰炸机升级：设置与局内工具条新增「固定油门 / 锁定横滚」开关（键鼠与触屏均支持，开启后松手不回弹、保持当前油门与平飞横滚）；轰炸机新增自卫机枪切换视角（按 V 或视角键切入，自动平飞巡航，360° 手动操控多座自卫炮塔齐射追击敌机）。</p><p>3. 陆战核心机制全面深化：实装炮塔待发弹药架（打空后进入搬弹慢装填，停火自动补弹，HUD 实时显示余弹与补弹进度）；副炮/同轴机枪支持电脑端左键协同/自动/手动切换，触屏攻击键上方新增独立「副炮」按钮；实装高装药超压机制（HE/HEAT/HESH/ATGM 球状冲击波命中薄甲/车顶/炮盾可一击超压击毁）；现代主战坦克全系实装防崩落内衬（大幅吸收内部破片与乘员伤害）；二战坦克炮镜调整为 3x～5x 写实倍率。</p><p>4. 新增陆战历史地图「库尔斯克」：中部为密集城镇巷战区、东西两侧为开阔麦田平原对狙区，限定二战坦克出战。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.54 据点压制扣兵放慢</h3><p>放慢陆战新图与联合作战据点压制扣兵节奏：领先 1 个据点仅压制不扣票、领先 2 个起按差值扣票，扣票间隔由 1.5 秒调整为 2.5 秒。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.53 专属导弹弹药扩展、S-300/400/500 防空系统与指挥官自定义编成模式</h3><p>1. 专属导弹弹药扩展与数值核准：补齐并核准 V-1 导弹（仅适用于 V-1 导弹车，8 公里射程，1500 伤害）、V-2 导弹（仅适用于 V-2 导弹井，1800 米射程，2000 伤害，手动与自动发射统一口径）、东风-15 导弹（仅适用于东风-15 导弹车，10.5 公里射程，2950 伤害）、东风-17 反舰导弹（仅适用于东风-17 导弹车，9.8 公里射程，仅能锁定/打击战舰，对战舰 3200 伤害）；新增俄系 S-300 / S-400「凯旋」/ S-500「普罗米修斯」远程防空/反导导弹及对应防空导弹发射车，并在「载具载荷配置」新增「防空导弹」页签支持防空车自由换装，武器图鉴同步补全。</p><p>2. 指挥官新增「指挥官 · 自定义编成」新模式：在联合作战任务列表中可选进入，开局与局内均可分别勾选「己方可选出兵单位」与「敌方可选出兵单位」（陆/空/海任意搭配，支持快捷方案与步兵开关），局内己方部署栏与敌方 AI 出兵均严格按所选白名单生成。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.52 机场全面修复、中系全员机枪按键补齐、多主炮战舰齐射、15 款新载具与 2 项新支援技能</h3><p>1. 全面修复机场与同轴机枪按键：修复新地图机库/停机坪/塔台与跑道脱节错位及斜坡跑道台阶磕碰问题，跑道顺坡平滑贴合并加装两端绿灯，放宽起降与补给区并同步恢复外挂模型；彻底补齐 0.5.42 中系坦克（WZ1001、ZTL-191、ZTZ-96/88/62/59 全系）及全系漏配载具的同轴机枪按键；核验拟真模式与陆战新图（西奈沙漠、雪原峡谷）均可正常进入作战。</p><p>2. 多门主炮战舰全炮塔齐射实装：修复大和号、衣阿华级、南卡罗来纳号、英国无畏号、新奥尔良号、高尔基号、956E/PR.956 现代级、051D 驱逐舰、莫斯科级、基洛夫级、地平线级等具备多座主炮塔战舰仅单门开火的问题，现在所有主炮塔均从各自炮口位置齐射并喷出独立炮口焰与炮烟。</p><p>3. 新增 15 款玩家许愿海陆空载具与 2 项战功支援技能：新增 VBCI 步战车、美洲豹步战车（EBRC）、阿贾克斯步战车、AMX-10RC、AMX-40 主战坦克、EBR 1951 装甲车、虎式武装直升机、MQ-9 死神无人机、MQ-1 捕食者无人机、中国无侦-1 无人机、地平线级驱逐舰、阿基坦级护卫舰、梭鱼级核潜艇、凯旋级战略核潜艇与英国 45 型驱逐舰；战功支援菜单新增「烟幕支援」（250 战功，半径 420 米持续 38 秒屏蔽敌方雷达与导弹并掩护友军）与「铁穹防空系统」（650 战功，在基地后方部署，持续 220 秒、每秒发射 2 发无视干扰弹的防空导弹持续追猎敌机）。</p></article><article><time datetime="2026-12-04">2026-12-04</time><h3>0.5.49 拟真/西奈/弹道导弹地图紧急修复、歼-12 修正、大型机多组起落架与 12 款许愿新载具</h3><p>1. 紧急修复 5 项严重 Bug：修复拟真模式与陆战新图（西奈沙漠、雪原峡谷）开局出生点异常导致的卡摄像机、无法操作及自由挂载出战飞机直接爆炸问题；修复海岛要塞从选车界面退出异常与机场跑道错位；修复弹道导弹战术地图敌舰名显示 undefined、命中提示错名问题并新增 1x/2x/3x 缩放切换与装填状态提示。</p><p>2. 按玩家建议修正歼-12：去掉虚构垂直起降特性，按现实中「空中李向阳」实装为超轻型超音速短距起降战斗机并重做机头进气大后掠翼 3D 外形；为大型运输机、轰炸机、预警机与客机全系升级多组多轮重型起落架，地面/低空自动放下、起飞离地自动收起（仍支持按 G 键手动切换）。</p><p>3. 新增 12 款海陆空许愿载具：国产 C919 大型客机（白底蓝红腰线+舷窗+双发涡扇）、苏联图-4（Tu-4）四发活塞战略轰炸机、I-15 / I-115 双翼螺旋桨战机（带旋转螺旋桨）、HQ-9B 远程防空车、红箭-10 光纤反坦克导弹车、HQ-29 重型反导防空车、美系 M60 巴顿主战坦克、苏联 1K17「压缩」自行激光战车（12 联装红宝石光学阵列发射零下坠红色激光束）、WZ-1224 重型巨兽、WZ-1919 超重型双管陆战巨兽、美系尼米兹级核动力航空母舰与苏俄 941 型台风级战略核潜艇（HQ-17 已在防空车列表）。</p></article><article><time datetime="2026-12-03">2026-12-03</time><h3>0.5.48 新增 26 款海陆空装备与 UAV 战术侦察标定系统</h3><p>1. 新增 13 款陆战/远火/自行火炮与多炮塔巨兽：中系 PCH-191 箱式远程火箭炮、PHL-03 300mm 远程火箭炮、PHZ-89 122mm 40管履带火箭炮、PGZ-04 / PGZ-04A 弹炮合一自行防空车、PLZ-05A / PLZ-05B / PLZ-09 自行榴弹炮；美系 M2A3 步兵战车与 M3A3 骑兵侦察战车；德系豹 3 新一代概念主战坦克（130mm 滑膛炮+无人炮塔+APS）；以及二战日系 O-I 150 吨超重型多炮塔坦克与苏系 T-35 五炮塔重型坦克。</p><p>2. 新增 13 款战机、高超音速飞行器与六代机：中系运-20B（涡扇-20 大推力空投）、歼-16D 电子战机（翼尖电子战吊舱+8 枚反辐射导弹）、直-20T 武装突击直升机、轰-10 隐身超音速轰炸机、鸣镝-19 / 鸣镝-22 / 鸣镝-25 宽域高超音速飞行器；美系 A-4 天鹰 / A-5 民团团员 / A-7 海盗II 舰载攻击机；法德西联合六代机 FCAS（NGF）与英意日联合六代机 GCAP（暴风）。</p><p>3. 新增 UAV 侦察无人机与战术标定共享系统：驾驶 UAV 侦察无人机飞越 2.4 公里内自动标定敌方坦克，按 F 键或点击「侦察标记」可发动 12 公里广域合成孔径扫描，将敌方坦克的精确型号、距离与实时坐标共享给全体友军、3D 画面青金侦察框与雷达小地图（持续 35 秒），所有远程火箭炮与自行榴弹炮同步接收 UAV 远火引导。</p></article><article><time datetime="2026-12-03">2026-12-03</time><h3>0.5.47 拟真纯内构模式、3D 命中回放、西奈沙漠等 3 张新地图、12 款新载具与步兵雷达抗干扰</h3><p>1. 全新「拟真模式」：坦克取消传统血条，改为纯内构损毁判定（乘员组仅剩 1 人、弹药架殉爆或油箱殉爆即击毁）；左上角血条替换为实时平面内构图，每次命中右上角弹出 3D 命中回放窗口展示弹丸穿入、破片后效与受损模块；新增装弹机、方向机、传动结构、履带、炮管、高低机模块损伤效果；实装真实炮弹重力下坠与标尺调距（电脑鼠标滚轮、手机炮镜左侧标尺滑块调距，按 C 测距，现代主战坦克支持一键自动装表）。</p><p>2. 新增 3 张差异化新地图：「西奈沙漠」（左侧开阔沙原远程对狙、右侧阿拉伯古城密集巷战）、「雪原峡谷」（高耸雪崖夹持冰河谷道与峡谷要塞）与「海岛要塞」（环岛深海与多层海岸要塞三军立体战），已接入拟真模式、坦克战与联合作战。</p><p>3. 新增 12 款陆战/防空载具：ZSU-23-4M4（四联 23mm 高炮+防空导弹）、ZBL-191 轮式步战车、ZTZ-99 一期改/二期改/三期改、CM-11 勇虎、M24 霞飞、M26 潘兴，以及意系 L3/CC（袖珍薄甲、10 发弹匣炮、极限穿深 36mm）、公羊 PSO（升级装甲、高速、5 秒一发 DM53 穿深 623mm）、德系四号坦克 C 型（3 秒一发 80 破）与豹 2A8（更硬 E 甲防穿 750~800、激光告警+主动防御 APS、L55A1 120mm 炮 6 秒 DM73 穿深 750~850）。</p><p>4. 新增步兵接入/操控雷达系统：步兵按 F 键或点击「接入雷达」开启真人操控雷达（靠近雷达站覆盖半径扩大至 5.5 公里），雷达扫描盘高亮显示，覆盖半径内的友方飞机发射导弹将无视敌方干扰弹、直接保持锁定命中。</p></article><article><time datetime="2026-12-03">2026-12-03</time><h3>0.5.46 美系 M1A2 SEP/M1A3 全系、二战/一战装备大补全、防空雷达提前量与交互优化</h3><p>1. 新增美系主战坦克系列 4 款：M1A2 SEP V2（CROWS-II 遥控站）、M1A2 SEP V3（炮塔增厚复合装甲 + Trophy 主动防护）、M1A2 SEP V4 停产原型（三代 FLIR + 激光告警 + 气象桅杆）与 M1A3 新一代主战坦克（低轮廓切面炮塔 + 30mm 遥控站 + 自动装弹机）。</p><p>2. 补全二战/一战完整装备线 39 款：战争巨兽与特种（鼠王、KV-5、二战飞碟「哈尼布」太阳光反射攻击、Ju-287 前掠翼喷气轰炸机、V-1 巡航导弹 50 战功、V-2 地下导弹井 500 战功基地后方每分钟自动发射 1 枚）；二战海陆空（谢尔曼 M4A1/A2/A3E8/T34 管风琴、丘吉尔 III、四号 H、虎式 H、T-44、喀秋莎、KV-1/2、IS-1/2/3、犀牛、突击虎、U-571 潜艇、B-17、Ju-88、Ju-87 斯图卡、MiG-9）；一战（FT-17 轻坦、英国无畏号战列舰、一战双翼机带后座机枪手）；以及苏/美/德二战步兵、反坦克兵与狙击兵共 9 支分队。</p><p>3. 新增地面机炮/防空载具雷达自动提前量准星：自行高炮与机关炮载具雷达锁定空中目标后，按目标速度矢量与炮弹初速实时解算拦截点，在画面画出青绿色提前量预测环与十字准星，对准即亮金提示命中区。</p><p>4. 体验优化：去掉居中置顶挡视野的「雷达锁定」大红字横幅（改为右下角状态栏极简徽标与 RWR 提示）；修复在「自由挂载 / 载具载荷配置 / 设置」面板中点击按钮时滚动条弹回顶部的问题。</p></article><article><time datetime="2026-12-03">2026-12-03</time><h3>0.5.45 一战/二战经典、现代重挂、C-130 寄生机与步兵第一人称视角</h3><p>1. 新增一战经典坦克 2 款：德系 A7V 重型坦克（方盒铆接车体 + 57mm 炮 + 侧向机枪）与英系马克 III 菱形坦克（菱形通长履带 + 两侧炮廓火炮）。</p><p>2. 新增现代核心扩展 4 款：韩国 K3 第六代氢电池隐身坦克（130mm 滑膛炮 + 无人炮塔 + 主动防护）、歼-20「野兽模式」（翼下四组重型外挂架满挂导弹）、歼-15T「野兽模式」（满挂重型反舰与空空弹），以及美系 C-130「大力神」运输机（按 C 切换普通模式空投伞兵/轻坦，或改装版在空中直接释放 2 架 XF-85 寄生小战机护航，按 Y 切入驾驶）。</p><p>3. 新增二战战争巨兽与经典代表 4 款：德系 P.1000「巨鼠」超重型陆地巡洋舰（500 战功，双联 280mm 巨炮与大范围高爆毁伤）、虎王重型坦克（88mm 长身管主炮）、苏俄 T-34-85 中型坦克，以及日系大和号战列舰（500 战功，三座三联装 460mm 巨炮与宝塔舰桥）。</p><p>4. 新增步兵第一人称视角：操控各类步兵分队时按 V 键或点击「视角」按钮可在第三人称与第一人称持枪视角之间自由切换，配备简洁精准的战术十字准星。</p></article><article><time datetime="2026-12-03">2026-12-03</time><h3>0.5.43 韩国系海陆空13款核心装备与全载具国家涂装</h3><p>1. 新增韩国系海陆空 13 款核心载具并开放「韩系」筛选分类：陆军 K2「黑豹」主战坦克、K1A2 主战坦克、M48A5K、K21 步兵战车、K9「雷霆」155mm 自行榴弹炮、K239「天舞」多管火箭炮；空军与陆航 KF-21「猎鹰」隐身战机、FA-50「金鹰」轻型攻击机、F-15K「猛击鹰」战斗轰炸机、KUH-1「完美雄鹰」武装直升机；海军世宗大王级宙斯盾驱逐舰、独岛级两栖攻击舰与岛山安昌浩级常规潜艇。</p><p>2. 为全游戏各系陆海空载具配置标志性国家默认涂装（中系林地深绿/浅海灰、美系沙漠沙黄/双灰/雾海灰、俄系深军绿/侧卫蓝灰/红棕甲板、韩系绿棕褐迷彩/冷蓝灰、德英法瑞等各自标志配色），告别清一色全绿涂装，同时保留玩家自选迷彩、王牌专属涂装及零式原明灰白经典配色。</p></article><article><time datetime="2026-12-03">2026-12-03</time><h3>0.5.42 中系海陆空大扩展、埃塞克斯三型航母、TBD/P-3/V-22 与王牌专属涂装</h3><p>1. F-50 更正为 F-55 六代机；新增中系海陆空扩展：歼-9、歼-13、歼-14、强-5、强-6（可变后掠翼）、FH-97A 隐身忠诚僚机，WZ1001 长炮、ZTL-191、ZTZ-96/96A/96B、ZTZ-88/88A/88B、ZTZ-62、ZTZ-59/59D1，095 型攻击潜艇、057 型新一代战舰，以及特殊火力东风-15 战术导弹（射程 11 公里、伤害 2950、部署 250 分）。</p><p>2. 新增 TBD 毁灭者鱼雷机（前射与自动后座自卫机枪，160 米以下低空空投无制导鱼雷）、P-3 猎户座反潜巡逻机（空投声自导鱼雷与反舰导弹，带干扰弹），升级 V-22 鱼鹰双旋翼随速倾转动画与高速空突特性。</p><p>3. 新增埃塞克斯级航母、埃塞克斯级现代化改造及虚构现代化改造（坚忍号风格：保留舰岛前两座双联 127 炮塔，加装 4 座近防炮、重型加固甲板与两台蒸汽弹射器）。</p><p>4. 新增 Su-30SM 与 Su-33 战斗机；新增 F-4 全蓝「缎带」专属涂装（击杀 15 目标或粉丝福利解锁）与 Su-30SM 双翼橙「天界之王」专属涂装（三星通关「王牌对决」解锁）。</p></article><article><time datetime="2026-12-02">2026-12-02</time><h3>0.5.41 海陆空大扩展、机炮空战、雷达与工兵建造及多项体验优化</h3><p>1. 新增多款海陆空扩展载具：科曼奇隐身直升机、F-117、AV-8 鹞、F-111、米格-23、萨博 J35、P-51、F4F、F4U、零式、PBY、青-6、F-86、歼-7/米格-21、安-225 巨型运输机，以及美苏系多型坦克、战机、直升机与舰艇。</p><p>2. 新增 1123 型莫斯科级航空巡洋舰（宽大飞行甲板可同时运行 4 架 Ka-25 反潜直升机，配鱼雷、57 炮与舰首防空导弹），以及 F-15 双翼蓝「鬼神」与单翼红「片翼」击杀解锁涂装。</p><p>3. 新增纯机炮空战模式（仅限无导弹机体）、雷达锁定与被锁告警机制、巡飞无人机与工兵分队（可修建 88 炮、掩体、远程雷达、兵营、重工厂、战壕与地雷）。</p><p>4. 新增飞机机载光电瞄准镜（按 K 或「瞄准镜」按钮开关、滚轮切倍率）、雷达小地图导弹落点标记；拉近地面战场交火距离并支持设置「近距紧凑」；载具选择栏支持阵营/年代分类点选、搜索与鼠标拖拽滚动。</p></article><article><time datetime="2026-12-02">2026-12-02</time><h3>0.5.40 东风-11 伤害提高</h3><p>按玩家反馈把东风-11 短程导弹的单发伤害从 1850 提到 2300、冲击范围从 135 提到 145，射程、弹药、装填和部署战功都不变，砸下去更能清掉一片。</p></article><article><time datetime="2026-12-02">2026-12-02</time><h3>0.5.39 指挥官接管操控、俄系20单位扩展、直-21重武直升级与载具载荷配置</h3><p>1. 指挥官模式支持点选友军单位（或点左下角「接管操控」）进入第三人称亲自移动、瞄准与开火，按 Y / Tab 或顶部按钮随时返回上帝视角。</p><p>2. 直-21 升级为重型武装直升机（阶梯串列双座+宽大短翼六挂架+30mm 链式机炮+12 枚重型反坦克导弹+火箭巢+空空弹）。</p><p>3. 新增 20 款俄系扩展单位（T-15 支援步战车〔载人+野战补给〕、T-72/T-64BV/T-55/T-10M、米-24/米-28/卡-52/米-8、红海军 AKM/RPG-28 反坦/针式防空步兵队、伊尔-2/苏-25/米格-19PT/雅克-38 垂直起降、北风之神潜艇/库兹涅佐夫号航母/威严号战舰/小鹰号 904 工程地效飞行器）与中国 ZTZ-99A/G。</p><p>4. 新增载具年代标识与「载具载荷配置」面板：可自定义坦克炮弹类型与数量、战舰主炮弹种与数量、航母同年代舰载机与出动架次、运输机同年代搭载坦克与数量，局内实时生效。</p><p>5. 下调轰炸机对空机炮效率与出动频率，禁止 AI 轰炸机抢占制空权；新增相机坐标有限数自愈与 WebGL 上下文恢复防护。</p></article><article><time datetime="2026-12-02">2026-12-02</time><h3>0.5.38 展示文案优化</h3><p>优化新载具、自由挂载选项与更新日志的界面展示文案，全部玩法、数值与新地图保持不变。</p></article><article><time datetime="2026-12-02">2026-12-02</time><h3>0.5.37 新增多款海陆空扩展载具、特重航弹挂载与冰雪联合作战地图</h3><p>1. 新增多款陆战、防空、支援、垂直起降与舰船载具，支持 100 式支援车步兵下车与战地补给、垂直起降悬停模式与直-21 低空机降。</p><p>2. 自由挂载新增特重聚能航弹（200 战功）与图-95 专属巨型特重航弹（250 战功，被击落自动坠落触发大范围冲击）。</p><p>3. 联合作战新增冰雪地图「极地峡湾联合作战」，包含冻港镇、雪狼岭与冰冠岛三个据点及极地跑道。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.36 新增 14 款苏俄/德/美系新载具（阿帕奇/豹2/T-80U/PzH 2000 等）、全固定翼起落架与油门最低 0%</h3><p>1. 新增美系「AH-64 阿帕奇武装直升机」：串列座舱配旋翼顶部长弓毫米波雷达罩，装备 30mm 链炮、70mm 九头蛇火箭巢（4 巢 32 发）、8 枚地狱火反坦克导弹与 2 枚毒刺空空弹，全模式可选可飞。</p><p>2. 新增苏俄 6 款陆战载具：T-80U 主战坦克、T-72B3 主战坦克、BMP-2 步兵战车、T-62 主战坦克、T-64 主战坦克、K-17「回旋镖」8×8 轮式步战车。</p><p>3. 新增德系 7 款载具：猎豹 1A2 自行高炮（双联 35mm 高炮+毒刺防空弹+升级双雷达）、豹 2A4 主战坦克、豹 2A5 主战坦克（楔形附加装甲）、豹 1 主战坦克、「雷神」(Donar) 无人炮塔自行火炮、PzH 2000 重型自行火炮、阿尔法 A（Alpha Jet A）喷气攻击机。</p><p>4. 完善 2S4 郁金香自行火炮（240mm 重迫击炮曲射火力）与 KF51 黑豹主战坦克（补齐 HERO-120 巡飞弹）。</p><p>5. 所有固定翼飞机、轰炸机与攻击机全面安装可收放 3D 起落架（支柱+机轮，按 G 键或「收/放起落架」按钮随时收放，降落靠近跑道/航母自动放下）；同时将所有飞机的最低油门统一放宽至 0%，地面降落可彻底刹停、空中收油平稳滑翔不卡死。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.35 新增 18 款海陆空与特殊新载具（东风-11 地图选点导弹 / 空中炮艇 / 轰-20 / F-47 / 基洛夫 / 信浓号等）</h3><p>1. 特殊载具新增「东风-11 短程导弹发射车」：联合作战部署需 150 战功（AI 队友不使用），按 M 键 / 开火键打开战术地图，在 0.4～10 公里射程圈内点选任意目标坐标发射东风-11 短程弹道导弹，高抛俯冲造成超大范围打击。</p><p>2. 空军新增「空中炮艇（AC-130）」：血量与轰-6K 相同（820），只能通过机身左侧舷炮进行侧面攻击；按 V 键一键切换「左侧炮手视角」自动左盘旋压制战场，Q / 右键自由切换 30mm 机炮、50mm 速射炮、105mm 巨炮三套火力。</p><p>3. 陆战新增 6 款：法国勒克莱尔主战坦克、德国 KF41 山猫步战车、KF51 黑豹主战坦克、英国挑战者-1 / 挑战者-2 主战坦克、苏联 2S3 郁金香自行火炮（支持 V 键高空炮兵俯视视角）。</p><p>4. 空军新增 6 款：美国 F-47 第六代概念战机、F-15 鹰式、F-16 战隼、英国喷火式战斗机、德国 Bf 109 战斗机、中国轰-20 飞翼隐身轰炸机。</p><p>5. 海军新增 4 款：苏联 1124 型小型战舰（格里沙级）、基洛夫级大型核动力战舰、日本信浓号重装甲航母、中国 056 型小型护卫舰。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.34 固定准星开关、空战转向与边缘敌向箭头、反坦克导弹随准星制导、5 款新军备</h3><p>1. 设置新增「固定准星」开关（默认开启「固定居中」，可切换「随瞄准移动」）：开启后战机屏幕中心准星稳定居中不晃动，并与实际瞄准方向严格对齐。</p><p>2. 修复空战固定翼大角度转向中途卡顿/来回抽搐问题：消除滚转翻转奇异点并取消大转向强行拽回瞄准点的限制，急转与掉头更连贯跟手。</p><p>3. 地面反坦克导弹（红箭-9 及各型步战车/复合车反坦克导弹）升级为视线指令制导（SACLOS）：无需先锁定即可发射，飞行中实时跟随玩家准星与鼠标方向修正弹道。</p><p>4. 新增屏幕边缘敌方方向指示箭头（空战/陆战/海战通用）：敌方单位不在视野内时，屏幕边缘对应方位自动显示指向箭头与距离，顺着箭头转向即可快速索敌。</p><p>5. 修复不可逃逸区（NEZ）判定与末段追踪偏离：HUD 与当前选中导弹的不可逃逸区严格同步，补齐近距格斗弹不可逃逸区，进入不可逃逸区后抗干扰弹拉满并加大末段转向与近炸引信裕度；同时大幅提升无制导航弹（含凝固汽油弹）的爆炸杀伤半径与威力。</p><p>6. 新增 5 款经典外军海陆空装备：艾布拉姆斯X 主战坦克、M163 火神自行高炮、M142 海马斯多管火箭炮、阿利·伯克级神盾驱逐舰、企业号核动力航空母舰。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.33 新增 12 款外军海陆空载具（Su-57/B-52/里海怪物/衣阿华级等）</h3><p>按玩家许愿一次补齐 12 款海陆空新载具：空战新增 Su-57 重罪犯（隐身矢量）、F-4 鬼怪II 后期型、B-29/图-4、B-52 同温层堡垒与 EA-6 徘徊者电子战机（含 ALQ-99 电子压制光环与 AGM-88 反辐射导弹）；陆战新增史崔克八轮步战车、M1128 机动火炮系统与 ADATS 防空反坦克复合导弹车；海战新增阿尔法级高速钛合金核潜艇、里海怪物地效翼艇（高速贴海掠飞）、莫斯科级导弹巡洋舰与衣阿华级战列舰（三座三联装 406mm 重炮齐射）。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.32 恢复战机机头绿圆圈（设置可切绿箭头）</h3><p>按玩家反馈「把绿圆圈改回来」：战机机炮模式的机头指向标默认改回经典的绿色圆圈，把绿圆圈套进黄色提前量圈就能打中；喜欢绿色小箭头的玩家可以在设置里「机头标识」一键切回「绿箭头」。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.31 选兵界面可切到赤狼军装备、机头矢量标与瞄准环分开</h3><p>1. 选兵与换载具界面新增「我方装备 / 赤狼军装备」切换：切过去能直接挑赤狼军的战机、车辆与舰船出场，价格免费，出场后仍按我方阵营作战，鼠标、手机操作与原来一致。</p><p>2. 战机机头指向标改成独立的绿色小箭头（机头矢量标），只跟机头朝向走，白圈瞄准环不再和它挤在一个符号里，狗斗时更容易看清机头对着哪。</p><p>3. 局部战区空袭压力下调：可用战机干扰弹数量上调（30～40 发提升到 50～60 发），敌方雷达弹锁定距离缩到 4.2 公里、红外弹缩到 2.8 公里，HUD 按钮上直接显示剩余干扰弹数，没弹硬躲也有更多容错。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.30 新增歼-36（野兽模式）、清理机场跑道树木</h3><p>1. 新增「歼-36（野兽模式）」可选机体：启用左右大面积菱形翼下 8 处重型复式挂架与翼尖滑轨，外挂满载远程空空弹、反舰弹与精确制导炸弹，以削弱隐身性能换取翻倍级载弹量（52 枚多用途弹药）与 46 槽自由挂载。</p><p>2. 修复联合作战及各模式机场跑道上会长树的问题：跑道主干、停机坪、机库、塔台及南北起降进近净空区已彻底排除树木生成。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.29 修复全屏切换后按钮与菜单错位</h3><p>手机上点「全屏」切到沉浸 / 横屏后，顶部按钮与菜单条目有时还停在旧尺寸位置，挤到一起或超出屏幕。现在切换后立刻按最新舞台尺寸重排一次，容器状态回调里再隔 60ms、300ms 各重排一趟；矮屏紧凑样式改按转屏后的实际高度生效，退出全屏后界面自动归位。</p></article><article><time datetime="2026-12-01">2026-12-01</time><h3>0.5.27 新增 051D 驱逐舰与 8 款陆战载具、迫降/着舰补给/领空守卫/凝固汽油弹/烟雾空投、全载具第一人称座舱</h3><p>1. 战机与直升机第三人称白色准星改为跟随真实瞄准方向；修复关闭面板后暂停未解除导致按键失灵、以及换车界面看图鉴返回丢失「继续战斗」的问题。</p><p>2. 修复机枪/同轴机枪长时间不开火后首次开火一次性喷出大量弹丸与曳光的问题。</p><p>3. 歼-20S 攻击-11 无人僚机扩展至最多 4 架编队伴飞，设置与自由挂载界面新增 0～4 架数量选择。</p><p>4. 新增 051D 型导弹驱逐舰（前后双联 130 毫米主炮、双斜烟囱、双格子桅、鹰击反舰弹、红旗-7 防空弹与反潜火箭深弹）；陆战库补齐 99B、100 式新一代轻坦、VT-4、MBT-2000、T-80BVM、BMP-2M、铠甲-S1、T-14 共 8 款载具（T-90M 与 BMPT 终结者保留）。</p><p>5. 新增五项玩法系统：战机低速平稳触地安全迫降与应急抢修；战机降落或低速掠过己方航母甲板触发维修与弹药补给；空战新增「领空守卫」模式（守护机场与航母舰队抵御四波空袭）；新增凝固汽油弹（落地形成持续燃烧火海）与航空烟雾弹（空投大范围红外遮蔽烟幕）。</p><p>6. 升级全载具第一人称座舱/观瞄内饰差异化造型：常规战斗机、隐身五代机全景大屏、轰炸机/运输机、直升机、主战坦克装甲观瞄框、步战车/防空车双屏火控、水面舰艇舰桥斜窗与潜艇潜望镜各自独立外观。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.26 新增美/德/苏三款陆战载具：M2 布莱德雷、美洲狮、ZSU-23-4 石勒喀河</h3><p>1. 美系 M2 布莱德雷步兵战车：倾斜履带车体 + 双人炮塔 + 25 毫米 M242 链炮主武器 + 炮塔左侧双联装陶式反坦克导弹（6 枚，右键/F 切换），可搭载 2 个步兵班。</p><p>2. 德系美洲狮步兵战车：低矮楔形模块化复合装甲车体（同级最强正面防护）+ 扁平无人遥控炮塔 + 30 毫米速射机炮（高穿深兼可编程空爆弹）与高机动手感。</p><p>3. 苏系 ZSU-23-4 石勒喀河自行高炮：宽大低矮履带底盘 + 四联装 23 毫米速射防空机炮（24 发/秒极高射速、85° 高仰角对空压制）+ 顶部标志性圆形搜索跟踪雷达碟盘，M/空格可平射扫荡地面轻目标。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.25 中距 / 远程弹抗干扰增强、大转向镜头跟随修复</h3><p>1. 中距 / 远程空空弹抗干扰弹能力提高：距离目标越远，导弹轨迹越稳，越不容易被干扰弹骗走。</p><p>2. 固定翼大转向时镜头提前拉到机头后方：飞机先转、镜头跟在后面，俯冲或拉杆到近垂直时画面不再翻转卡住。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.24 修防空导弹车的导弹行为</h3><p>1. 电脑友军防空车按各自型号打出对应防空弹：原来弹种和弹药栏对不上，这类友军防空车一直放不出导弹，现在能正常开火并重复装填。</p><p>2. 玩家防空车导弹打完后按节奏补弹，补弹口径和实际使用的弹种一致，不会出现弹药栏不往下走的情况。</p><p>3. 防空弹出膛先垂直爬升再追踪目标，不再贴着炮口方向斜着扎出去；导弹半路丢失目标后也不会乱改锁别的飞机。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.23 新增 4 款外军经典战机：A-10 雷电II、Su-47 金雕、F-14 雄猫、米格-15 / 歼-6</h3><p>1. A-10 雷电II（友军开放驾驶）：补细双发短舱、双垂尾、平直翼与主轮舱造型，配高射速七管机炮（带对地溅射）及对地挂载。</p><p>2. Su-47 金雕：前掠翼 + 鸭翼 + 双垂尾 + 不对称尾锥精细建模，高机动空战气动参数。</p><p>3. F-14 雄猫：双发宽间距扁平机身 + 双垂尾 + 动态可变后掠翼（随飞行速度自动展开/收拢后掠角），配超远程空空弹与六管机炮。</p><p>4. 米格-15 / 歼-6：经典后掠翼双翼刀 + 高置 T 型尾翼精细建模，无导弹、纯高威力重炮，全场最高转弯与滚转机动。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.22 新增歼-20S 与攻击-11 伴飞、Me 262，修复防守关剩一个敌人不出下一波</h3><p>1. 新增歼-20S（双座型）：出击时带两架攻击-11 无人僚机编队跟飞，你锁定目标后它们一起放弹，不脱离编队；设置或自由挂载里可关。</p><p>2. 新增 Me 262 喷气战斗机：机头 4 门 30 毫米机炮，翼下 24 枚火箭弹或 2 枚航弹，速度转弯按早期喷气机设定。</p><p>3. 镇守青石镇等按波次推进的关卡：只剩一两个敌人（多为远处悬停的直升机）40 秒没打掉时，先提示它在你哪个方向多远，再过 10 秒算它撤离，不再卡在「剩余敌人 1」。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.21 航空炸弹装药提升</h3><p>按玩家反馈把航空炸弹装药提上去：伤害 760 提到 1000、穿深 500 提到 950，主战坦克正面也能直接算击穿，落点溅射范围从 34 米扩到 42 米。</p></article><article><time datetime="2026-11-30">2026-11-30</time><h3>0.5.20 修固定翼转向手感、BMPT 反坦克导弹</h3><p>按玩家反馈修固定翼操控：过载限制不再把横滚一起压掉（原来满舵横滚被削掉约八成，转弯像航母掉头、俯冲拉不回来），现在只按俯仰/偏航算、上限放宽，俯冲也恢复原来的舵量。带触摸屏的电脑不再被误判成触屏，鼠标指哪飞哪恢复；BMPT 补上机炮与反坦克导弹两组武器，右键 / F 能切到导弹；炮镜倍率会被记住，炮镜里视角键直接显示「退出炮镜」。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.19 新增七款外军战机</h3><p>苏-27、苏-35、阵风、台风、F/A-18E、F-22、F-35A 加入可选战机（我方可选，赤狼军也会按概率配发），各有自己的外形、机炮和导弹型号；F-22、F-35A 带隐身。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.18 瞄准标记修复、过载限制、自毁装置与载具调整</h3><p>1. 修复坦克 / 战车炮口指向绿色十字丢失、白色准星在安全区边缘偏移的问题：各类视角下瞄准标记重新出现在炮口落点，被遮挡变红、下坠不够变黄。</p><p>2. 进入不可逃逸区后干扰弹不再能甩脱来袭弹药；下调坦克主动防御拦截率与红外烟幕丢锁概率、收窄遮蔽距离，空地导弹不再一轮全部被甩掉。</p><p>3. 战机加入过载限制：大角度机动超出本机机动上限时自动压下舵量，轰炸机 / 运输机机动上限更低；高过载时机头反应会被限制住。</p><p>4. 新增紧急自毁装置（键盘 I 或触屏「自毁」键，两档确认触发，防止误触）；04A 步战车 100 毫米弹种切换与反坦克导弹触发键位分开，不再互相挤占。</p><p>5. 航弹挂载量提升（轰-6K、攻击-11）；运-20 座舱挡风玻璃移到机头上方外露，正面与侧面都能看见。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.17 触屏新增独立攻击键</h3><p>1. 触屏右手拇指区、开火键上方新增独立的「攻击」键，按住持续开火、松开停火。</p><p>2. 机炮（自行高炮、步战车机炮）、机载航炮、舰炮与车载同轴武器都按它开火，不用再找小按钮或点屏幕空白处。</p><p>3. 导弹、鱼雷这类单发武器仍用原来的「开火」「导弹」键；键鼠端操作保持不变。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.16 触屏操作、机炮瞄准、渡河载具与单人难度改进</h3><p>1. 触屏与平板设备的自动识别更稳：战机、直升机在触屏下显示右侧开火键与转向提示，右半屏拖动即可转向、挪动瞄准点。</p><p>2. 机炮可用的战机与直升机在屏幕中心直绘主准星（白圈加四向刻度），不会再出现看不到瞄准点的情况。</p><p>3. 范围冲击波不再波及同一方的单位与我方据点，必须直接命中才结算耐久损失。</p><p>4. 河道抢渡战的渡河编队换成可深水浮渡的两栖战车与两栖坦克，能直接开过河道深水段；本关可选载具也以两栖深水款为主。</p><p>5. 单人游玩时后期每波敌人数量按比例下调，一个人守关不再明显吃力；多人联机的敌量保持原样不变。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.15 坦克主动防御与红外烟幕、地形平缓、多款新载具与 076 弹射无人机</h3><p>1. 陆战防护增强：主战坦克与步战车普及全向主动防御（4 发、20 秒自动补一发，可拦截来袭导弹与直射炮弹）与红外烟幕（4 发、40 秒补一发，遮蔽热像与激光制导，让来袭导弹大概率丢锁、对手视野受阻）；HUD 实时显示主动防御剩余发数。</p><p>2. 地形起伏调平缓：主战区与河道战场降低地面崎岖度、放缓鹰嘴高地坡度，陆战行进更顺畅。</p><p>3. 弹种与舰载机调整：空地-88 与雷石-6 改为仅锁陆上目标；新增鹰击-91 超音速反舰导弹（歼-15 / 歼-15T / 歼-16 可挂）；004 航母与魔改 004 均配齐空警-600 并保留歼-35 与歼-50；福建舰（003）新增歼-15T 弹射型。</p><p>4. 新增 076 型两栖攻击舰（双舰岛 + 左舷电磁弹射轨道，轮流放直升机与弹射攻击-21 无人机）、歼-15T、攻击-21，以及外军载具猎豹自行高炮、T-72M2 现代化坦克、2S38 自行高炮（57 毫米可编程空爆弹）。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.14 敌机进入我方不可逃逸区实时提示</h3><p>1. 没有锁定目标时也会盯着战场：只要有敌机飞到你现在挂载的最远那型中距弹（霹雳-12 / 15 / 17）的不可逃逸区以内，HUD 立刻跳出「某型敌机已进入你的不可逃逸区，还剩多少米」的红色提示；2. 锁定目标时原有的「目标已进入不可逃逸区」和「距边界多少米」照旧显示，两种状态不会互相覆盖。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.13 防御机动与锁定反馈、机炮瞄准圈恢复、溅射收窄、三款导弹车取消车载武器</h3><p>1. 固定翼战机新增 Z 键大过载防御机动（触屏「机动」按钮）：机动期间侧滑脱离航线，可甩脱 1.4 公里内来袭导弹；武直-10 响尾蛇机动保留，两类机动都有冷却就绪提示。</p><p>2. 红旗-9 / 红旗-17 防空车改为持续锁定：准星压住目标会出现「锁定中…/已锁定」反馈，开火优先打已锁定目标；贴地 12 米以内掠飞的目标会被地形遮蔽和地面杂波让导弹脱锁失的，脱锁原因有文字提示；我方导弹抗干扰能力提高，近距离更不容易被一发干扰弹骗走。</p><p>3. 恢复机炮模式的绿色机头指向圈与黄色前置量圈，黄圈随目标位置和速度算出的前置点偏移；不可逃逸区增加剩余距离提示。</p><p>4. 机炮弹丸取消范围溅射，只命中单个目标，命中仍保留烟尘效果；不再出现一发机炮扫倒一片。</p><p>5. 红箭-9、红旗-17、红旗-9 三款导弹车取消车载武器挂点与对应按键，只保留各自导弹，武器列表不再显示车载武器。</p></article><article><time datetime="2026-11-29">2026-11-29</time><h3>0.5.12 玩家对战、外国装备与魔改 004</h3><p>1. 联机新增「玩家对战」：真人按座位分蓝队、红队，可选空战、坦克战、海战、联合四种，人不够电脑补位；先到 20 分或 8 分钟到时分高的一方赢。「快速匹配」自动找有空位的对战房间，没有就直接开一局，房主一个人也能开打，别人随时中途加入。充电可抢先玩，12 月 7 日起全员免费。</p><p>2. 新增外国装备：T-90M、M1A2 主战坦克，BMPT 坦克支援战车，JAS-39 鹰狮战机；对面也会配发这些型号，图鉴里能查。</p><p>3. 新增 004 航母魔改版：甲板加长加宽，可放空警-600、歼-35、歼-50；「舰载指令」每第三次叫来岸基轰-6K，轰-6K 机腹带两架攻击-11 无人僚机。自己开轰-6K 也能挂攻击-11，切到它按开火放出。</p></article><article><time datetime="2026-11-28">2026-11-28</time><h3>0.5.11 血少也能维修、联机捡空投真正回血</h3><p>1. 以前模块没坏时按「维修」只提示车况良好，车体掉了很多血也修不了；现在血不满也能停车抢修，坦克一次修回 40% 车体，舰船损管一次修回 25%。</p><p>2. 联机加入别人房间时，维修、捡空投、机场地勤回的血以前只回在自己这边，下一次被打中又被拉回原来的血量；现在会同步给房主，回血真正生效。</p></article><article><time datetime="2026-11-28">2026-11-28</time><h3>0.5.10 山东舰/空警-600/新战机与运输机空降、陆战新单位与河道战场、操作与性能优化</h3><p>1. 新增 002 型山东舰（滑跃甲板放飞歼-15）、空警-600 预警机（全图预警与锁定加速）、歼-8 / 歼-11 / 歼-15 / 歼-50 战机；歼-36 定位改回陆基重型制空，004 航母舰载机换成歼-35 与歼-50（载弹量小于歼-36）。</p><p>2. 新增霹雳-8（2km）、霹雳-12（8km / 不可逃逸区 4km）、霹雳-15（10km / 不可逃逸区 5km）、霹雳-17（12km / 不可逃逸区 6km），目标进入不可逃逸区后干扰弹效果减半；新增运-8（96 颗干扰弹）与运-20（144 颗干扰弹）运输机，400 米高空按 X 空降部队、按 Y 接管地面作战，坠毁时只要空降单位存活就不扣命但禁止换车。</p><p>3. 陆战大更新：所有装甲单位（除 PHL-16 火箭炮）加装同轴/车载机枪（M / 空格 / 触屏机枪键），主炮新增破甲弹专打步战车；04A 步战车新增 100 毫米线膛炮、3 个步兵班搭载（X 下车）及浅水涉水（与 11 式突击炮均支持不超车体 3/5 涉水）；新增 05 式两栖战车、62A 两栖坦克、红旗-9 远程防空车、625E 自行高炮（6 管 30mm 机炮 + 8 枚近程防空弹专打直升机）；红旗-17 射程砍半至 4.5 公里，自行高炮连射 20 秒过热冷却 20 秒；新增「河道抢渡战」河道战场关卡。</p><p>4. 轰-6K 机炮改为跟随玩家视角射击（空中炮艇）且对地面带溅射伤害；武直-10 新增响尾蛇机动（Z 键/触屏按钮）、机炮改为跟随视角、自由挂载火箭弹改为 8 发/巢火箭巢并补齐挂架建模。</p><p>5. 清理瞄准层多余十字与绿色标记，只留一个主准星并改成 900 刻度（战略打击战功同步降至 900）；优化导弹矩阵复用、粒子限流与雷达绘制频率，减少战斗卡顿。</p></article><article><time datetime="2026-11-28">2026-11-28</time><h3>0.5.9 轰-6K 新增自卫机炮模式、低空自动拉起改为默认关闭</h3><p>1. 轰-6K 新增 23 毫米自卫机炮武器档位：支持切换至空对空「自卫机炮」模式并具备更宽的对空提前量辅助锁定，左键/开火键或切至机炮档位均可扫射敌方战斗机，镇守青石镇及所有轰-6K 可用模式均生效。</p><p>2. 低空自动拉起现已改为默认关闭，不再在低空抢杆拉扯，仅在极低贴地俯冲时作轻微防撞提示；设置面板已将「低空自动拉起」开关置顶方便随时切换，即使开启也大幅减弱力度且不再锁死横滚。</p></article><article><time datetime="2026-11-28">2026-11-28</time><h3>0.5.8 补强机场地标、机场方位提示对所有载具显示</h3><p>1. 按玩家反馈补强机场：跑道旁补建一块停机坪与两座机库，塔台加高到 30 米并在顶部加装红色航标灯，从空中和地面都更容易认出机场位置。</p><p>2. 3D 画面与雷达上的机场方位 / 距离提示不再只限战机、直升机，开坦克、舰船时同样能看到机场方向，方便返航维修补弹。</p></article><article><time datetime="2026-11-28">2026-11-28</time><h3>0.5.7 新增攻击-11 隐身无人攻击机、下调战略打击战功门槛、新增机场标牌</h3><p>1. 新增「攻击-11（GJ-11）」飞翼式隐身无人攻击机：无尾大展弦比飞翼、背负锯齿进气口、机背嵌入式隐身喷口与机腹双内置弹舱；隐身系数全机种最低，标配雷石-6 空地弹、250 公斤航弹、鹰击-83K 与 2 枚霹雳-10 自卫，支持自由挂载，空战、联合作战、局部战区与指挥官模式均可选用。</p><p>2. 联合作战「战略打击」所需战功从 3000 降至 930，更容易在一局内攒够触发。</p><p>3. 空战、联合作战与局部战区驾驶战机或直升机时，雷达小地图与 3D 画面新增我方机场跑道位置与距离标牌（柳溪村南侧），方便快速返航降落与地勤维修补弹。</p></article><article><time datetime="2026-11-28">2026-11-28</time><h3>0.5.6 无敌模式不再损乘员、放宽贴地高度、新增两个 HUD / 辅助开关</h3><p>1. 演示（无敌）模式与出生短暂无敌期间，载具被击穿不再打掉乘员、不再损坏履带 / 炮管等模块，只免载具血量。</p><p>2. 直升机最低悬停高度从离地 12 米放宽到 5 米，可以更贴近地面飞行；设置新增「低空自动拉起」开关，默认开启，关掉后战机不再被自动爬升顶起，可自行压杆贴地。</p><p>3. 设置新增「战功提示行」开关，默认开启，关掉后 HUD 右下角不再显示战功 / 炮击 / 空投一行，减少挡视野。</p></article><article><time datetime="2026-11-27">2026-11-27</time><h3>0.5.5 新增 092 / 094 战略核潜艇、004 型航母与歼-36</h3><p>1. 新增 092 型（夏级）与 094 型（晋级）战略核潜艇：精细水滴型艇身、12 管龟背导弹舱、围壳舵、尾十字舵与多叶铜质螺旋桨；支持按住 Z / 下潜键潜入水下隐蔽，发射巨浪-1 / 巨浪-2 潜射弹道导弹（右键 / F，垂直破水高抛俯冲，可打击敌舰与岸上目标）与鱼-6 鱼雷（开火键），海战、联合作战、局部战区与指挥官模式均可选用。</p><p>2. 新增歼-36 三发无尾隐身重型战斗机与 004 型核动力航空母舰：004 配备四条电磁弹射轨道，轮流弹射歼-35 和歼-36，「舰载指令」每第三次呼叫一架岸基轰-6K 前来支援，Y 键可随时接管舰载机。</p><p>3. 方向键瞄准在鼠标锁定后同样可用，HUD 潜艇新增水深显示。</p></article><article><time datetime="2026-11-27">2026-11-27</time><h3>0.5.4 修舰船观瞄镜放大与战机撞船判定</h3><p>按玩家反馈修了两处：</p><p>1. 舰船观瞄镜切换放大倍率时镜内视野不再卡住不动，倍率缩放、测距与抬角提示正常跟随，退出后视野恢复正常。</p><p>2. 战机低空撞上大型舰船时，碰撞判定按船体自身大小放宽，撞击伤害按目标体量结算；不会再出现战机坠毁、被撞舰船却毫发无伤的情况。</p></article><article><time datetime="2026-11-27">2026-11-27</time><h3>0.5.3 战机默认准星跟随、可关闭准星、修字符挡视野</h3><p>手机战机默认「准星跟随」（保留「摇杆」选项），飞行辅助默认开启街机（快转、不失速、防撞地自动拉起，可切回拟真）；左下摇杆标注用途；设置新增「准星显示」开关；敌方目标距离文字防重叠避让。</p></article><article><time datetime="2026-11-26">2026-11-26</time><h3>0.5.2 手机触屏操作界面不再偏右或重叠</h3><p>右侧开火、导弹等圆键整体向内留出边缘空间并按四边安全区收缩；底部功能键排在摇杆与圆键之间居中折行；舰船观瞄镜在触屏并入底部按钮排，遮罩随转屏旋转。</p></article><article><time datetime="2026-11-26">2026-11-26</time><h3>0.5.1 新增 092 型、094 型战略潜艇</h3><p>按玩家「做个 092 或 094 可以吗」：舰船里新增两型可驾驶的战略潜艇，都是新做的精细模型（水滴形艇体、带围壳舵的指挥台围壳、潜望镜与通信桅、围壳后的导弹舱和 12 个舱盖、十字尾舵、七叶大侧斜螺旋桨），094 背上是一道高高隆起的长「背鳍」。两型都能按住 Z（手机「下潜」）潜到水下，094 更安静，潜下去 600 米外才会被发现，092 动静大一些。除了鱼雷和潜射鹰击，还带巨浪-1 / 巨浪-2 潜射远程弹：按 Q 切过去、右键 / F 发射，水下垂直出水、先爬高再俯冲，30 公里内锁定舰船或岸上目标都能打，没锁定就打准星落点，落点范围大，每艇只带几枚不会自动补。V 键的「舰桥」视角在潜艇上换成潜望镜。联合作战的海上增援也可能派来这两型潜艇。</p></article><article><time datetime="2026-11-26">2026-11-26</time><h3>0.5.0 新增「局部战区」三场协同战役</h3><p>主菜单新增独立战区板块「局部战区」（阵营与地名均虚构）：海面封锁拦截、南岭空战与沙原推进、南洋热带岛礁夺控三场多兵种协同战役；免费选车，支持电脑键鼠与手机触屏，战斗中可随时换车、呼叫炮击。</p></article><article><time datetime="2026-11-26">2026-11-26</time><h3>0.4.5 新增 092 型、094 型战略潜艇</h3><p>按玩家「做个 092 或 094 可以吗」：舰船里新增两型可驾驶的战略潜艇，都是新做的精细模型（水滴形艇体、带围壳舵的指挥台围壳、潜望镜与通信桅、围壳后的导弹舱和 12 个舱盖、十字尾舵、七叶大侧斜螺旋桨），094 背上是一道高高隆起的长「背鳍」。两型都能按住 Z（手机「下潜」）潜到水下，094 更安静，潜下去 600 米外才会被发现，092 动静大一些。除了鱼雷和潜射鹰击，还带巨浪-1 / 巨浪-2 潜射远程弹：按 Q 切过去、右键 / F 发射，水下垂直出水、先爬高再俯冲，30 公里内锁定舰船或岸上目标都能打，没锁定就打准星落点，落点范围大，每艇只带几枚不会自动补。V 键的「舰桥」视角在潜艇上换成潜望镜。联合作战的海上增援也可能派来这两型潜艇。</p></article><article><time datetime="2026-11-26">2026-11-26</time><h3>0.4.4 舰船触屏补上切武器按钮</h3><p>按玩家反馈：手机上船后原来没有切换武器的触屏键（电脑按 Q），现在舰船右下角补上「切武器」按钮，可在反舰弹、火箭、鱼雷等武器之间切换；战机按键照旧，坦克仍用车内弹种键。</p></article><article><time datetime="2026-11-25">2026-11-25</time><h3>0.4.3 054A 护卫舰与 956E 驱逐舰加装舰载火箭炮</h3><p>按玩家「能不能给现实中有火箭炮的战舰加火箭炮武器」：给现实中装备反潜/多用途火箭深弹发射器的 054A 型护卫舰（舰首两舷 2 座 87 式 6 管火箭炮）和 956E 型驱逐舰（舰尾两舷 2 座 RBU-1000 6 管火箭炮）补上舰面 6 管发射架模型与火箭齐射武器。驾驶这两艘战舰按 Q 切到火箭炮、按右键 / F（手机副武器键）即可朝准星一次齐射 6 发高抛火箭弹，对敌舰、潜艇和近岸目标造成范围高爆伤害，不会被近防炮和防空弹拦截；每 20 秒自动补给 6 发，AI 战舰在 3.8 公里内也会自动齐射。</p></article><article><time datetime="2026-11-24">2026-11-24</time><h3>0.4.2 新版详情页顶部不再被挡</h3><p>B站新版 Toy 详情页会扩大作品展示区域，顶部离状态栏更近。游戏已改为读取 Toy 提供的安全区，顶部信息栏、按钮和摇杆自动往下让开，不再被状态栏、详情页头部盖住。</p></article><article><time datetime="2026-11-24">2026-11-24</time><h3>0.4.1 舰炮镜不再关不掉</h3><p>按玩家「舰炮镜怎么关不掉」：舰炮镜现在只对舰船开——换成坦克、飞机、直升机、步兵，被打掉，或者退回主菜单，都会自动关镜并把视角恢复正常，不会再顶着 4 倍 / 8 倍的画面进菜单或开坦克。屏幕上的「舰炮镜」按钮也跟着舰船显隐、位置往上让开右下操作区；舰船上按 Z 或点按钮在 关 → 4 倍 → 8 倍 之间循环，再点两下就退回普通视角。</p></article><article><time datetime="2026-11-24">2026-11-24</time><h3>0.3.30 航母和两栖攻击舰重新建模</h3><p>按玩家「航母和攻击舰的建模改一下，太糙了」：003 型航母甲板上的舰载机换成有座舱、梯形主翼、平尾、外倾双垂尾和双发尾喷的歼-35，还停了两架直-20；加了舷侧机库口、右舷两部升降机、竖起的弹射偏流板、斜角甲板外飘和拦阻索、多层舰岛（舰桥、飞行塔台、四面阵桅杆、烟囱、卫通天线罩）、近防炮、防空导弹发射架和救生艇。075 两栖攻击舰的直升机换成有机身、尾梁、尾桨和旋翼的样子（一架旋翼折叠），起降点加圆标和中线，加尾部和右舷升降机、舷侧开口和舷门、两座烟囱、坞舱门加强筋、近防炮和救生艇。</p></article><article><time datetime="2026-11-24">2026-11-24</time><h3>0.3.29 远海护航清完场就判胜、火炮能打到 9 公里外</h3><p>按玩家「远海护航打完敌军了，但是没判定胜利」：原来四波打完、场上清空后还要等两艘补给舰慢慢开到最北边的指定海域，玩家只能陪着空海漂十几分钟；现在四波拦截都打退、场上敌人清空就直接判护航完成。</p><p>按玩家「榴弹炮和火箭炮根本射不中」：火炮的准星落点原来最多只探 6000 米，射程 9 公里上的目标装表全按 6000 米算，炮弹总是落在目标前面；现在自行榴弹炮、火箭炮的落点探到 12 公里，远距离目标也能按实际距离抬高炮口。</p><p>按玩家「战舰加炮镜吧，打不到」：舰炮的远距离瞄准镜要重做舰桥视角，先记进储备单，做好会在更新日志里写。</p></article><article><time datetime="2026-11-23">2026-11-23</time><h3>0.3.28 战机飞控更稳：打舵变柔和、松手自动改平</h3><p>按玩家「能不能优化一下飞控，感觉好难飞啊」：飞机的操纵不再一按就满舵——拉杆、压坡、踩舵都改成约 0.15 秒才推到位，松手回中更快，不会拖着一股旧方向继续拐；俯仰和横滚力度各收了一点。没在打横滚、也没在狠拉杆时，机翼会自己慢慢放平，飞直线和改出盘旋更容易。设置里「战机转向」的稳一点 / 标准 / 灵敏三档照旧可用。</p></article><article><time datetime="2026-11-23">2026-11-23</time><h3>0.3.26 新增「丛林河网」模式：直升机机降、内河巡逻艇、丛林伏击与地道系统</h3><p>新增独立模式「丛林河网」（主菜单「开始作战 → 丛林河网」进入，敌我阵营均为虚构）：打造亚热带茂密雨林与蜿蜒主河道、东西支流、泥滩、稻田与河弯村落地形。</p><p>新增「苍鹰突击直升机」，可低空飞抵着陆区（LZ）按 X（手机「机降」）投放突击步兵小队，配舱门双联机枪与 70 毫米火箭弹压制；新增「青鲨内河巡逻艇」，浅吃水高速沿河道与支流航行，左键双联速射机枪扫荡两岸、右键 / F 发射 81 毫米迫击炮高抛轰击暗堡与地道口；支持随时按 U（手机「换车」）在直升机、武装直升机、内河巡逻艇与步兵间自由切换。赤狼丛林游击队在密林与 4 处地道口设伏并持续刷兵，摧毁全部地道口并夺取河口渡村、密林稻田、狼穴主营三处据点即获胜。</p></article><article><time datetime="2026-11-23">2026-11-23</time><h3>0.3.25 新增「远海护航」任务</h3><p>按玩家留言「增加一个护航模式」：海战里多了一条远海护航——同时护送两艘补给舰走完航道，敌机、导弹艇一波波来打，要护住船队直到抵达指定海域，两艘都被击沉才算失败。原有的护航反导（护一艘补给舰）照旧保留。</p></article><article><time datetime="2026-11-23">2026-11-23</time><h3>0.3.23 战机自由挂载 · 导弹具体型号与武器图鉴 · 歼-35 抗地面杂波</h3><p>按玩家反馈「能否出一个自由更改挂载的功能，比如把歼-16 的部分空地导弹换为空空导弹」：选机界面新增「自由挂载」，可按战机挂载槽位上限自由调配歼-10C、歼-16、歼-20、歼-35、轰-6K、武直-10、直-20 的空空、空地、反舰导弹配比，带「全空战 / 对地强攻 / 反舰突击 / 恢复默认」快捷方案，配置自动保存并在出击时生效。</p><p>按玩家反馈「歼-35 的导弹怎么在中高空也被地面杂波骗走」「空地导弹具体是什么型号」：补齐我方各机型导弹具体型号（空地-88、雷石-6、空地-20、鹰击-83K、霹雳-15、霹雳-10 等）并新增「武器图鉴」与玩法说明详表；修正现代战机雷达与对地导引头的抗杂波逻辑，歼-35 / 歼-20 在中高空不再被地面杂波干扰，仅目标超低空贴地（25 米以下）或导弹贴地掠飞时才可能受影响。</p></article><article><time datetime="2026-11-23">2026-11-23</time><h3>0.3.22 炮口不再被矮掩体的空气挡住</h3><p>按玩家反馈「炮口经常被滚木挡住」：战场上那些像一堆圆木的矮掩体和镇上民房都是人字顶，原来炮弹按整块方盒判定，从屋檐、掩体边上掠过时会被看不见的盒角挡住，准星也提示「炮口被挡」。现在按人字顶的真实高度判定，屋檐和掩体两边低、只有屋脊那条线高，贴着掩体打过去不会再白白炸在空气里。</p><p>远距离瞄准时，炮弹下坠先落地原来也显示红色「炮口被挡」，看着像前面有东西挡着。现在前面没挡东西、只是打不到那么远时，准星变黄并提示「下坠·需抬高」，按炮镜标尺往上抬几格就能打到。平地上压低炮口打近处、中间只隔一道几十厘米的小土坎时，也不再报「炮口被挡」。</p></article><article><time datetime="2026-11-22">2026-11-22</time><h3>0.3.21 好友不再丢</h3><p>联机好友不再丢：好友名单和好友码现在会同步到云端，B站 App 清掉本机存储后重新进游戏，好友会自动找回来，不用重新加。</p></article><article><time datetime="2026-11-22">2026-11-22</time><h3>0.3.20 驱逐舰、护卫舰带舰载直升机</h3><p>按玩家「现代战舰有一些带直升机，可不可以做出来」：055 驱逐舰、054A 护卫舰、956E 驱逐舰尾部机库各带一架直-20。开这几艘舰时按 Y（手机「舰载直升机」）从舰尾起飞并直接开它，母舰交给电脑；再按 Y 飞回母舰。直升机被打掉后机库 60 秒备好下一架。</p></article><article><time datetime="2026-11-22">2026-11-22</time><h3>0.3.19 指挥官可以关掉冷却、大黄蜂不再飞到打不到</h3><p>玩家「指挥官模式能不能开一下，不用冷却」：指挥官面板新增「免冷却」，点一下开，部署和各类技能都不再等冷却，再点一下恢复。玩家「对面的大黄蜂直升机直接跑到最高处，用什么武器都打不到」：AI 直升机原来巡逻在 110 米、带反舰导弹时到 160 米，现在最高只到地面以上 95 米，防空导弹、机炮都够得着。</p></article><article><time datetime="2026-11-22">2026-11-22</time><h3>0.3.18 指挥官「双方无限兵力」</h3><p>按玩家「能不能加一个双方无限兵力」：指挥官模式左下角的「无限兵力」点一下在「关 → 我方无限 → 双方无限」之间循环。开到我方无限只锁自己这边的兵力；开到双方无限，赤狼军的兵力也一直满着，两边都打不光，胜负改成看据点——把全部据点占下来就算赢，全被赤狼军占了就算输。</p></article><article><time datetime="2026-11-21">2026-11-21</time><h3>0.3.17 指挥官炮击降价、导弹打一圈、方针能点、加「毁灭1号」</h3><p>炮击从 200 降到 150：点一下地图就直接打那一带，不用再标三处才开火，一轮齐射打完就完。</p><p>战术导弹从 400 降到 300：点地图投一个圈，3 秒后圈里最多 8 个目标一起挨导弹，圈里不够再从圈外补最有价值的（舰 &gt; 坦克 &gt; 飞机）。</p><p>「战略重心」点开是一个扇形面板，8 个方针直接点选，选完自动收起，不用再一格一格切。</p><p>通讯频道每条消息加了「忽略」：不想理就直接关掉，不扣资源也不派兵。</p><p>新增「部署动员」：100 资源、3 分钟冷却，60 秒内陆军 / 空军 / 海军的造价 -33%、冷却 -25%、准备时间 -50%。</p><p>新增「毁灭1号」：600 资源、每局一次、开局冷却 5 分钟；15 秒后在 A、B 连线中心起爆，警报声加震屏，30 秒内 2 公里范围里的单位全部烧毁、A、B 据点回未占领；之后是 4 公里尘云 180 秒，每 45 秒往里收 1 公里，步兵掉血快、有载具的掉血慢。</p></article><article><time datetime="2026-11-20">2026-11-20</time><h3>0.3.16 火炮能打中、轰6K 好飞、075 带坦克、手机右上角不挡</h3><p>自行火炮和火箭炮：瞄准地面目标时自动按距离算高抛角度和初速，炮弹落到准星指的地方，不再从敌人头上飞过去。</p><p>轰6K 转弯更跟手、滚转更快；开着「摇杆飞行」时左摇杆只管转向，不再同时有两套操控抢着动。</p><p>075 两栖攻击舰的登陆部队里加上 15 式轻坦，直升机和坦克一起上岸。</p><p>手机上右上角「消息 / 视角 / 菜单 / 全屏」四个键缩小，任务目标挪到按钮下面、武器栏往下挪，不再叠在一起，全屏键点得到了。</p></article><article><time datetime="2026-11-20">2026-11-20</time><h3>0.3.15 指挥官模式改版、导弹对抗、单位不卡湖、火箭炮更猛、步兵跑得动</h3><p>坦克和步兵的目标点落在水里会挪到最近的岸上，已经开进水里的会自己找岸开上去，绕湖时一直绕到直线不再穿过水为止，指挥官模式里不会再卡在湖边。PHL-16 远程火箭炮威力和爆炸范围加大。双方步兵班移动更快、转身更灵，不再像坦克一样慢吞吞掉头。</p><p>在陆地上换成舰艇时，原来只在附近 300 米里找海，内陆深处找不到就把船生在地里卡住；现在会一圈圈往外找，实在找不到就沿海岸线放进海里（换成坦克找陆地同理）。设置「战机操控」选街机时，贴地 120 米以内还在往下冲会自动把机头拉起来，新手不容易一头扎地。</p><p>指挥官模式：暂停界面和右上角「菜单」键以前被地图层盖住点不到，修好了；赤狼军开局只派 2 辆坦克和 1 架敌机，之后每半分钟补一辆坦克或一架敌机，你占的据点比它多时它会多派人、拉来一艘军舰；陆军、空军、海军每次部署成对出两台（主力 + 支援，比如主战坦克配火箭炮、战斗机配直升机或轰炸机、驱逐舰 / 航母配护卫舰或潜艇）；新增「战略重心」（自由战斗 / 推进 / 后撤 / 分散 / 占点优先 / 陆战优先 / 防空优先 / 反舰优先）和「编队」（最多挑 4 种载具，部署时只从里面出）；关注后可以开「无限资源」「无限兵力」（单机）。</p><p>导弹对抗：打地面车辆的导弹飞久了会被地面杂波干扰丢锁；99A、15 式、11 式、89 式带主动防御，车头前方和头顶来的导弹会被拦下（3 发，30 秒补一发）；步战车、导弹车、防空车、火炮挂格栅装甲，侧面挨导弹伤害少三成多；战机在 1.2 公里内做大过载转弯能把导弹甩掉。联合作战新增「电子干扰」（50 战功，800 米内来袭导弹全部丢锁，15 秒冷却，电脑 H）。</p><p>联合作战新增「V-2 式弹道导弹」（450 战功，准星落点 6 秒后砸下一大片，电脑 K）和「战略打击」（3000 战功，直接结束战役，电脑 L）；手机在右下「战功」按钮里选。</p><p>原地换车：从坦克换成战机不会再生成在地面直接坠毁了（战机抬到空中、带速度，直升机悬停）。手机点「换车」时，同一下松手不会再误选到火箭炮。</p><p>坦克战现在也能开轰-6K 和歼-16 去对地；武直-10 加 20 枚火箭弹；轰-6K 带普通炸弹时画面上显示炸弹落点；远火引导的目标在屏幕里画黄圈、在屏幕外用边缘箭头指着；RWR 上导弹来袭的方向多一条红线；战机加「减速」键（手机）；开航母 / 075 时可以「接管舰载机」（电脑 Y），飞完再回母舰；舰船航速提高三成五；设置里可以让联合作战的电脑不出直升机或战机。</p><p>鎏金涂装每种机型配色不一样了（歼-20 黑金、歼-35 白金、歼-16 金蓝、轰-6K 金红等）；隐身机被雷达发现的距离修正为原来的五成多（以前写反了，反而更容易被发现）。</p></article><article><time datetime="2026-11-19">2026-11-19</time><h3>0.3.14 修联合作战换载具掉水里、沉地下</h3><p>按玩家反馈「开着战舰换战斗机直接泡水里，直升机也一样，换成陆军也泡水里；在陆地上换军舰直接沉到底下，开坦克换飞机也撞地面」：以前换载具会把上一辆的位置、高度和速度原样带过去，船的高度用在飞机上就贴地，飞机的高度用在坦克上就埋进地里。现在按新载具重新算落点——换舰船必须在水面（离水太远会提示开回岸边），换坦克、步战车必须在岸上，换战机、直升机给安全高度、不再沿用上一辆的高度。原地换车、被打下来重新出击都适用。</p></article><article><time datetime="2026-11-19">2026-11-19</time><h3>0.3.13 联合作战载具全免费</h3><p>按玩家「这个战功机制什么时候可以去掉，以前自由性好高，现在虽然有一部分免费了，但是有一部分还需要战功」：联合作战里所有载具出场都不再扣战功——战机、直升机、各型舰船、轰-6K、两栖攻击舰、航母想开哪个开哪个，被打下来重新出击或中途换载具也不扣。战功只用来呼叫一轮炮击（200），击毁敌人、占领据点、占着据点照旧会涨战功。坦克、步战车和单机三关原本就不用战功，不受影响。</p></article><article><time datetime="2026-11-19">2026-11-19</time><h3>0.3.12 联合作战首架免战功</h3><p>按玩家「能不能不用战功就能开飞机呀？」：联合作战每局第一次出击不再扣战功，歼-10C、歼-35、歼-16、歼-20、武直-10、直-20 和各型舰船都能一进来直接选，不用先开坦克攒一波；轰-6K、两栖攻击舰、航母这类重型还是要战功。被打下来重新出击、或者中途换载具，照旧按战功扣；先选了免费坦克再换飞机，免费额度也不会浪费。坦克、步战车本来就是免费；单机的空战、坦克战、海战三关都不用战功。</p></article><article><time datetime="2026-11-18">2026-11-18</time><h3>0.3.11 充电福利改成游戏内直接充电</h3><p>支持福利里点「去充电」，现在会直接在游戏里弹出充电收银台，不用再跳去主页；付款后回到游戏会自动解锁，不用刷新。按平台规定，包月充电 12 元及以上档位才能解锁专属内容（6 元档平台不含内容权益），18 元、30 元档同样解锁。原有玩法全部免费，不受影响。</p></article><article><time datetime="2026-11-17">2026-11-17</time><h3>0.3.10 指挥官模式、街机操控、自由视角、航母下命令</h3><p>联合作战里新增「指挥官」（玩家 Avid_Zeridlov 投稿）：不开载具，俯视全图指挥——随时间攒资源、占点多给；步兵班自动出击，陆军（60，从西边赶来）/ 空军（120，机场升空）/ 海军（220，港口出发）花资源部署，冷却和准备时间各不同；指挥技能有标记重点打击区、空降两个步兵班加一辆战车、最多三处炮击、无人机群、战术导弹；通讯频道里友军会求援、要空投补给、要炮击，点「确定」就办。联机时房主当指挥官，队友照常开载具。设置「战机操控」多一档街机：转得快、不会失速。开战机时按住 N 自由视角（只转镜头不改航向）。开航母或 075 时按副武器键（电脑 R、手机「弹种」）立刻放飞舰载机，075 还能轮流派出登陆部队冲上岸。联合作战双方战机、直升机变多。修复联合作战死了几次后不再弹出选车、镜头一直停在坠毁点；陆上载具不再误报「鱼雷来袭」，告警文字改短。平原遭遇战减压（友军多一辆坦克，敌方少一辆狼式、一辆鬣狗、一个防空班）；镇守青石镇多一辆我方 PGZ-09 自行高炮；敌方坦克对玩家只在 2 公里内开主炮、远处打得更散。</p></article><article><time datetime="2026-11-17">2026-11-17</time><h3>0.3.9 自行火炮俯视视角与落点散布圈</h3><p>按玩家「火炮加个高处俯视视角，可以切换正 / 侧俯视，方便计算落点远射，并标记落点扩散范围」：开 PLZ-05 自行榴弹炮或 PHL-16 远程火箭炮时，视角键 V 依次切换 第三人称 → 炮镜 → 正俯视 → 侧俯视。俯视时镜头悬在目标上空，往上拖打得更远（300 米～9 公里）、左右拖转方向，准星就是落点，地上的红圈是这一炮的散布范围（距离越远圈越大，火箭炮散得更开）。</p></article><article><time datetime="2026-11-17">2026-11-17</time><h3>0.3.8 炮镜滚轮不再退出 · 红旗-17 打远处固定翼 · 武直-10 带天燕-90</h3><p>按玩家反馈：坦克炮镜里滚轮只在 3 / 5 / 8 / 12 倍之间切，滚到头停在最大或最小倍率，不再一滚就退出炮镜，退出用 V（手机视角键）；友军红旗-17 对电脑飞机的射程从 3 公里放回 6.5 公里、装填更快，敌方对地攻击机也要飞进 3.5 公里才放空地弹，不会一直躲在 4 公里外打完就走（红旗-17 打真人玩家的射程不变）；武直-10 加挂 2 枚天燕-90 空空导弹，按 R 切到空对空就能用，电脑开的武直-10 遇到附近的敌机也会自己放。</p></article><article><time datetime="2026-11-17">2026-11-17</time><h3>0.3.7 联机好友</h3><p>联机大厅和房间里都加了「好友」按钮：每人有一串 8 位好友码，把码发给朋友就能加为好友；好友在联机大厅或在房间里时会显示在线、在哪个房间、几个人，能一键加入或发邀请。好友码只用来联机，不显示 B站账号，好友名单存在本机。</p></article><article><time datetime="2026-11-17">2026-11-17</time><h3>0.3.6 座舱细化 · 轰-6K 多炮位联机</h3><p>按玩家「第一人称座舱做细一点，把飞机座舱都弄出来；开轰炸机的联机搞个多炮位，几个玩家一起开一架」：座舱视角（V）里有了完整座舱——风挡框和座舱盖骨架、仪表台和遮光罩、三块多功能显示屏（速度 / 油门、航向 / 机体、离地高度 / 当前武器，实时刷新）、平视显示器玻璃、左右侧操纵台、驾驶杆和油门杆；直升机是宽风挡加顶部仪表，轰-6K 是双座宽座舱。轰-6K 加了尾炮和背炮两个自卫炮位：单机时由电脑炮手自动打靠近的敌机；联机时队友在选载具界面点「当炮手」就能坐上你的轰-6K，拖动瞄准、按住开火，「换炮位」在尾炮和背炮之间切换，一架飞机最多三个人（机长 + 两个炮手），打下来的战果记在机长头上。</p></article><article><time datetime="2026-11-16">2026-11-16</time><h3>0.3.5 89 式自行反坦克炮 · 起飞保护 · 坦克关减压</h3><p>按玩家反馈：坦克里新增 89 式 120 毫米自行反坦克炮，穿甲最深、正面能打穿重坦，自己装甲薄，适合躲远处打；战机刚出场 7 秒内无敌，敌舰和防空车不会一起飞就锁你；坦克战第二、三关每波来的敌坦克变少。</p></article><article><time datetime="2026-11-16">2026-11-16</time><h3>0.3.4 仪表盘、弃车、自行高炮、步兵可开、敌军图鉴、轰-6K 炸弹、远火引导</h3><p>按玩家反馈补做积压的建议：战机仪表盘（速度条、离地高度低于 60 米标红、油门条、失速提醒）；暂停菜单「弃车 / 跳伞」直接重新选载具，不算阵亡；新增 PGZ-09 自行高炮，开火键朝准星扫射手动防空；95 式步枪班、火箭筒班、前卫-18 防空班也能自己开；选车界面加「敌军图鉴」；轰-6K 带 16 枚航空炸弹；开自行榴弹炮 / 火箭炮时提示正在和队友交火的敌人方位和距离；我方战机干扰弹多一半，雷达弹追贴地 60 米以下的飞机会被地面杂波干扰丢锁；炮弹不再穿过房子打到后面的坦克；敌方坦克越远打得越散；第三关直升机贴地也能占点；防空炮打玩家飞机伤害降低。</p></article><article><time datetime="2026-11-16">2026-11-16</time><h3>0.3.3 干扰弹更管用 · 近距导弹更准 · 战机能降落 · 956E 发射架</h3><p>按玩家反馈：放干扰弹后，敌方导弹被骗走的概率翻倍多，挨了还被砸死的情况少多了；你自己发射的导弹更难被敌机干扰弹骗走，600 米内基本不会被骗；你的导弹出膛后马上就能转弯，近距离追得上做机动的敌机。柳溪村北边的机场现在能真降落：在跑道上方放慢、下沉别太猛，战机会放起落架着陆滑行，收油门刹车，2.5 秒地勤补满，推油门拉杆再起飞。956E 驱逐舰的日炙发射架改成舰体前部两侧各两具斜着朝前的方箱。</p></article><article><time datetime="2026-11-16">2026-11-16</time><h3>0.3.2 撞空气不再爆 · 炮镜能退出 · 潜艇能下潜 · 原地换车</h3><p>按玩家反馈修了这些：撞到看不见的山墙不再直接爆炸（地形越界改成按边缘高度算）；炮镜视角再滚一次就能退出；红箭-9 在免装填下不用装填；机场跑道加长、补给等待从 4 秒缩到 2.5 秒、飞低一点也能补弹；敌机锁定距离从 14000 米收到 9000 米并加了锁定延迟，防空车射程从 6500 米收到 3000 米、装填变慢；地战第二关敌人数量下调；潜艇可以下潜（Z 键 / 手机下潜键），下潜后更不容易被发现；战功现在可以「原地换车」，不用死一次才能换载具。</p></article><article><time datetime="2026-11-16">2026-11-16</time><h3>0.3.1 战机转向灵敏度可调</h3><p>按玩家「战斗机不好操控」：设置里新增「战机转向」，分稳一点、标准、灵敏三档，手机摇杆和准星跟随两种开法都生效。觉得飞机甩头太猛选「稳一点」，觉得转不过来选「灵敏」。</p></article><article><time datetime="2026-11-16">2026-11-16</time><h3>0.3.0 战功出场、击毁回放、乘员与维修、军衔迷彩、鱼雷</h3><p>联合作战改成攒战功出场：坦克、步战车免费，导弹车、火炮、直升机、战机、舰船要用战功换；击毁敌人、占领据点、占着据点都会涨战功，战功 200 还能呼叫一轮炮击（G / 「炮击」按钮）。单机里用炮弹、导弹、鱼雷打掉坦克、战机、舰船时会放两秒半慢动作击毁回放：车体半透明，红线是炮弹钻进去的路径，下面写着打中哪里、打坏了什么（设置里能关，点屏幕跳过）。坦克有了乘员：击穿可能打死车长、炮手、驾驶员、装填手，炮手没了打不了炮、驾驶员没了开不动，6 秒后其他人换座顶上，只剩一个人车就报废；你的坦克坏了的履带、炮管、装弹机、传动不再自己修好，按「维修」（X）停车抢修，起火先灭火。选车时坦克卡片上有俯视装甲图（绿硬红薄，红点弹药架、橙块油箱），还能看「敌车弱点」。打任务攒经验升军衔，解锁荒漠、丛林、海洋、雪地、夜战、数码迷彩，军衔越高联合作战开局战功越多，载具本身都不上锁。海战加鱼雷：055、054A、956E 有鱼雷（Q 切换），039、093 潜艇开火键直接放鱼雷，鱼雷不能被拦截，靠转向躲；被鱼雷打中会进水掉速、侧倾，反舰弹可能打出火灾，残血时还可能弹药库殉爆，按「损管」（X）抽水灭火。</p></article><article><time datetime="2026-11-15">2026-11-15</time><h3>0.2.5 导弹来袭提示更全</h3><p>按玩家反馈「连敌方导弹都没看见就挨了一发」：以前只有锁定你的导弹才报警，现在正朝你飞、3 秒内会从身边擦过的敌方导弹也会报「导弹来袭」、响嘀嘀声、在雷达外圈标红 M；导弹在屏幕外时，屏幕边上会出现红箭头和距离，指向它从哪里来。打别人的导弹目标被打掉后，不会再在离你 1.5 公里内突然改锁到你身上。</p></article><article><time datetime="2026-11-15">2026-11-15</time><h3>0.2.4 空战与地面平衡</h3><p>按玩家反馈：机炮提前量辅助放宽、玩家机炮散布收小，飞机机枪更好打中；自己的导弹转弯更跟手、目标被打掉后重新锁定范围放宽；敌方导弹「指哪打哪」的追踪能力下调；刺猬防空车射程 2600→1700、伤害和射速下调，跑到大后方不会再被追着打。</p></article><article><time datetime="2026-11-15">2026-11-15</time><h3>0.2.3 新舰艇、火炮、模块损伤、机场</h3><p>海军新增 022 导弹艇、956E 驱逐舰、039 / 093 潜艇（2.5 公里外敌人发现不了）、075 两栖攻击舰（放直升机）；陆军新增 PLZ-05 自行榴弹炮、PHL-16 远程火箭炮，坦克关也能开武直-10；坦克击穿后按打中的位置打坏履带、炮管、装弹机、传动、油箱，或打爆弹药架；按住「后视」（B 键）看身后；柳溪村北边加机场，贴跑道低空慢飞 4 秒整机维修补弹；轰-6K 的反舰弹改鹰击-12/21、956E 的日炙飞得更快；设置加「画面方向」，转屏后多量几次，修部分手机横竖屏颠倒。</p></article><article><time datetime="2026-11-15">2026-11-15</time><h3>0.2.2 红箭-9 和红旗-17 导弹车、轰-6K、003 型航母、雷达告警、摇杆飞法</h3><p>按玩家建议：新增红箭-9 反坦克导弹车（5 公里外就能打坦克）和红旗-17 防空导弹车，玩家能开、友军也会出动，开火键对准星附近的目标放导弹；赤狼军有蝎式反坦克导弹车。新增轰-6K 远程轰炸机（空地导弹 + 反舰导弹）和 003 型航母（没有主炮，每 45 秒弹射一架歼-35 升空支援，海战和联合作战里会出现，也能自己开）。右上角雷达图外圈加了雷达告警（RWR）：谁在盯着你、从哪个方向，导弹来袭时闪红色 M。手机开战机新增「摇杆」飞法并设为默认：按住屏幕往哪拖，机头就往哪转，松手自动改平，和中途岛一样；设置里能换回「准星跟随」。坦克战和联合作战里双方步兵更多了。</p></article><article><time datetime="2026-11-14">2026-11-14</time><h3>0.2.1 无限弹药 · 免装填改成关注也能开</h3><p>按玩家建议：设置里的「无限弹药」以前只给充电的用户，现在关注飞刀班长也能开，并且加了免装填——炮弹、导弹、干扰弹、烟幕都不减，主炮和反坦克导弹几乎没有装填时间，装填完毕的提示音也关了（不然一秒响三次）。没关注的人进设置也能看见这一行，点「去关注」，回来点「刷新」就解开。顺带说明：「演示模式（载具无敌）」本来就是所有人都能开的，在设置最下面，打开后你的载具、要保护的指挥所和补给舰都不掉血，只是不计星级和最高分。</p></article><article><time datetime="2026-11-14">2026-11-14</time><h3>0.2.0 步兵、武直-10 和直-20、两种新陆地载具</h3><p>按玩家建议：双方都有了步兵，每组四个人——95 式步枪班、火箭筒班（打坦克）、前卫-18 防空班（专打飞机和直升机）；赤狼军有对应的步兵、火箭班和防空班。新增武直-10 武装直升机（能悬停、贴地飞，8 枚红箭-10 反坦克导弹，机炮扫步兵）和直-20（挂两枚鹰击-9 反舰导弹打舰艇），玩家在战机里能选，也会跟着友军出击；赤狼军有黄蜂武装直升机。陆地多了 11 式轮式突击车（八个轮子，跑得最快的 105 炮）和 04A 步兵战车（30 毫米机关炮连射，切换键放反坦克导弹），赤狼军多了豺式轮式突击车。坦克战三关和联合作战都加进了步兵和直升机。</p></article><article><time datetime="2026-11-14">2026-11-14</time><h3>0.1.6 炮镜测距、瞄准与武器切换</h3><p>坦克：新增炮镜视角，V（手机：视角键）进 / 出，滚轮（手机：右侧「炮镜 N 倍」按钮）在 3 / 5 / 8 / 12 倍间切换；准星右侧有刻度标尺，每往上一格表示把弹道抬高若干米（倍率越高每格越细）。把准星放在敌车上按 C（手机：按住「测距」按钮）测距，短按快速测距、按住约 0.7 秒完成精确测距并在标尺上给出建议上抬格数；屏幕上的绿色十字仍是炮弹真实落点。三个模式的目标框、距离数字、锁定框、机头圈和落点十字都加粗加深色描边，逆光和远处也看得清；平原、镇子和高地外围多了一批矮掩体可以挡炮。空战：新增「空对空 / 空对地」武器组切换（R 键或手机右侧按钮），切换后 Q 只在当前组里换弹；各型战机与驱逐舰、护卫舰的导弹备弹翻倍。敌机缠斗久了会主动拉起脱离，不再一直互相绕圈。</p></article><article><time datetime="2026-11-13">2026-11-13</time><h3>0.1.5 手机全屏时菜单按钮不再乱跳</h3><p>修复 B站 App 全屏时，菜单滚动经过右上角的按钮会被挪走、到处乱跳的问题（玩家反馈「设置里的按钮会瞬移到不该在的位置」）：现在只在菜单滚到最顶时整体往下让开右上角的分享 / 关闭按钮，滚动时按钮位置不变；游戏画面里的菜单键照旧避开。</p></article><article><time datetime="2026-11-13">2026-11-13</time><h3>0.1.4 空战、海战手感大修</h3><p>空战：你的战机比敌机转得更灵活，缠斗时机头咬得住；机炮近身会出现黄色提前量圈，套进去开火就能打中，命中有一点辅助；我方机炮威力加强，中距弹、格斗弹一发就能打下普通敌机，敌方导弹打你的伤害降低，挨一发不会直接坠毁；导弹打光后每 25 秒自动补 1 枚（歼-20 没机炮，以前打光只能干飞）；防空阵地射程改为 6 公里，空地导弹 7 公里，能在射程外打掉。海战：主炮加火控，准星压在敌舰上自动算提前量（以前打移动的舰几乎打不中）；反舰导弹的目标被别人先打沉时会自动找下一艘，不再一头扎进海里；敌舰近防炮拦截率降低。</p></article><article><time datetime="2026-11-13">2026-11-13</time><h3>0.1.3 坦克操作大修</h3><p>修复：坦克停在坡上、炮塔转到侧面或后面时炮管会打进地里或天上，准星对准了也打不中，现在按炮塔方向修正坡度。手机默认改成「跟镜头」开坦克：摇杆往哪推，坦克就自己转过去往哪开，往回拉是倒车（设置里「坦克移动」可换回跟车头）。瞄准镜分 3 倍、8 倍两档，按视角键依次切换。坦克转向、炮塔转速、加速更快，99A 装填 5 秒、15 式 3.8 秒，炮管能压得更低；榴弹对步战车、防空车真正有效，15 式穿甲弹加强；坦克之间不会再互相穿过去；装填完毕有提示音；绿色十字改成炮弹真实落点，炮口被坡或房子挡住时变红提示「炮口被挡」。电脑坦克改在约一公里内交火（以前停在两公里外半天不开炮），被反坦克导弹盯上会放烟幕；「平原遭遇战」友军按说明改为四辆。</p></article><article><time datetime="2026-11-12">2026-11-12</time><h3>0.1.2 摇杆偶尔失灵</h3><p>修复：有的手机抬手时不发松开信号，左下摇杆会卡住、之后再按左边只转视角人物不动；现在左半边按下一律重新接管摇杆，所有手指离开屏幕时也会清掉摇杆。</p></article><article><time datetime="2026-11-12">2026-11-12</time><h3>0.1.1 改名《海陆空大作战》</h3><p>游戏改名为《海陆空大作战》，换了新封面和图标；玩法、关卡、联机和存档进度都不变。</p></article><article><time datetime="2026-11-12">2026-11-12</time><h3>0.1.0 首发</h3><p>《现代战争》上线：空战（歼-10C、歼-16、歼-20、歼-35，中距弹、格斗弹、空地导弹、干扰弹）、坦克战（99A、15 式，穿甲弹按方向和角度算击穿，烟幕能躲反坦克导弹）、海战（055、054A，反舰导弹超视距打击，防空导弹和近防炮自动拦截）各三关，外加海陆空同图的联合作战据点争夺；三档难度，最多 4 人联机。</p></article>
+</section></div><script>
+
+(function(){
+ var panel=document.getElementById('game-updates'), close=document.getElementById('game-updates-close'), back;
+ window.showGameUpdates=function(){back=document.activeElement;panel.hidden=false;close.focus({preventScroll:true});var card=panel.querySelector(".updates-card");if(card)card.scrollTop=0;};
+ function hide(){panel.hidden=true;if(back&&back.isConnected)back.focus();}
+ document.addEventListener('click',function(e){if(e.target.closest('[data-game-updates]')){e.preventDefault();e.stopPropagation();window.showGameUpdates();}},true);
+ close.onclick=hide;
+ panel.addEventListener('click',function(e){if(e.target===panel)hide();e.stopPropagation();});
+ ['keydown','keyup','keypress'].forEach(function(type){window.addEventListener(type,function(e){if(panel.hidden)return;e.stopImmediatePropagation();if(type==='keydown'&&e.key==='Escape'){e.preventDefault();hide();}else if(e.key==='Tab'){e.preventDefault();close.focus({preventScroll:true});var card=panel.querySelector(".updates-card");if(card)card.scrollTop=0;}},true);});
+ ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','wheel'].forEach(function(type){panel.addEventListener(type,function(e){e.stopPropagation();},{passive:true});});
+})();
+</script>
+<script defer src="./shared/author-home.js?v=0.19.0"></script>
+<script defer src="game.min.js?v=0.19.1"></script>
+</body>
+</html>
+
+
