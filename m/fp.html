@@ -1,0 +1,731 @@
+<!doctype html>
+<html data-edition="toy" lang="zh-CN" data-ef-accent="yellow" data-ef-paper="neutral" data-ef-cut="standard" data-ef-ground="contours" data-ef-density="compact" data-ef-motion="full" data-theme="light">
+<head><base href="https://www.bilibilitoy.com/toy/fp/72076723511296-v175144/"><script>window.__TOY_META__={"toy_id":72076723511296,"author_mid":0,"room":false};window.__TOY_SLUG__="fp";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72076723511296;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/fp/72076723511296-v175144/index.html");}</script>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+  <meta name="theme-color" content="#e6e5dc"><title>终末地：边境协议</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/logos/frontier-icon.svg">
+  <link rel="preload" href="./assets/front/valley-flight.webp" as="image" fetchpriority="high" media="(prefers-reduced-motion:no-preference)">
+  <link rel="preload" href="./assets/logos/frontier-protocol.svg" as="image">
+  <link rel="preload" href="./assets/fonts/Saira.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="./assets/fonts/HarmonyOS_Sans_SC_Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/HarmonyOS_Sans_SC_Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./ui/endfield-hud.css">
+  <link rel="stylesheet" href="./ui/front-end.css">
+  <link rel="stylesheet" href="./ui/result.css">
+  <link rel="stylesheet" href="./ui/protocol-skin.css">
+  <link rel="stylesheet" href="./ui/front-stage.css">
+  <link rel="stylesheet" href="./ui/front-lobby.css">
+  <link rel="stylesheet" href="./ui/front-icons.css">
+  <link rel="stylesheet" href="./ui/front-splash.css">
+  <link rel="stylesheet" href="./ui/front-polish.css">
+  <link rel="stylesheet" href="./ui/result-sequence.css">
+  <link rel="stylesheet" href="./ui/front-pause.css">
+  <link rel="stylesheet" href="./ui/numeric-font.css">
+  <link rel="stylesheet" href="./ui/front-deployment.css">
+  <link rel="stylesheet" href="./ui/simulation.css">
+  <link rel="stylesheet" href="./ui/field-interface.css">
+  <link rel="stylesheet" href="./ui/toy-viewport.css">
+  <link rel="stylesheet" href="./ui/infantry-bubbles.css">
+  <link rel="stylesheet" href="./ui/mobile-landscape.css">
+  <link rel="stylesheet" href="./ui/battle-hud.css">
+  <link rel="stylesheet" href="./ui/action-icons.css">
+  <link rel="stylesheet" href="./ui/match-roster.css">
+  <link rel="stylesheet" href="./ui/campaign.css">
+  <link rel="stylesheet" href="./ui/toy-home.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="sp-splash" id="front-flight" aria-label="边境协议开幕动画">
+    <div class="sp-picture"><div class="sp-stage" data-shot="flight">
+      <div class="sp-cinema" aria-hidden="true">
+        <img class="sp-poster" alt="" src="./assets/front/valley-flight.webp" fetchpriority="high">
+      </div>
+      <div class="sp-download">
+        <div class="sp-paper" aria-hidden="true">
+          <svg class="sp-charts" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" fill="none">
+            <defs>
+              <pattern id="sp-grid" width="96" height="1080" patternUnits="userSpaceOnUse">
+                <path d="M.5 0v1080" stroke="#7280a3" opacity=".16"/>
+                <path d="M0 170h6M0 270h3M0 370h3M0 470h6M0 570h3M0 670h3M0 770h6M0 870h3M0 970h3" stroke="#515e80" opacity=".45"/>
+              </pattern>
+              <pattern id="sp-specks" width="9" height="9" patternUnits="userSpaceOnUse">
+                <circle cx="4" cy="4" r="1.1" fill="#423c73" opacity=".17"/>
+              </pattern>
+            </defs>
+            <path fill="url(#sp-grid)" d="M0 0H1920V1080H0z"/>
+            <path fill="url(#sp-specks)" d="M0 0H750L0 478zM1570 1080l350-278v278z"/>
+            <g stroke="#495674" opacity=".37">
+              <circle cx="1470" cy="460" r="354" stroke-dasharray="1 5"/>
+              <circle cx="1470" cy="460" r="329"/>
+              <path d="M1040 460H1920M1470 72V897M231 298A543 543 0 0 0 578 965"/>
+              <path d="M1180 673a360 360 0 0 0 650-213" stroke-dasharray="1 8" stroke-width="11"/>
+              <path d="M68 481h50M93 456v50M1620 920h30M1635 905v30M590 843h18M599 834v18" stroke-width="2"/>
+            </g>
+            <circle cx="1470" cy="131" r="6" fill="#ff5156"/>
+            <path stroke="#ee4758" stroke-width="2" d="M1550 141a329 329 0 0 1 248 292M90 718H0"/>
+          </svg>
+          <svg class="sp-words" viewBox="0 0 1920 1080" aria-hidden="true">
+            <defs>
+              <linearGradient id="sp-prism" x1="0" x2=".94" y1=".3" y2=".65">
+                <stop stop-color="#233562"/><stop offset=".38" stop-color="#515384"/><stop offset=".91" stop-color="#ff5961"/>
+              </linearGradient>
+            </defs>
+            <g fill="url(#sp-prism)" stroke="url(#sp-prism)" stroke-width="3">
+              <text x="124" y="341" textLength="1110" lengthAdjust="spacingAndGlyphs">FRONTIER</text>
+              <text x="569" y="923" textLength="1230" lengthAdjust="spacingAndGlyphs">PROTOCOL</text>
+            </g>
+          </svg>
+          <div class="sp-chart-key"><i></i>信号连接中</div>
+          <div class="sp-brand"><img src="./assets/logos/frontier-symbol.svg" alt=""><span><img src="./assets/logos/frontier-series.svg" alt="终末地" width="324" height="100">边境协议</span></div>
+          <div class="sp-fragments"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="sp-vessel" aria-hidden="true">
+          <div class="sp-drift">
+            <svg viewBox="0 0 1920 1080" fill="none">
+              <defs>
+                <!-- Projected from the in-game shuttle at cruise(0) in cinematics/game-opening/flight.js. -->
+                <path id="sp-hull" d="M773.4,681.6 782.5,682.5 717.5,720 703,717.4 675.3,727.8 672.8,734.1 677.2,755.1 681.4,757.5 707.5,766.2 789.4,778.2 807.3,776.9 811.6,774 812.5,771.4 966.9,736.3 967.6,740.8 969.9,741.2 972,739.6 985.8,743.3 998.8,741.2 999.4,745.2 1001.8,745.5 1010.5,738.7 1022.2,733.2 1024.4,730.6 1055.9,734.6 1057.8,739.3 1064.2,744.7 1081,746.9 1081.3,749.3 1088.2,752.2 1088.9,757.5 1091.6,757.9 1093.8,755.8 1095.8,757.3 1106.5,758.8 1106.6,760 1109.4,760.3 1110.5,759.3 1124.2,758.2 1124.7,762.5 1127.5,762.8 1133.8,756.9 1138.3,754.6 1141.5,755 1149.1,747.7 1153.4,745.8 1153.6,743.4 1158,739.1 1233.4,748.5 1243.7,739 1330.5,742.2 1372.4,740.2 1404.4,743.8 1408,738.5 1527.2,732.8 1645.7,694.9 1697.7,671.7 1721.5,666 1742.9,657.2 1745,647.7 1746.8,647.9 1748.4,636.9 1749.2,637 1749.6,631.7 1750.3,631.7 1750.7,624.1 1748.9,623.9 1748.1,622.2 1747.8,614.8 1728.4,606.1 1561.4,541.7 1524.4,533 1520.2,529.7 1526.3,519.7 1414.4,459.3 1414.4,458.2 1412.4,458.2 1406,454.8 1401.7,458.1 1400.3,461.1 1389.9,459.4 1368,452.5 1253.9,453.3 1248.9,455.8 1249.1,453 1209.9,448.1 1209.7,443.3 1206.2,442.8 1099.4,438.6 1046.7,392.4 1048.3,390.4 1042.7,384.8 1039.5,386.1 1003.2,354.3 996,352.7 994.7,345.7 951.3,351.5 945.2,353.5 946.5,360.4 947.9,360.2 958.3,434.1 978.6,464.1 972.1,467 972.7,470.8 945.9,482.1 945.4,483.8 931.5,483.6 920.6,488.6 920.8,489.7 909.1,495.5 901.3,505.5 862.2,468.7 864.3,465.6 857.7,458.6 853.3,460.4 811.2,420.8 803.8,418.9 801.8,409.9 754.4,415.3 745.4,418.2 747.3,426.5 749,426.3 765,514.6 789,551.5 782.8,551.6 757.5,564.5 744.6,579.1 746,580.8 743.5,581.1 736.2,599.7 737.8,600.6 737.6,602.3 735.6,602.2 733.7,623.1 735.9,623.3 736,624.8 733.8,625.6 737.6,645.2 740,645.9 738.3,647.4 747.1,662.5 758.3,670.6 757.8,671.9Z"/>
+                <clipPath id="sp-hull-mask"><use href="#sp-hull"/></clipPath>
+                <linearGradient id="sp-ink" x1=".64" y1=".04" x2=".5" y2="1">
+                  <stop stop-color="#121d3c"/><stop offset=".4" stop-color="#203a77"/>
+                  <stop offset=".6" stop-color="#363960"/><stop offset=".78" stop-color="#9c4a63"/><stop offset="1" stop-color="#ff615e"/>
+                </linearGradient>
+                <linearGradient id="sp-jet"><stop stop-color="#ff6271" stop-opacity="0"/><stop offset=".7" stop-color="#f84554"/><stop offset="1" stop-color="#fff"/></linearGradient>
+                <linearGradient id="sp-edge"><stop stop-color="#bdc9ff" stop-opacity="0"/><stop offset=".7" stop-color="#c4dfff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+              </defs>
+              <g class="sp-drawing">
+                <use href="#sp-hull" x="-21" y="3" stroke="#5a77c6" stroke-width="1" opacity=".55"/>
+                <use href="#sp-hull" x="-9" y="2" fill="#5468b5" opacity=".16"/>
+                <path fill="url(#sp-jet)" d="M143 583L751 613L751 638Z"/>
+                <path class="sp-plume" fill="url(#sp-jet)" d="M202 601L750 620L752 628Z"/>
+                <path stroke="#f84348" stroke-width="1.5" d="M326 593L725 622M555 607L725 619"/>
+              </g>
+              <use href="#sp-hull" fill="url(#sp-ink)"/>
+              <g clip-path="url(#sp-hull-mask)">
+                <g class="sp-drawing">
+                  <path fill="#142448" opacity=".24" d="M736 417L785 453 855 508 899 531 810 530ZM671 728L1085 642 1382 657 1130 641 997 640ZM1391 454L1591 563 1381 548 1255 484Z"/>
+                  <path stroke="#fff" opacity=".64" stroke-width="1.7" d="M797 554L1070 583 1137 596M1237 555L1480 590M1353 466L1420 466 1482 502M916 472L999 462"/>
+                  <path fill="#ff6664" d="M744 414L803 404 807 416 744 424ZM944 349L998 341 1000 351 945 359Z"/>
+                  <path fill="url(#sp-edge)" d="M1382 601L1720 644 1751 626 1697 635Z"/>
+                  <path class="sp-glint" stroke="url(#sp-edge)" stroke-width="2" d="M701 715L1048 651 1212 645M734 555L1025 570"/>
+                </g>
+                <image class="sp-color" href="./assets/front/valley-flight.webp" width="1920" height="1080" preserveAspectRatio="none"/>
+              </g>
+            </svg>
+          </div>
+        </div>
+        <div class="sp-foreground" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="sp-phase">
+          <div class="sp-phase-label" role="status"><b class="sp-build">下载资源</b><span class="sp-value">0<small>%</small></span></div>
+          <div class="sp-track" role="progressbar" aria-label="开幕加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+        </div>
+      </div>
+    </div></div>
+  </div>
+  <template id="game-interface">
+  <main id="game"><canvas id="battlefield" aria-label="三维即时战略战场"></canvas></main>
+  <header class="topbar">
+    <div class="brand"><span class="emblem" aria-hidden="true">FP</span><div><small>// JOINT SIMULATION</small><strong>终末地工业</strong></div><span class="version">RTS<br><span data-game-version></span></span></div>
+    <div class="resources"><div><small><img class="resource-symbol" src="assets/ui/dispatch-voucher.svg" alt=""> 调度券 <span>VOUCHERS</span></small><strong id="credits">10,000</strong></div><div id="xiranite-resource" hidden><small><img class="resource-symbol" src="assets/ui/xiranite.svg" alt="">息壤 <span>XIRANITE</span></small><strong id="xiranite-stock">0</strong></div><div><small>电力容量 <span>POWER</span></small><strong id="power">—</strong></div><div><small>单位编制 <span>UNITS</span></small><strong id="population">—</strong></div></div>
+    <div class="top-actions"><div id="skill-bar" class="top-skill-bar" aria-label="阵营与干员技能"></div><span id="ai-badge" class="ai-badge"></span><span id="clock">00:00</span><button id="decision-toggle" type="button" aria-label="单兵决策气泡"></button><button id="theme" title="切换界面深浅主题" aria-label="切换深浅主题">深色</button><button id="quality" title="切换渲染质量">画质 · 精细</button><button id="help" title="暂停菜单 / Esc / P" aria-label="打开行动菜单">☰</button></div>
+  </header>
+  <aside class="mission"><span class="eyebrow">01 / 四号谷地</span><h1>联合模拟 · 裂谷演算</h1><p><span class="status-dot"></span><span id="objective">压制敌方总部</span></p><div class="mission-line"><span>投影同步 <b>／</b> 管理员已接入</span></div></aside>
+  <details id="field-guide" class="field-guide" open>
+    <summary aria-label="建设路线与进度">建设指引 <small id="guide-progress"></small></summary>
+    <p>推荐路线 · 不限制你的战术选择</p>
+  </details>
+  <aside id="battle-feed" class="battle-feed" aria-label="战况记录"><div class="feed-caption">战况记录 <small>点击定位</small></div><div id="battle-events" aria-live="polite" aria-relevant="additions"></div></aside>
+  <div id="debug-panel" class="hidden"><span id="fps">— FPS</span><span>F3 关闭调试显示</span></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="field-bounds" aria-hidden="true"></div>
+  <div class="field-mode">
+    <div id="mode-hint" role="status"></div>
+    <div id="touch-orders" hidden>
+      <button type="button" id="touch-rotate" hidden>转向 45°</button>
+      <button type="button" id="touch-cancel">取消</button>
+    </div>
+  </div>
+  <div id="selection-box"></div>
+  <div id="touch-camera" role="group" aria-label="战场视角" hidden>
+    <button type="button" data-camera="zoom-out" aria-label="缩小视角"></button>
+    <button type="button" data-camera="zoom-in" aria-label="放大视角"></button>
+    <button type="button" data-camera="rotate-ccw" aria-label="逆时针旋转"></button>
+    <button type="button" data-camera="rotate-cw" aria-label="顺时针旋转"></button>
+  </div>
+  <div class="side-controls"><button id="home" title="H · 返回基地">⌂<span>基地</span></button><button id="army" title="F2 · 选择作战部队">⚑<span>部队</span></button><button id="repair" title="消耗 250 调度券修复目标区域的己方单位">✚<span>维修</span></button></div>
+  <footer class="command-deck">
+    <section class="map-panel" aria-label="四号谷地战术地图">
+      <div class="radar-screen">
+        <canvas id="minimap" width="320" height="320" aria-label="点击或拖动小地图移动视角"></canvas>
+        <svg class="radar-view" viewBox="0 0 1000 1000" aria-hidden="true"><path/></svg>
+      </div>
+    </section>
+    <section class="selection-panel"><div class="panel-caption"><span>单位信息</span><small id="selected-count">NO SELECTION</small></div><div id="selection-info"></div></section>
+    <section class="actions-panel"><div class="panel-caption"><span id="actions-title">指挥面板</span><small id="action-note"></small></div><div id="actions"></div><div class="control-strip"><span><kbd>左键</kbd> 选择 / 框选</span><span><kbd>右键</kbd> 指令 / Shift 追加</span><span><kbd>方向键</kbd> 视角</span><span><kbd>F</kbd> 攻击移动</span><span><kbd>X</kbd> 停止</span></div></section>
+    <section id="production-queue-panel" class="commander-panel production-panel" aria-label="建筑生产队列"><div class="panel-caption"><span>生产队列</span><small>每座最多9项</small></div><div id="queue"></div><div class="queue-hint">点击条目取消 · 退还该项费用</div></section>
+  </footer>
+
+  <div id="overlay" class="overlay front-overlay"></div>
+  <div id="match-controls" hidden>
+    <select id="player-faction"><option value="endfield">终末地工业</option><option value="hongshan">宏山科学院</option><option value="union">联盟工团</option></select>
+    <select id="enemy-faction"><option value="union">联盟工团</option><option value="endfield">终末地工业</option><option value="hongshan">宏山科学院</option></select>
+    <select id="ai-difficulty"><option value="easy">简单</option><option value="normal" selected>普通</option><option value="hard">困难</option><option value="brutal">冷酷</option></select>
+    <button type="button" id="deploy">开始行动</button>
+    <div class="save-panel"><div id="save-status" role="status">本机存档</div><div class="save-actions"><button id="save-current" disabled>保存当前对局<small>手动档独立保留</small></button><button id="load-manual" disabled>读取手动存档<small id="manual-save-info">暂无存档</small></button><button id="load-auto" disabled>读取自动存档<small id="auto-save-info">暂无存档</small></button></div><small class="save-note">存档保存在当前浏览器与网址。读取会替换当前对局，载入后暂停。</small></div>
+  </div>
+  <div id="result" class="overlay result-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="result-title" aria-describedby="result-text">
+    <div class="result-backdrop" aria-hidden="true"></div>
+    <article class="result-dossier">
+      <div class="result-tri" aria-hidden="true"><i></i><i></i><i></i></div>
+      <header class="result-masthead">
+        <div class="result-brand">
+          <span class="result-brand-mark" aria-hidden="true">FP</span>
+          <span class="result-brand-copy"><small>FRONTIER PROTOCOL</small><b>边境协议</b></span>
+        </div>
+        <div class="result-file">
+          <span id="result-map">四号谷地 / VALLEY IV</span>
+          <span id="result-op">联合演算</span>
+          <span id="result-code" class="result-file-status">OPERATION SECURED</span>
+        </div>
+      </header>
+      <div class="result-body">
+      <div class="result-hero">
+        <div class="result-hero-main">
+          <div class="result-kicker"><span>// MISSION RESULT</span><b id="result-archive">MISSION COMPLETE</b></div>
+          <h2 id="result-title" tabindex="-1">行动完成</h2>
+          <p class="result-en" id="result-en" aria-hidden="true">CORE SUPPRESSED</p>
+          <p class="result-lede" id="result-text">联合演算目标达成，作战记录归档。</p>
+          <div class="result-stamp" id="result-stamp" aria-hidden="true"><b>SECURED</b><small>行动达成</small></div>
+          <span class="result-watermark" aria-hidden="true">04</span>
+        </div>
+        <aside class="result-brief" aria-label="本局任务与演习条件">
+          <div class="result-brief-head"><span>本局任务 / OBJECTIVE</span><b id="result-objective-state" class="result-objective-state" data-state="victory">已达成</b></div>
+          <p class="result-objective" id="result-objective">压制敌方总部</p>
+          <dl class="result-setup" id="result-setup"></dl>
+        </aside>
+      </div>
+      <section class="result-report" aria-labelledby="result-report-title">
+        <div class="result-section-head"><h3 id="result-report-title">战报</h3><small>BATTLE REPORT</small></div>
+        <dl class="result-stats" id="result-stats"></dl>
+        <div id="sim-trace" hidden></div>
+        <div class="result-depots" id="result-depots" aria-label="战场据点控制权"></div>
+      </section>
+      <section class="result-roster" aria-labelledby="result-roster-title">
+        <div class="result-section-head"><h3 id="result-roster-title">部署记录</h3><small>DEPLOYED ROSTER</small><span id="result-roster-note">本局累计部署</span></div>
+        <div id="result-roster"></div>
+      </section>
+      </div>
+      <footer class="result-footer">
+        <span class="result-footer-note"><b>// RECORD</b> 本局演算已结束</span>
+        <div class="result-actions">
+          <button type="button" id="result-return" class="result-btn">返回主界面</button>
+          <button type="button" id="restart" class="result-btn result-btn-primary">重新部署 <span aria-hidden="true">↗</span></button>
+        </div>
+      </footer>
+    </article>
+  </div>
+  <aside id="operator-inspector" class="operator-inspector hidden" aria-label="佩丽卡三维模型检视">
+    <div class="eyebrow">干员档案 / RTS 模型样板</div><h2>佩丽卡<span>PERLICA</span></h2>
+    <img class="inspector-portrait" loading="lazy" decoding="async" src="./assets/perlica-official.png" alt="佩丽卡官方头像参考">
+    <p>银色长发、尖耳轮廓、浅色短裙与灰色外套。模型与动作均为本作制作，按俯视镜头简化。</p>
+    <div class="inspector-spec"><span>角色定位</span><b>电磁远程支援</b><span>演习部署</span><b>唯一干员 / 900 调度券</b><span>重新部署</span><b>指挥核心 / 22 秒</b></div>
+    <div class="pose-label">动作预览</div><div class="pose-buttons"><button data-pose="idle" class="active">待机</button><button data-pose="move">移动</button><button data-pose="attack">攻击</button><button data-pose="moveAttack">移动攻击</button></div>
+    <p class="inspector-help">拖动战场旋转视角 · 滚轮缩放<br>检视时战局暂停，退出后恢复先前状态。</p>
+    <button id="close-inspector">返回战场 <kbd>Esc</kbd></button>
+    <small>电磁压制：E 指定范围，造成 90 伤害并压制 4 秒，冷却 30 秒。技能、数值及部署方式为同人演习设计；工程维修支援沿用现有规则。</small>
+  </aside>
+  </template>
+  <div id="fatal" class="overlay hidden"><div class="briefing"><h2>战场未能加载</h2><p id="fatal-text"></p><button onclick="location.reload()">重新加载</button></div></div>
+  <script type="module" src="./src/launch.js"></script>
+
+</body>
+</html>
