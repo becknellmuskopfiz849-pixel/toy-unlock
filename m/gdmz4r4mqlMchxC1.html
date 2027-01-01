@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/gdmz4r4mqlMchxC1/57975309863936-v175337/"><script>window.__TOY_META__={"toy_id":57975309863936,"author_mid":0,"room":false};window.__TOY_SLUG__="gdmz4r4mqlMchxC1";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=57975309863936;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/gdmz4r4mqlMchxC1/57975309863936-v175337/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#07060d" />
+  <title>动漫斗蛐蛐 · 次元乱斗</title>
+  <script>
+    /* V5.5 低版本 WebView 轻量兼容补丁（现代浏览器自动跳过） */
+    if (typeof Promise !== "undefined" && !Promise.allSettled) {
+      Promise.allSettled = function(ps) {
+        return Promise.all(Array.prototype.slice.call(ps).map(function(p) {
+          return Promise.resolve(p).then(
+            function(v) { return { status: "fulfilled", value: v }; },
+            function(r) { return { status: "rejected", reason: r }; }
+          );
+        }));
+      };
+    }
+    if (!Object.fromEntries) {
+      Object.fromEntries = function(entries) {
+        var o = {};
+        for (var i = 0; i < entries.length; i++) o[entries[i][0]] = entries[i][1];
+        return o;
+      };
+    }
+  </script>
+  <link rel="icon" type="image/png" href="assets/ui/icon.png" />
+  <link rel="apple-touch-icon" href="assets/ui/icon.png" />
+  <link rel="preload" href="assets/fonts/NotoSerifSC-Black.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="assets/ui/title.jpg" as="image" fetchpriority="high" />
+  <script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/theme.css" />
+  <link rel="stylesheet" href="css/stage.css" />
+  <link rel="stylesheet" href="css/ui56.css" />
+  <link rel="stylesheet" href="css/recast.css" />
+  <link rel="stylesheet" href="css/panels.css" />
+  <link rel="stylesheet" href="css/field-guide.css" />
+  <link rel="stylesheet" href="css/combat-feel.css" />
+  <script>(function(){document.documentElement.classList.add("noel-off");})();</script>
+  <link rel="stylesheet" href="css/cricket.css?v=167" />
+  <link rel="stylesheet" href="css/cricket_146.css?v=167" />
+  <link rel="stylesheet" href="css/noel.css" />
+  <link rel="stylesheet" href="css/cricket_147.css?v=167" />
+  <link rel="stylesheet" href="css/cricket_148.css?v=167" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app" class="phone-shell phase-1">
+    <!-- 双阶段背景 -->
+    <div class="bg-stack" aria-hidden="true">
+      <img id="bg-img-p1" class="bg-img active" src="assets/bg/bg_shinjuku.jpg" decoding="async" fetchpriority="low" alt="" />
+      <img id="bg-img-p2" class="bg-img" data-src="assets/bg/bg_shrine.jpg" alt="" />
+      <img id="bg-img-muzan" class="bg-img" data-src="assets/bg/bg_infinity_castle.jpg" alt="" />
+      <img id="bg-domain-void" class="bg-img domain-bg" data-src="assets/bg/domain_void.jpg" alt="" />
+      <img id="bg-domain-love" class="bg-img domain-bg" data-src="assets/bg/domain_mutual_love.jpg" alt="" />
+      <img id="bg-domain-gamble" class="bg-img domain-bg" data-src="assets/bg/domain_gamble.jpg" alt="" />
+      <img id="bg-domain-farmhouse" class="bg-img domain-bg" data-src="assets/bg/domain_farmhouse.jpg" alt="" />
+      <img id="bg-domain-self_embodiment" class="bg-img domain-bg" data-src="assets/bg/domain_self_embodiment.jpg" alt="" />
+      <img id="bg-domain-kaguya_lava" class="bg-img domain-bg" data-src="assets/bg/dim_lava.jpg" alt="" />
+      <img id="bg-domain-kaguya_ice" class="bg-img domain-bg" data-src="assets/bg/dim_ice.jpg" alt="" />
+      <img id="bg-domain-kaguya_gravity" class="bg-img domain-bg" data-src="assets/bg/dim_gravity.jpg" alt="" />
+      <img id="bg-domain-kaguya_sand" class="bg-img domain-bg" data-src="assets/bg/dim_sand.jpg" alt="" />
+      <img id="bg-domain-kaguya_acid" class="bg-img domain-bg" data-src="assets/bg/dim_acid.jpg" alt="" />
+      <img id="bg-domain-iron_mountain" class="bg-img domain-bg" data-src="assets/bg/domain_iron_mountain.jpg" alt="" />
+      <div class="bg-vignette"></div>
+    </div>
+
+    <!-- 全局特效画布：掷骰、粒子、光束、伤害数字 -->
+    <canvas id="vfx-canvas" class="vfx-canvas"></canvas>
+    <div id="hitstop-flash" class="hitstop-flash"></div>
+    <div id="void-ripple" class="void-ripple hidden"></div>
+
+    <!-- ========== 标题页（动漫斗蛐蛐商业封面 + 老版咒术骰战直达界面） ========== -->
+    <section id="screen-title" class="title-screen mode-cricket">
+      <img class="title-art" src="assets/ui/title.jpg" fetchpriority="high" decoding="async" alt="" />
+      <div class="title-shade"></div><div class="poster-frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="ink-home ck-cover-only">
+ <div class="ink-poster" aria-hidden="true">
+   <div class="ink-sun"></div><div class="ink-ray"></div>
+   <div class="cover-panel p0"><img src="assets/ui/cutin_gojo.webp" alt="" fetchpriority="high"></div>
+   <div class="cover-panel p1"><img src="assets/ui/cutin_sasuke.webp" alt="" fetchpriority="high"></div>
+   <div class="cover-panel p2"><img src="assets/ui/cutin_tatsumaki.webp" alt="" fetchpriority="high"></div>
+   <div class="cover-panel p3"><img src="assets/ui/cutin_zenitsu.webp" alt="" fetchpriority="high"></div>
+   <svg class="panel-tear" viewBox="0 0 400 600" preserveAspectRatio="none"><path d="M240 -12L210 121 233 90 204 215 415 164 253 216 315 208 208 243 181 355 201 323 122 590 155 400 139 422 178 250 -12 316 88 268 5 283 178 222Z" fill="#12131a"/><path d="M229 10L199 179 212 162 192 228 393 178 225 232 255 230 191 247 152 410 176 252 82 281 125 260 9 295 187 235Z" fill="#ffde54"/><path d="M127 270L177 230 151 221 187 223 210 165 203 215 279 202 214 234 233 250 201 245 187 315 181 244Z" fill="#fff8db"/></svg>
+   <div class="ink-burst"></div><div class="ink-spatter"></div>
+ </div>
+ <div class="ink-safe">
+ <div class="ink-mast"><div class="ink-edition"><b>次元乱斗</b><i>VOL. 02</i></div>
+ </div>
+ <div class="ink-brand"><svg viewBox="0 0 410 157" role="img" aria-label="动漫斗蛐蛐" class="ink-logo">
+<defs>
+ <path id="fight-glyph" d="M14 23L42 33 35 53 7 36ZM5 49L35 59 23 79 0 60ZM-2 83L54 69 50 5 76 0 76 64 118 55 105 77 76 83 75 126 49 133 53 89 6 100Z"/>
+ <path id="bug-glyph" fill-rule="evenodd" d="M0 25L15 24 15 8 30 5 30 23 45 20 45 71 29 73 29 89 33 88 31 79 41 77 48 105 36 109 35 102 2 114 -3 97 15 93 15 75 0 77ZM11 40L11 61 16 60 16 39ZM29 38L29 59 34 58 34 37ZM49 21L64 19 64 3 78 2 78 18 84 17 84 1 99 0 99 16 118 14 117 109 100 113 100 106 63 110 62 116 46 120ZM62 35V56L67 55V35ZM78 34V54L84 53V33ZM97 32V52L102 51V31ZM62 70V94L67 93V69ZM78 69V92L84 91V68ZM97 67V90L102 89V66Z"/>
+ <g id="ink-name" transform="translate(20 16) skewX(-11)"><use href="#fight-glyph" x="27" y="-8"/><use href="#bug-glyph" x="146" y="7"/><use href="#bug-glyph" x="273" y="7"/></g>
+</defs>
+<path fill="#11111a" d="M1 126L54 80 4 70 53 59 0 5 163 17 209 7 204 18 409 5 385 45 409 41 379 78 409 77 378 93 398 141 282 124 240 145 237 130 11 155 32 124Z"/>
+<g stroke-linejoin="bevel"><use href="#ink-name" transform="translate(1 8)" fill="#ff4924" stroke="#14121a" stroke-width="14"/><use href="#ink-name" fill="#ff5522" stroke="#14121a" stroke-width="13"/><use href="#ink-name" fill="#fff5d9"/></g>
+<g transform="translate(20 11) skewX(-10)"><path fill="#ff5929" d="M-2 2L82 -2 73 31 0 34Z"/><text x="7" y="27" fill="#13121b" font-size="29" font-weight="1000" letter-spacing="4">动漫</text></g>
+<path fill="#ffdb56" d="M0 132L52 112 42 123Z M269 143L383 114 363 132Z M161 29L213 0 191 19Z"/>
+</svg><div><i></i>六轮构筑　自动激斗<i></i></div></div>
+ <div class="ink-actions">
+ <div id="ck-home-rankbar" class="ck-home-rankbar" aria-live="polite"><span id="ck-home-myrank">榜4 排名 <b>未上榜</b></span><i></i><span id="ck-home-total">全服参战 <b>20 人</b></span></div>
+ <button id="btn-title-cricket" disabled><span><svg aria-hidden="true" class="ink-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l4 1 12 12-3 3L4 7z M14 20l6-6M18 18l4 4 M3 21l4-4 M4 14l6 6M7 16l2-2 M14 9l6-6h1v2l-5 6"/></svg>开始斗蛐蛐<svg aria-hidden="true" class="ink-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5l7 7-7 7M13 5l7 7-7 7"/></svg></span></button>
+ <button id="btn-title-legacy" disabled><svg aria-hidden="true" class="ink-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 22V12M7 13v.5M17 14v.5"/></svg>老版玩法·咒术骰战</button>
+ <div class="ink-links">
+ <button id="btn-title-rank" disabled><svg aria-hidden="true" class="ink-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v6a6 6 0 1 1-12 0Z M6 5H2q0 8 6 8 M18 5h4q0 8-6 8 M12 16v4 M7 21h10"/></svg>排行榜</button><button id="btn-title-codex" disabled><svg aria-hidden="true" class="ink-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19l-4-1L6 3l12 2-.5 2M9 8h12v14H9z M12 12h6M12 16h4"/></svg>图鉴</button><button id="btn-title-support" disabled><svg aria-hidden="true" class="ink-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v11h16V10 M2 6.8h20V11H2z M12 7v14 M12 7C10 -1 2 1 6 6L12 7C15 -2 22 2 18 6Z"/></svg>感谢礼</button>
+ </div>
+ <div class="ink-colophon"><span>同人作品 · 非官方</span><i></i>V1.67</div>
+ </div></div></div>
+      <div class="title-scroll">
+      <!-- 老版咒术骰战头部（进入老版玩法时显示，附带圣诞装饰） -->
+      <div class="title-top legacy-cover-only">
+        <div class="title-kicker">JUJUTSU DICE WAR · LEGACY</div>
+        <h1 class="title-logo">咒术<i>骰</i>战</h1>
+        <div class="title-sub">新宿决战 · 六人联军讨伐</div>
+      </div>
+
+      <div class="title-center-menu">
+        <div class="title-load-wrap" id="title-load-wrap"><div class="title-load" id="title-load" role="progressbar" aria-label="资源载入进度" aria-valuemin="0" aria-valuemax="100"><i id="title-load-bar"></i></div><div class="title-load-text" id="title-load-text" aria-live="polite">正在载入…</div></div>
+        <div class="title-start" id="title-start">
+          <!-- 老版·咒术骰战原版入口界面（100% 还原 recast.css 经典设计） -->
+          <div class="legacy-cover-menu legacy-cover-only">
+            <button id="btn-title-start" class="title-entry-btn entry-crusade" disabled>
+              <span class="entry-emblem"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#ffe7a6" d="M12 1h3v3h-1v1h-1v1h-1v1h-1v1H9v1H8v1H7v1H6v1H5v1H4v1H2v-2h1v-1h1v-1h1V9h1V8h1V7h1V6h1V5h1V4h1V3h1z"/><path fill="#d4a052" d="M2 10h2v1h1v1h1v2H5v-1H4v-1H3v-1H2z"/><path fill="#fff7d6" d="M13 2h1v1h-1zM11 4h1v1h-1zM9 6h1v1H9z"/></svg></span>
+              <span class="entry-copy">
+                <strong class="entry-title">讨伐模式</strong>
+                <small class="entry-sub" id="crusade-sub-label">六人联军 · 宿傩 / 辉夜 / 无惨 / 灭霸</small>
+              </span>
+              <span class="entry-arrow">▶</span>
+            </button>
+            <button id="btn-title-endless" class="title-entry-btn entry-endless" disabled>
+              <span class="entry-emblem" id="endless-emblem">∞</span>
+              <span class="entry-copy">
+                <strong class="entry-title">无尽模式</strong>
+                <small class="entry-sub" id="endless-sub-label">无限血量 · 挑战伤害极限</small>
+              </span>
+              <span class="entry-arrow" id="endless-arrow">▶</span>
+            </button>
+            <div class="title-sub-entries three">
+              <button id="btn-title-school" class="title-entry-btn entry-school" disabled>
+                <span class="entry-emblem"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#e3b24a" d="M1 3h14v2H1zM3 5h10v1H3zM2 7h12v1H2z"/><path fill="#c44545" d="M4 5h2v10H4zM10 5h2v10h-2z"/><path fill="#ffe7a6" d="M7 5h2v3H7z"/></svg></span>
+                <span class="entry-copy"><strong class="entry-title">咒术高专<span class="up-dot js-up-dot hidden">UP</span></strong><small class="entry-sub">角色升级</small></span>
+              </button>
+              <button id="btn-legacy-support" class="title-entry-btn entry-support" disabled>
+                <span class="entry-emblem"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#ffe7a6" d="M3 2h3v1H3zM10 2h3v1h-3zM2 3h2v2H2zM6 3h1v2H6zM9 3h1v2H9zM12 3h2v2h-2z"/><path fill="#f59e0b" d="M1 5h14v3H1zM2 8h12v7H2z"/><path fill="#7f1d1d" d="M7 5h2v10H7z"/><path fill="#fde68a" d="M2 5h5v1H2zM9 5h5v1H9z"/></svg></span>
+                <span class="entry-copy"><strong class="entry-title">开发感谢礼</strong><small class="entry-sub">支持解锁</small></span>
+              </button>
+              <button id="btn-legacy-rank" class="title-entry-btn entry-rank" disabled>
+                <span class="entry-emblem"><svg class="px-ico" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><path fill="#fde047" d="M4 1h8v6H4zM2 2h2v1H2zM12 2h2v1h-2zM1 3h1v3H1zM14 3h1v3h-1zM2 6h2v1H2zM12 6h2v1h-2zM5 7h6v1H5zM6 8h4v1H6zM7 9h2v2H7z"/><path fill="#b45309" d="M5 11h6v2H5zM4 13h8v2H4z"/><path fill="#fff7c2" d="M5 2h1v4H5z"/></svg></span>
+                <span class="entry-copy"><strong class="entry-title">排行榜</strong><small class="entry-sub">三榜荣誉</small></span>
+              </button>
+            </div>
+            <button id="btn-back-cricket" class="title-entry-btn ck-back-cricket-btn" disabled>
+              <span>← 返回动漫斗蛐蛐</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="title-bottom">
+
+        <div class="title-note legacy-cover-only">咒术骰战经典版　◆　<b>V6.26</b></div>
+      </div>
+      </div>
+    </section>
+
+    <!-- ========== 开局排阵页 ========== -->
+    <section id="screen-setup" class="screen active">
+      <header class="setup-header">
+        <div class="setup-top-row">
+          <button id="btn-home-setup" class="icon-btn" title="回到主界面" aria-label="回到主界面"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M10 2h4v2h2v2h2v2h2v2h2v3h-3v9h-5v-7h-4v7H5v-9H2v-3h2V8h2V6h2V4h2z"/></svg></button>
+          <h1 class="game-title" id="setup-mode-title">咒术骰战</h1>
+          <div class="setup-mini-btns">
+            <button id="btn-school-setup" class="icon-btn school-btn" title="咒术高专" aria-label="咒术高专"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M1 3h4v1h14V3h4v3h-2v1h-4v3h4v2h-4v8h2v2h-6v-2h1v-8h-4v8h1v2H5v-2h2v-8H3v-2h4V7H3V6H1zM10 7v3h4V7z"/></svg><span class="up-dot js-up-dot hidden">UP</span></button>
+
+            <button id="btn-open-settings-setup" class="icon-btn" title="游戏设置" aria-label="游戏设置"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M9 1h6v3h3V3h2v2h2v3h-2v2h3v5h-3v2h2v2h-2v2h-3v-2h-2v4H9v-4H7v2H4v-2H2v-3h2v-2H1V9h3V7H2V5h2V3h3v2h2zM10 7v1H8v2H7v4h2v2h6v-2h2v-4h-1V8h-2V7z"/></svg></button>
+            <button id="btn-toggle-bgm-setup" class="icon-btn bgm-btn" title="背景音开关" aria-label="背景音开关"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M8 5h4V4h5V3h4v15h-2v2h-5v-2h-1v-3h2v-1h4V8h-4v1h-5v10H8v2H3v-1H2v-4h2v-1h4z"/></svg></button>
+            <button id="btn-open-rules" class="icon-btn" title="规则" aria-label="规则"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M4 2h15v2h2v18H4v-1H2V4h2zM5 5v11h13V5zM6 18v2h12v-2zM8 8h7v2H8zM8 12h6v2H8z"/></svg></button>
+          </div>
+        </div>
+        <div class="setup-sub-row"><span class="pixel-badge" id="setup-mode-badge">V6.26</span><p class="game-sub" id="setup-mode-sub">点角色看技能 · 拖入 I–VI 号位上阵</p></div>
+      </header>
+
+      <div id="setup-pool-preview" class="setup-pool-preview" aria-live="polite"><span class="pool-label">初始骰池</span><span class="setup-pool-type big">大骰 <b id="setup-pool-big">0</b></span><span class="setup-pool-type small">小骰 <b id="setup-pool-small">0</b></span><span class="setup-pool-total">总点数 <b id="setup-pool-ce">0</b></span></div>
+      <!-- V5.6：讨伐 BOSS 选择卡。骰池图标由 ui.js 填进 .bpc-pool；右上角「档案」打开完整规则 -->
+      <div id="boss-picker-bar" class="boss-picker-bar" role="radiogroup" aria-label="选择讨伐BOSS">
+        <div class="bpc-wrap" data-boss="sukuna">
+          <button type="button" class="boss-pick-btn" data-boss="sukuna" role="radio" aria-checked="false" aria-label="讨伐两面宿傩：一阶 4大4小，二阶受肉 5大6小">
+            <span class="bpc-art"><img src="assets/sprites/sukuna.png" decoding="async" fetchpriority="low" alt="" /></span>
+            <span class="bpc-main"><b class="bpc-name">两面宿傩</b><span class="bpc-pool" data-pool="sukuna"></span></span>
+            <span class="bpc-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="bpc-info" data-boss-info="sukuna" aria-label="查看两面宿傩档案">档案</button>
+        </div>
+        <div class="bpc-wrap" data-boss="kaguya">
+          <button type="button" class="boss-pick-btn" data-boss="kaguya" role="radio" aria-checked="false" aria-label="讨伐大筒木辉夜：固定 4大6小，每轮切换五大空间">
+            <span class="bpc-art"><img src="assets/sprites/kaguya.png" decoding="async" fetchpriority="low" alt="" /></span>
+            <span class="bpc-main"><b class="bpc-name">大筒木辉夜</b><span class="bpc-pool" data-pool="kaguya"></span></span>
+            <span class="bpc-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="bpc-info" data-boss-info="kaguya" aria-label="查看大筒木辉夜档案">档案</button>
+        </div>
+        <div class="bpc-wrap" data-boss="muzan">
+          <button type="button" class="boss-pick-btn" data-boss="muzan" role="radio" aria-checked="false" aria-label="讨伐鬼舞辻无惨：固定 2大7小，无限城与鬼化">
+            <span class="bpc-art"><img src="assets/sprites/muzan.png" decoding="async" fetchpriority="low" alt="" /></span>
+            <span class="bpc-main"><b class="bpc-name">鬼舞辻无惨</b><span class="bpc-pool" data-pool="muzan"></span></span>
+            <span class="bpc-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="bpc-info" data-boss-info="muzan" aria-label="查看鬼舞辻无惨档案">档案</button>
+        </div>
+        <div class="bpc-wrap" data-boss="thanos">
+          <button type="button" class="boss-pick-btn" data-boss="thanos" role="radio" aria-checked="false" aria-label="讨伐灭霸：120血固定 5大5小，六颗无限宝石与响指">
+            <span class="bpc-art"><img src="assets/sprites/thanos.png" decoding="async" fetchpriority="low" alt="" /></span>
+            <span class="bpc-main"><b class="bpc-name">灭霸</b><span class="bpc-pool" data-pool="thanos"></span></span>
+            <span class="bpc-check" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="bpc-info" data-boss-info="thanos" aria-label="查看灭霸档案">档案</button>
+        </div>
+      </div>
+      <div class="setup-hex-wrap">
+        <div class="arena-25d-stage setup-stage">
+          <svg id="setup-hex-svg" class="hex-floor-svg" viewBox="0 0 440 430" preserveAspectRatio="xMidYMid meet"></svg>
+          <div id="setup-sprites-layer" class="sprites-layer"></div>
+        </div>
+      </div>
+
+      <div class="lineup-presets-bar" id="lineup-presets-bar">
+        <span class="lp-label">阵容预设</span>
+        <button type="button" class="lp-slot-btn" data-preset="0">＋ 预设1</button>
+        <button type="button" class="lp-slot-btn" data-preset="1">＋ 预设2</button>
+        <button type="button" class="lp-slot-btn" data-preset="2">＋ 预设3</button>
+      </div>
+      <div class="roster-bar-wrap">
+        <div class="roster-head roster-tools"><b><svg class="pixel-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M2 2h9v9H2zM13 2h9v9h-9zM2 13h9v9H2zM13 13h9v9h-9z"/></svg> 角色库</b>
+          <button id="btn-last-lineup" class="mini-link-btn tool-btn" disabled><svg class="pixel-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M9 2h8v2h3v2h2v5h-3V8h-2V6H9v2H7v2h4v2H1V2h2v4h2V4h4zM2 15h3v2h3v2h8v-2h2v-3h4v4h-2v2h-3v2H7v-2H4v-2H2z"/></svg> 沿用上次</button>
+          <button id="btn-random-fill" class="mini-link-btn tool-btn"><svg class="pixel-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M1 5h6v2h2v2h2v3H8v-2H6V8H1zM17 2h2v2h2v2h2v2h-2v2h-2v2h-2V9h-2v3h-2v3h-2v2H9v2H7v1H1v-3h5v-2h2v-2h2v-3h2V8h2V6h3zM13 14h2v2h2v-3h2v2h2v2h2v2h-2v2h-2v2h-2v-4h-3v-2h-1z"/></svg> 随机排阵</button>
+        </div>
+        <div class="carousel-wrap">
+          <button id="btn-carousel-left" class="carousel-arrow" aria-label="向左轮转">◀</button>
+          <div id="setup-roster" class="setup-roster-carousel"></div>
+          <button id="btn-carousel-right" class="carousel-arrow" aria-label="向右轮转">▶</button>
+        </div>
+        <div class="roster-help">拖动换人 · 点击看技能<button id="btn-expand-roster" class="mini-link-btn tool-btn gold">展开全部 〉</button></div>
+      </div>
+
+      <div class="setup-actions"><span class="start-swords"><svg class="pixel-icon" aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M2 1h4v2h2v2h2v2h2v3h-2v2H8v-2H6V8H4V6H2zM19 1h4v5h-2v2h-2v2h-2v2h-2v2h-2v2h-2v2H9v2H7v2H5v2H2v-3h2v-2h2v-2H4v-2H2v-2h3v1h2v1h2v-2h2v-2h2V9h2V7h2V5h2zM15 15h2v-2h2v-2h3v3h-2v2h-2v2h2v2h2v3h-3v-2h-2v-2h-2v-2h-2v-2z"/></svg></span><span id="lineup-count"></span>
+        <button id="btn-start-battle" class="pixel-btn primary big pulse-glow">开始新宿决战</button>
+      </div>
+    </section>
+
+    <!-- ========== 主战斗页面 ========== -->
+    <section id="screen-battle" class="screen">
+      <div class="battle-nav">
+          <span id="round-label" class="round-chip">第 <b>1</b> 轮</span><strong id="mode-label">讨伐模式</strong>
+          <button id="btn-speed" class="spd-btn" type="button" title="战斗速度（点击切换）" aria-label="战斗速度 1 倍"><b id="spd-val">1</b>×</button>
+          <div class="top-meta">
+              <button id="btn-home-ingame" class="icon-btn" title="回到主界面（自动保存）" aria-label="回到主界面"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M10 2h4v2h2v2h2v2h2v2h2v3h-3v9h-5v-7h-4v7H5v-9H2v-3h2V8h2V6h2V4h2z"/></svg></button>
+              <button id="btn-settings-ingame" class="icon-btn" title="游戏设置" aria-label="游戏设置"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M9 1h6v3h3V3h2v2h2v3h-2v2h3v5h-3v2h2v2h-2v2h-3v-2h-2v4H9v-4H7v2H4v-2H2v-3h2v-2H1V9h3V7H2V5h2V3h3v2h2zM10 7v1H8v2H7v4h2v2h6v-2h2v-4h-1V8h-2V7z"/></svg></button>
+              <button id="btn-restart-ingame" class="icon-btn" title="重开一局" aria-label="重开一局"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M9 2h8v2h3v2h2v5h-3V8h-2V6H9v2H7v2h4v2H1V2h2v4h2V4h4zM2 15h3v2h3v2h8v-2h2v-3h4v4h-2v2h-3v2H7v-2H4v-2H2z"/></svg></button>
+              <button id="btn-rules-ingame" class="icon-btn" title="规则" aria-label="规则"><svg class="pixel-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M4 2h15v2h2v18H4v-1H2V4h2zM5 5v11h13V5zM6 18v2h12v-2zM8 8h7v2H8zM8 12h6v2H8z"/></svg></button>
+            </div></div>
+      <header class="top-bar">
+        <div class="boss-emblem-col">
+          <div class="boss-emblem"><img id="boss-emblem-img" class="p1" src="assets/sprites/sukuna.png" decoding="async" fetchpriority="low" alt="" /></div>
+
+        </div>
+        <div class="boss-main">
+          <div class="boss-row boss-head">
+            <span class="boss-name">两面宿傩</span>
+            <span class="boss-label" id="boss-phase-label">壹阶段 · 惠宿形态</span>
+            <span class="spacer"></span>
+
+          </div>
+          <div class="boss-hp-wrap">
+            <div class="hp-bar-track">
+              <div id="boss-hp-ghost" class="hp-bar-ghost" style="width: 100%;"></div>
+              <div id="boss-hp-fill" class="hp-bar-fill" style="width: 100%;"></div>
+              <div class="hp-bar-ticks"></div>
+              <div class="hp-half-mark" id="hp-half-mark" title="50 血真身受肉线"></div>
+            </div>
+            <span class="hp-num" id="boss-hp-wrap-num"><span id="boss-hp-text">100</span><small id="boss-hp-denom">/100</small></span>
+          </div>
+          <div id="thanos-stones-bar" class="thanos-stones-bar hidden" aria-label="无限宝石"></div>
+          <div id="muzan-status-bar" class="muzan-status-bar hidden" aria-label="无惨无限城战术状态"></div>
+          <div class="boss-row boss-foot">
+            <span class="lbl">宿傩骰池</span>
+            <span class="boss-pool" id="boss-pool" aria-label="宿傩骰池"></span>
+            <span class="spacer"></span>
+          </div>
+          <div id="boss-conditions"></div>
+        </div>
+      </header>
+
+      <div class="status-strip">
+        <div id="turn-banner" class="turn-banner">轮到我方投掷骰子</div>
+        <div id="intent-caption" class="hidden"></div>
+        <div class="status-pills">
+          <span id="pill-court" class="pill hidden">法庭 ×0</span>
+          <span id="pill-bf" class="pill bf hidden">黑闪 ×0</span>
+          <span id="pill-buff" class="pill buff hidden"></span>
+        </div>
+      </div>
+
+      <main id="arena-wrap" class="arena-wrap">
+        <div id="court-crest" class="court-crest hidden">诛伏赐死 · 法庭开庭</div>
+        <div id="arena-25d-stage" class="arena-25d-stage">
+          <svg id="hex-svg" class="hex-floor-svg" viewBox="0 0 440 430" preserveAspectRatio="xMidYMid meet"></svg>
+          <div id="battle-sprites-layer" class="sprites-layer"></div>
+        </div>
+        <div id="arena-fx" class="arena-fx"></div>
+      </main>
+
+      <footer id="bottom-panel" class="bottom-panel">
+        <div id="battle-guide" class="battle-guide hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="tray-idle" class="tray-state active">
+          <div class="tray-pool-box">
+            <div class="tray-caption">我方骰池<small id="pool-count"></small></div>
+            <div id="player-pool-dice" class="scattered-dice"></div>
+          </div>
+          <button id="btn-roll" class="roll-circle-btn" aria-label="投骰"><b>投</b></button>
+        </div>
+
+        <div id="tray-rolling" class="tray-state">
+          <div class="tray-caption" id="rolling-caption"></div>
+          <div id="rolling-dice-stage" class="rolling-stage"></div>
+        </div>
+
+        <div id="tray-select" class="tray-state">
+          <div class="tray-caption" id="selection-pool"></div>
+          <div id="fj-preview" hidden><b></b><span></span></div>
+          <div id="select-dice-groups" class="select-groups"></div>
+          <div class="inject-actions"><button id="btn-confirm-inject" class="pixel-btn primary full" disabled>确认注入</button><button id="btn-reversal" class="pixel-btn gold" type="button">反转术式 3/3</button></div>
+        </div>
+
+        <div id="tray-prophecy" class="tray-state">
+          <div class="tray-caption" id="prophecy-caption">【预言】选1颗骰子注入存活角色</div>
+          <div id="prophecy-dice-list" class="select-groups"></div>
+        </div>
+
+        <div id="tray-action" class="tray-state">
+          <div id="action-prompt" class="action-prompt">结算中...</div>
+          <div id="action-buttons" class="action-buttons"></div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- ========== 战斗结果页面（V5.1：照 V5 竖版战报图的样子，按钮固定在底部） ========== -->
+    <!-- [开发设计规范提醒 · 结算页布局]
+         结算页（#screen-result）面向各类尺寸手机/PC 竖屏，请遵循弹性自适应布局原则（勿写死固定像素高度导致小屏溢出或大屏下方留白）：
+         1. 无论屏幕多大，结算页均应单屏完整展示、无需滚动，且各模块（顶部战果、MVP、6人阵容、伤害条、底部按钮）按比例紧凑布满整屏、布局规范合理；
+         2. 顶部区域仅展示核心信息（讨伐联军溃败/祓除XXX、排行榜情况、新增与累计胜场数），避免冗余信息挤压正文空间。 -->
+    <section id="screen-result" class="screen">
+      <div class="rp-card" id="result-card">
+        <div class="rp-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+        <div id="result-mode-round"></div>
+        <div class="rp-head">
+          <div id="result-emblem" class="rp-title win"><span>祓除两面宿傩</span></div>
+
+          <div class="report-rank" id="report-rank"></div>
+        </div>
+        <div id="result-win-banner" class="rp-win-banner hidden" role="status" aria-live="polite"></div>
+        <div class="result-notice hidden" id="result-notice" role="status" aria-live="polite"></div>
+        <div class="rp-mvp" id="report-mvp"></div>
+        <div id="result-bf-banner" class="rp-bf hidden"><span class="rp-bf-ico" aria-hidden="true">黑</span><span id="result-bf-value"></span></div>
+        <div id="result-portraits" class="rp-lineup"></div>
+        <div class="report-titles rp-titles hidden" id="report-titles"><span class="titles-label">称号</span><div id="title-list"></div></div>
+        <div class="rp-bars">
+          <div class="rp-bars-head"><span>全队伤害　<b id="result-total"></b></span><button type="button" id="fj-result">战斗日志</button><span class="report-legend"><span class="legend-dmg">伤害</span><span class="legend-ce">咒力量</span></span></div>
+          <div id="report-partial" class="report-partial hidden">旧存档：咒力与新增事件仅统计续战后</div>
+          <div id="result-dmg-bars" class="rp-rows"></div>
+        </div>
+      </div>
+      <div class="rp-actions">
+        <button id="btn-replay" class="pixel-btn primary">再来一局</button>
+        <button id="btn-save-report" class="pixel-btn gold">一键战绩海报</button>
+        <button id="btn-result-school" class="pixel-btn rp-school">咒术高专<span class="up-dot js-up-dot hidden">UP</span></button>
+        <button id="btn-result-home" class="pixel-btn">回主界面</button>
+      </div>
+      <div class="report-bubble hidden" id="title-bubble" role="status"></div>
+    </section>
+
+    <!-- 大招过场 -->
+    <div id="cutin-layer" class="cutin-layer hidden">
+      <div class="cutin-strip" id="cutin-strip">
+        <img id="cutin-img" src="" alt="" />
+        <div class="cutin-text">
+          <div id="cutin-kicker" class="cutin-kicker">DOMAIN EXPANSION</div>
+          <div id="cutin-title" class="cutin-title">无量空处</div>
+          <div id="cutin-sub" class="cutin-sub"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="kusakabe-slash-layer" class="kusakabe-slash-layer hidden"><img class="kusakabe-slash-img" src="assets/sprites/kusakabe_slash.png" loading="lazy" decoding="async" fetchpriority="low" alt="日下部三段斩" /></div>
+    <div id="drag-ghost" class="drag-ghost hidden"></div>
+    <div id="modal-backdrop" class="modal-backdrop hidden"><div id="modal-box" class="modal-box"></div></div>
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/toy_sdk.js?v=167"></script>
+  <script src="js/progression.js"></script>
+  <script src="js/sprites_meta.js"></script>
+  <script src="js/sfx_samples.js"></script>
+  <script src="js/pixel.js"></script>
+  <script src="js/audio.js?v=167"></script>
+  <script src="js/pixelfx_atlas.js"></script>
+  <script src="js/vfx.js"></script>
+  <script src="js/stage.js"></script>
+  <script src="js/vfx5.js"></script>
+  <script src="js/vfx56.js"></script>
+  <script src="js/vfx59.js"></script>
+  <script src="js/dice.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/sukuna-cut.js"></script>
+  <script src="js/field-guide.js"></script>
+  <script src="js/combat-feel.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/preload.js"></script>
+  <script src="js/battle-state.js"></script>
+  <script src="js/battle-round.js"></script>
+  <script src="js/battle-rules.js"></script>
+  <script src="js/battle-skills.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/cricket_data.js?v=167"></script>
+  <script src="js/cricket_pixel_art.js?v=167"></script>
+  <script src="js/cricket_engine.js?v=167"></script>
+  <script src="js/cricket_vfx.js?v=167"></script>
+  <script src="js/cricket_sound.js?v=167"></script>
+  <script src="js/cricket_director.js?v=167"></script>
+  <script src="js/cricket_frames.js?v=167"></script>
+  <script src="js/cricket_action_fx.js?v=167"></script>
+  <script src="js/cricket_cues.js?v=167"></script>
+  <script src="js/cricket_fighter_stage.js?v=167"></script>
+  <script src="js/cricket_insights.js?v=167"></script>
+  <script src="js/cricket_illustrations.js?v=167"></script>
+  <script src="js/cricket_gallery.js?v=167"></script>
+  <script src="js/cricket_status.js?v=167"></script>
+  <script src="js/cricket_choreography.js?v=167"></script>
+  <link rel="stylesheet" href="css/cricket_reel.css?v=167">
+  <script src="js/cricket_reel.js?v=167"></script>
+  <script src="js/cricket_show.js?v=167"></script>
+  <script src="js/cricket_techniques.js?v=167"></script>
+  <script src="js/ck_fx_atlas.js?v=167"></script>
+  <script src="js/ck_fx_atlas164.js?v=167"></script>
+  <script src="js/ck_fx_core.js?v=167"></script>
+  <script src="js/ck_fx_director.js?v=167"></script>
+  <script src="js/ck_fx_s.js?v=167"></script>
+  <script src="js/ck_fx_s1.js?v=167"></script>
+  <script src="js/ck_fx_s2.js?v=167"></script>
+  <script src="js/ck_fx_v164.js?v=167"></script>
+  <script src="js/ck_fx_a.js?v=167"></script>
+  <script src="js/ck_fx_b.js?v=167"></script>
+  <script src="js/ck_fx_status.js?v=167"></script>
+  <script src="js/cricket_ui.js?v=167"></script>
+  <script src="js/boot.js"></script>
+  <script src="js/noel.js"></script>
+</body>
+</html>

@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-perf="min">
+<head><base href="https://www.bilibilitoy.com/toy/toy350/68512089390080-v175316/"><script>window.__TOY_META__={"toy_id":68512089390080,"author_mid":0,"room":false};window.__TOY_SLUG__="toy350";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=68512089390080;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/toy350/68512089390080-v175316/index.html");}</script>
+<script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<script>window.TOY_TARGET=1;window.__DOULUO_CLOUD="https://api.xuanshiyun.cn";window.__DOULUO_CLOUD_ALT="https://my.u4249194.nyat.app:31043";document.addEventListener("DOMContentLoaded",function(){try{document.body.classList.add("toy-mode");}catch(e){}});</script>
+<style>body.toy-mode [data-act^="recharge"],body.toy-mode .ticket-plus,body.toy-mode .rc-donate,body.toy-mode #rechargePop{display:none!important}</style>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>斗罗魂师之路 · 魂师养成</title>
+<link rel="icon" href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23120c1c'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%23d7b26a' stroke-width='3'/%3E%3Ctext x='32' y='42' font-size='23' text-anchor='middle' fill='%23e8d9b0' font-family='serif'%3E魂%3C/text%3E%3C/svg%3E">
+<meta name="theme-color" content="#0d0e0d">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="斗罗魂师">
+<link rel="stylesheet" id="perf-css" href="b1.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="pf-css" href="b2.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="tutBookCSS" href="b3.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="theme-min-css" href="b4.v4241.css?v=4.24.1">
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<link rel="stylesheet" href="b5.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="opickCss" href="b6.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="chargeStyle" href="b7.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="nyact-style" href="b8.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="art4120Style" href="b9.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="icp-beian-style" href="b10.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="v424-style" href="b11.v4241.css?v=4.24.1">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body class="lobby-lock">
+<link rel="stylesheet" id="qscss" href="b12.v4241.css?v=4.24.1">
+<div id="qs" aria-live="polite">
+ <div class="qsbox">
+  <div class="qring">魂</div>
+  <h1>斗罗魂师之路</h1>
+  <div class="qsmsg" id="qsMsg">正在进场…</div>
+  <div class="qsbar"><i id="qsBar"></i></div>
+  <div class="qstip" id="qsTip">首次进入要下载约 1.2MB，下完就存在本机，之后打开秒进</div>
+  <div class="qserr" id="qsErr"></div>
+  <div class="qsact" id="qsAct"></div>
+ </div>
+</div>
+<script src="b13.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" href="b14.v4241.css?v=4.24.1">
+
+<div id="bootScreen">
+  <div class="boot-logo" id="bootLogo">
+    <svg viewBox="0 0 200 200" aria-hidden="true">
+      <circle cx="100" cy="100" r="86" fill="none" stroke="#6f572a" stroke-width="1"/>
+      <circle cx="100" cy="100" r="71" fill="none" stroke="#d9b45a" stroke-width="1.6"/>
+      <circle cx="100" cy="100" r="64" fill="none" stroke="#8a6d34" stroke-width=".7"/>
+      <g fill="#d9b45a">
+        <circle cx="100" cy="14" r="3.2"/><circle cx="155.3" cy="34.1" r="3.2"/>
+        <circle cx="184.7" cy="85.1" r="3.2"/><circle cx="174.5" cy="143" r="3.2"/>
+        <circle cx="129.4" cy="180.8" r="3.2"/><circle cx="70.6" cy="180.8" r="3.2"/>
+        <circle cx="25.5" cy="143" r="3.2"/><circle cx="15.3" cy="85.1" r="3.2"/>
+        <circle cx="44.7" cy="34.1" r="3.2"/>
+      </g>
+      <text x="100" y="122" text-anchor="middle" font-family="Songti SC,STSong,serif"
+            font-size="58" fill="#f0d892">魂</text>
+    </svg>
+    <div class="boot-word serif">斗罗魂师之路</div>
+    <div class="boot-sub">魂 师 养 成 · 云 端 共 修</div>
+  </div>
+  <div class="boot-load" id="bootLoad" role="status" aria-label="正在加载">
+    <div class="bl-ring" aria-hidden="true"></div>
+    <div class="bl-text">LOADING</div>
+    <div class="bl-prog"><i id="blProgBar"></i></div>
+    <div class="bl-stage" id="blStage">正在读取本地存档</div>
+  </div>
+  <div class="boot-health" id="bootHealth">
+    <div class="bh-kicker">DOULUO SOUL ROAD</div>
+    <div class="bh-title">健康游戏忠告</div>
+    <div class="bh-lines">抵制不良游戏，拒绝盗版游戏。<br>注意自我保护，谨防受骗上当。<br>适度游戏益脑，沉迷游戏伤身。<br>合理安排时间，享受健康生活。</div>
+    <div class="bh-rule"></div>
+  </div>
+</div>
+
+<div id="syncPill" role="status" aria-live="polite"><i></i><span id="syncPillTxt">正在同步云端存档…</span></div>
+
+<header>
+  <div class="hero">
+    <div class="avatar serif" id="avatar" data-act="avaOpen" title="点头像换头像">魂</div>
+    <div class="hero-id">
+      <div class="hero-kicker" id="hkicker">魂师之路 · 修行卷</div>
+      <h1 id="hname" class="serif"><span id="hnameTxt" class="hn-txt">无名魂师</span><span class="hn-vip" id="hnameVip"></span><span class="pw-badge" id="hnamePw" title="战力"><b>战力</b><em id="hnamePwNum">0</em></span></h1>
+      <div class="sub" id="hsub">尚未觉醒武魂 · 点击「魂师」开始</div>
+    </div>
+  </div>
+  <div class="hudmid">
+    <div class="hud-level">
+      <span class="hud-lv" id="hudlv">Lv 1</span>
+      <span class="hud-rank" id="hudrank">未觉醒</span>
+      <span class="hud-ring" id="hudring">魂环 0/9</span>
+    </div>
+    <div class="hud-track"><i id="hudexpbar"></i></div>
+    <div class="hud-meta">
+      <span id="hudexptxt">修为 0 / 100</span>
+      <button class="hud-goal" id="hudgoal" data-act="view" data-id="daily">下一程 · 修行指引</button>
+    </div>
+  </div>
+  <div class="wallet">
+    <span class="chip"><i>金魂币</i><b class="mono" id="wgold">0</b></span>
+    <span class="chip"><i>斗魂币</i><b class="mono" id="wdouhun">0</b></span>
+    <span class="chip"><i>钻石</i><b class="mono" id="wdiamond">0</b></span>
+    <span class="chip ticket-chip" id="wticketChip"><i>点券</i><b class="mono" id="wticket">0</b><button class="ticket-plus" type="button" data-act="rechargeOpen" aria-label="兑换点券" title="兑换点券">+</button></span>
+    <button class="wallet-shop" type="button" data-act="pointShopOpen" aria-label="点券商店" title="点券商店">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.4 8.2h15.2l-1.3 11.2H5.7L4.4 8.2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M4.4 8.2 6 4.6h12l1.6 3.6M9 12.4v3.6m6-3.6v3.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span>点券商店</span><em>限定</em>
+    </button>
+    <span class="chip"><i>魂力</i><b class="mono" id="wmp">100</b></span>
+    <span class="chip chip-power" data-act="powerBoard" title="点开看战力拆解"><i>战力</i><b class="mono" id="wpower">0</b><span class="chip-more">拆解</span></span>
+    <span class="chip cloud" id="wcloud" title="本机云端"><i>云端</i><b id="wcloudtxt">连接中</b></span>
+  </div>
+  <button class="hset" type="button" data-act="view" data-id="setting" aria-label="设置" title="设置 · 账号 音画 教程 头像框">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4v2.6M12 18v2.6M3.4 12h2.6M18 12h2.6M6 6l1.8 1.8M16.2 16.2l1.8 1.8M18 6l-1.8 1.8M6 18l1.8-1.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.1" fill="currentColor"/></svg>
+    <span>设置</span>
+  </button>
+</header>
+
+<div id="topScrim" aria-hidden="true"></div>
+<button class="hset-m" type="button" style="position:fixed;top:calc(env(safe-area-inset-top,0px) + 58px);right:14px;z-index:999;width:42px;height:42px;border-radius:12px;display:none;align-items:center;justify-content:center;gap:5px;padding:0;margin:0;background:linear-gradient(135deg,#ff5ccc,#8b5cff 60%,#3df0ff);border:1px solid rgba(255,255,255,.40);box-shadow:0 6px 18px rgba(139,92,255,.55);color:#fff;font-size:10px;letter-spacing:1.4px;font-family:inherit;cursor:pointer;backdrop-filter:blur(6px)" data-act="view" data-id="setting" aria-label="设置" title="设置 · 账号 音画 教程 头像框">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M19.4 13.2l1.6 1.2-1.7 2.9-1.9-.6a6.6 6.6 0 01-1.7 1l-.3 2h-3.4l-.3-2a6.6 6.6 0 01-1.7-1l-1.9.6L4.4 14.4l1.6-1.2a6.9 6.9 0 010-2l-1.6-1.2 1.7-2.9 1.9.6a6.6 6.6 0 011.7-1l.3-2h3.4l.3 2a6.6 6.6 0 011.7 1l1.9-.6 1.7 2.9-1.6 1.2a6.9 6.9 0 010 2z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>
+  <span>设置</span>
+</button>
+
+<div class="fabs hide" id="fabs">
+  <button class="mailfab" id="friendFab" data-act="view" data-id="friend" aria-label="好友" title="好友">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.2" r="3.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M2.8 19.2c0-3.1 2.8-5.1 6.2-5.1s6.2 2 6.2 5.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="17.2" cy="9.4" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M16 14.2c2.9-.2 5 1.6 5 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    <span class="mfab-badge" id="friendBadge" style="display:none">0</span>
+  </button>
+  <button class="mailfab" id="chatFab" data-act="view" data-id="chat" aria-label="世界聊天" title="世界聊天">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 11.5c0 4-3.9 7.2-8.7 7.2-1 0-2-.1-2.9-.4L4.4 20l1.2-3.4c-1.1-1.3-1.8-3-1.8-5 0-4 3.9-7.2 8.7-7.2s8.3 3.2 8.3 7.1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="8.4" cy="11.3" r=".9" fill="currentColor"/><circle cx="12" cy="11.3" r=".9" fill="currentColor"/><circle cx="15.6" cy="11.3" r=".9" fill="currentColor"/></svg>
+  </button>
+  <button class="mailfab" id="mailFab" data-act="view" data-id="mail" aria-label="邮件" title="邮件">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 7.2 12 13l8.5-5.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="mfab-badge" id="mailBadge">0</span>
+  </button>
+</div>
+
+<main>
+  <div id="chatTick" class="ctick" data-act="view" data-id="chat" title="点开世界频道"></div>
+<nav id="nav"></nav>
+  <button id="navMini" aria-label="展开导航栏"><span></span></button>
+  <section id="view"></section>
+</main>
+
+<!-- 1.36.0 扩展槽入口：世界消息条上方那一格的最右 -->
+<button class="extfab hide" id="extFab" type="button" aria-label="扩展槽" title="扩展槽 · 新玩法入口">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.6v14.8M4.6 12h14.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></svg>
+</button>
+<div id="toast"></div>
+<div id="boneTip"></div>
+<div id="gearMask" class="popmask" data-act="gearDissolveClose"></div>
+<div id="rankFoe"></div>
+<div id="rankMatch"></div>
+<div id="noticePop">
+  <div class="np-card">
+    <div class="np-top"><span>全服公告</span><button id="npClose" class="np-x" type="button">×</button></div>
+    <div class="np-msg" id="npMsg"></div>
+    <button id="npOk" class="btn gold" type="button" style="width:100%;margin-top:12px">知道了</button>
+  </div>
+</div>
+
+<div id="rainPop" class="rain-mask">
+  <div class="rain-card">
+    <div class="rain-head">
+      <div><div class="rain-kicker">全服红包雨 · 每日四场</div><div class="rain-title" id="rainTitle">红包雨</div></div>
+      <button class="rain-x" type="button" data-act="rainClose">×</button>
+    </div>
+    <div id="rainBody"></div>
+  </div>
+</div>
+
+<div id="recentPop" class="recent-mask">
+  <div class="recent-card">
+    <div class="recent-top">
+      <div><div class="k">DOULUO · 近期公告</div><h2>近期公告</h2></div>
+      <button class="recent-x" type="button" data-act="recentClose">×</button>
+    </div>
+    <div class="recent-tabs" id="recentTabs"></div>
+    <div class="recent-body" id="recentBody"></div>
+    <div class="recent-foot">当前版本 v<span id="recentVer">…</span> · 活动每日 0 点刷新，红包雨每天 12:00 / 17:00 / 19:00 / 22:00</div>
+  </div>
+</div>
+
+<div id="activitySpot" class="spot-mask">
+  <div class="spot-card" id="spotCard">
+    <div class="spot-k">活动最新事</div>
+    <h2 id="spotTitle">限定武魂</h2>
+    <p id="spotBody"></p>
+    <div class="spot-row" id="spotRow"></div>
+    <div class="spot-acts">
+      <button class="btn gold" type="button" data-act="activitySpotGo">去活动页</button>
+      <button class="btn ghost" type="button" data-act="activitySpotClose">知道了</button>
+    </div>
+  </div>
+</div>
+
+<div id="lobby">
+  <div class="lbb-bg" aria-hidden="true"></div>
+  <div class="lbb-shell">
+    <div class="lbb-left">
+      <div class="lbb-brand">
+        <div class="lbb-brand-top">
+          <span class="lbb-brand-en">DOULUO · SOUL MASTER</span>
+          <span class="lbb-seal">魂</span>
+        </div>
+        <b class="lbb-brand-cn">斗罗魂师之路</b>
+        <div class="lbb-brand-rule"><span>ARCADE EDITION</span><span>2026</span></div>
+        <div class="lbb-brand-sub"><span>神王临世 · 魂兽叩关</span><em>街机大厅</em></div>
+      </div>
+
+      <div class="lbb-promo" role="button" tabindex="0" data-lobby-go="activity" aria-label="进入活动">
+        <span class="pr-k">EVENT // 主题活动</span>
+        <div class="lbb-promo-in"><span class="pr-t">神王临世 · 元旦灵眸</span></div>
+      </div>
+
+      <div class="lbb-side">
+        <button type="button" class="lbb-sbtn bug" data-lobby-go="setting" data-lobby-scroll="bugText" aria-label="反馈 BUG">
+          <span class="sb-ic">!</span>
+          <span class="sb-tx"><b>反馈 BUG</b><span>遇到问题？直接发给开发者</span></span>
+          <span class="sb-arrow">›</span>
+        </button>
+        <button type="button" class="lbb-sbtn cheat" data-lobby-go="setting" data-lobby-scroll="cheat" aria-label="举报外挂">
+          <span class="sb-ic">✚</span>
+          <span class="sb-tx"><b>举报外挂</b><span>发现开挂？账号安全与自检</span></span>
+          <span class="sb-arrow">›</span>
+        </button>
+        <button type="button" class="lbb-sbtn me" data-lobby-go="stats" aria-label="个人主页">
+          <span class="sb-ic"><img src="art/ava_tang3.webp" alt="魂师头像"></span>
+          <span class="sb-tx"><b>个人主页</b><span>战绩 · 账号 · 魂师档案</span></span>
+          <span class="sb-arrow">›</span>
+        </button>
+      </div>
+
+      <div class="lbb-foot">
+        <span>DOULUO STUDIO · v<b id="lobbyVer">4.19.0</b></span>
+        <span>点击即进入 · 自动存档</span>
+      </div>
+    </div>
+
+    <div class="lbb-center" aria-label="魂师舞台">
+      <div class="lbb-stage-top">
+        <span class="lbb-tag">PLAYER 01 // READY</span>
+        <span class="lbb-tag cyan">SERVER ONLINE</span>
+      </div>
+      <div class="lbb-hero-wrap">
+        <div class="lbb-hero-card">
+          <img src="art/cards/01.webp" alt="魂师主视觉">
+          <div class="lbb-hero-name"><b id="lbbName">无名魂师</b><span id="lbbLv">Lv.1 · 等待觉醒</span></div>
+          <div class="lbb-sticker" id="lbbSoul">蓝银草</div>
+        </div>
+      </div>
+      <div class="lbb-enter" id="lobbyEnter" role="button" tabindex="0" aria-label="点击进入游戏">
+        <b>点击进入游戏</b>
+        <span id="lobbySub">魂师之路 · 从这儿开始</span>
+      </div>
+      <div class="lbb-stage-bottom">
+        <span class="hot">魂师</span><span>猎魂兽</span><span>活动</span><span>斗魂场</span><span>商城</span><span>点击右侧菜单直达玩法</span>
+      </div>
+    </div>
+
+    <div class="lbb-right">
+      <div class="lbb-user" role="button" tabindex="0" data-lobby-go="stats" aria-label="魂师档案">
+        <img id="lbbAvatar" src="art/ava_tang3.webp" alt="头像">
+        <div class="lu-tx"><b id="lbbUserName">点击进入游戏</b><span id="lbbUserMeta">战力 — · 魂环 0/9</span></div>
+        <span class="lu-go">档案 ›</span>
+      </div>
+
+      <div class="lbb-menu-head"><b>选择玩法</b><span>SELECT MODE // GO</span></div>
+
+      <div class="lbb-modes">
+        <div class="lbb-mode m01" role="button" tabindex="0" data-lobby-go="soul" aria-label="进入魂师">
+          <div class="lm-top"><span class="lm-no">01</span><span class="lm-en">SOUL</span><span class="lm-go">GO ›</span></div>
+          <div class="lm-main">
+            <div><b class="lm-name">魂师</b><span class="lm-subtxt">属性 · 魂环 · 魂骨 · 武魂</span></div>
+            <span class="lm-ico">💠</span>
+          </div>
+          <div class="lm-sub">
+            <button type="button" data-lobby-go="soul">属性</button>
+            <button type="button" data-lobby-go="rings">魂环</button>
+            <button type="button" data-lobby-go="cards">卡牌</button>
+          </div>
+        </div>
+
+        <div class="lbb-mode m02" role="button" tabindex="0" data-lobby-go="hunt" aria-label="进入猎场">
+          <div class="lm-top"><span class="lm-no">02</span><span class="lm-en">HUNT</span><span class="lm-go">GO ›</span></div>
+          <div class="lm-main">
+            <div><b class="lm-name">猎场</b><span class="lm-subtxt">魂兽 · 副本 · 兽潮</span></div>
+            <span class="lm-ico">⚔️</span>
+          </div>
+          <div class="lm-sub">
+            <button type="button" data-lobby-go="hunt">找环</button>
+            <button type="button" data-lobby-go="dungeon">副本</button>
+            <button type="button" data-lobby-go="brush">兽潮</button>
+          </div>
+        </div>
+
+        <div class="lbb-mode m03" role="button" tabindex="0" data-lobby-go="activity" aria-label="进入活动">
+          <div class="lm-top"><span class="lm-no">03</span><span class="lm-en">EVENT</span><span class="lm-go">GO ›</span></div>
+          <div class="lm-main">
+            <div><b class="lm-name">活动</b><span class="lm-subtxt">神王临世 · 全服异象</span></div>
+            <span class="lm-ico">🔥</span>
+          </div>
+          <div class="lm-action">进入活动 <em>GO ›</em></div>
+        </div>
+
+        <div class="lbb-mode m04" role="button" tabindex="0" data-lobby-go="rank" aria-label="进入斗魂场">
+          <div class="lm-top"><span class="lm-no">04</span><span class="lm-en">DUEL</span><span class="lm-go">GO ›</span></div>
+          <div class="lm-main">
+            <div><b class="lm-name">斗魂场</b><span class="lm-subtxt">排位 · 训练 · 通缉</span></div>
+            <span class="lm-ico">🏆</span>
+          </div>
+          <div class="lm-sub">
+            <button type="button" data-lobby-go="rank">排位</button>
+            <button type="button" data-lobby-go="dummy">训练</button>
+            <button type="button" data-lobby-go="wanted">通缉</button>
+          </div>
+        </div>
+
+        <div class="lbb-mode m05" role="button" tabindex="0" data-lobby-go="shop" aria-label="进入商城">
+          <div class="lm-top"><span class="lm-no">05</span><span class="lm-en">SHOP</span><span class="lm-go">GO ›</span></div>
+          <div class="lm-main">
+            <div><b class="lm-name">商城</b><span class="lm-subtxt">货架 · 交易行 · 背包</span></div>
+            <span class="lm-ico">🛒</span>
+          </div>
+          <div class="lm-sub">
+            <button type="button" data-lobby-go="shop">商城</button>
+            <button type="button" data-lobby-go="market">交易行</button>
+            <button type="button" data-lobby-go="bag">背包</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="lbb-utils">
+        <button type="button" class="lbb-util" data-lobby-go="sect"><span class="uic">🏯</span>宗门</button>
+        <button type="button" class="lbb-util" data-lobby-go="cards"><span class="uic">🎴</span>招募</button>
+        <button type="button" class="lbb-util" data-lobby-go="daily"><span class="uic">📅</span>签到</button>
+        <button type="button" class="lbb-util" data-lobby-go="mail"><span class="uic">✉️</span>邮件</button>
+        <button type="button" class="lbb-util" data-lobby-go="chat"><span class="uic">💬</span>世界</button>
+        <button type="button" class="lbb-util" data-lobby-go="setting"><span class="uic">⚙️</span>设置</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="gate"><div class="gate-card" id="gatecard"></div><div id="gver"><span class="gver-v">版本 <b id="gvertxt">…</b></span><span class="gver-dot">·</span><span class="gbeian">苏ICP备2026109604号-1</span></div></div>
+<div id="verPop">
+  <div class="vp-card">
+    <h2 id="verTitle">发现新版本</h2>
+    <div class="vp-sub" id="verSub"></div>
+    <div class="vp-note" id="verNote"></div>
+    <div class="vp-log" id="verLog"></div>
+    <div class="vp-act" id="verAct"></div>
+  </div>
+</div>
+<div id="rechargePop" role="dialog" aria-modal="true" aria-label="点券兑换">
+  <div class="rc-card" id="rcCard"></div>
+</div>
+<div id="pointShopPop" role="dialog" aria-modal="true" aria-label="点券商店">
+  <div class="rc-card ps-card" id="psCard"></div>
+</div>
+<!-- 2.1.51 好友互赠面板（40 级解锁） -->
+<div id="giftPop" role="dialog" aria-modal="true" aria-label="好友互赠">
+  <div class="gift-card" id="giftCard"></div>
+</div>
+<audio id="themeSong" loop preload="none" playsinline style="display:none" aria-hidden="true"></audio>
+<div class="pfcard" id="pfCard"><div class="pfbox" id="pfBox"></div></div>
+<div class="pfcard" id="hbCard"><div class="pfbox hbmodal" id="hbBox"></div></div>
+<div class="fsmodal" id="friendSearch">
+  <div class="fspanel">
+    <div class="fshead">
+      <div class="fst"><b>好友搜索</b><span id="fsSub">输入账号名查找玩家</span></div>
+      <button class="fsclose" data-act="friendSearchClose" aria-label="关闭">×</button>
+    </div>
+    <div class="fsbody" id="fsBody"></div>
+    <div class="fsfoot">找到玩家后可直接加好友；点他的头像查看公开资料。</div>
+  </div>
+</div>
+<div class="fchatcard" id="fchatCard">
+  <div class="fchatpanel">
+    <div class="fchathead"><b id="fchatWho">私聊</b><span class="small muted">仅好友可见</span><button class="fchatclose" data-act="fchatClose" aria-label="关闭">×</button></div>
+    <div class="fchatlist" id="fchatBox"></div>
+    <div id="fchatQuickWrap" class="qp-wrap"></div>
+    <div class="fchatinput"><input id="fchatInput" class="ipt" maxlength="200" enterkeyhint="send" autocomplete="off" placeholder="说点什么"><button class="btn sm" data-act="fchatImgPick" id="fchatImgBtn" title="发送本地图片" aria-label="发送图片">图片</button><button class="btn sm" data-act="fchatEmojiToggle" id="fchatEmojiBtn" title="表情包">表情</button><button class="btn sm" data-act="qpToggle" data-id="fchat" title="常用语快捷发送">常用语</button><button class="btn gold sm" data-act="fchatSend">发送</button></div>
+    <input type="file" id="fchatImgFile" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none">
+    <div id="fchatEmojiWrap"></div>
+  </div>
+</div>
+
+<div id="battle">
+  <div id="lootFx" aria-hidden="true"></div>
+  <div class="bx">
+    <div class="bt-tools" id="btTools">
+      <button class="bt-tool" id="btAutoCfgTop" type="button" data-act="autoPresetOpen">自动设置</button>
+      <button class="bt-tool" id="btPauseTop" data-act="btPause" style="display:none">暂停自动</button>
+      <button class="bt-tool blog-toggle" type="button" data-act="blogToggle">战斗记录</button>
+    </div>
+    <div class="arena" id="arena">
+      <div class="ar-bg" id="arBg"></div>
+      <div class="ar-map" id="arMap">星斗大森林</div>
+      <div class="ar-line">
+        <div class="ar-side me">
+          <div class="ar-figure" id="arMeFig">
+            <div class="ar-soulart" id="arMeSoul" aria-hidden="true"></div>
+            <div class="ar-ava" id="arMeAva">🥋</div>
+          </div>
+          <div class="ar-name" id="arMeName">魂师</div>
+          <div class="ar-hp"><i id="arMeHp"></i></div>
+          <div class="ar-mp"><i id="arMeMp"></i></div>
+          <div class="ar-mpv" id="arMeMpV">魂力 0 / 0</div>
+        </div>
+        <div class="ar-mid"><div class="ar-round" id="arRound">READY</div><div class="ar-combo" id="arCombo"></div></div>
+        <div class="ar-side foe">
+          <div class="ar-figure foe-figure" id="arFoeFig">
+            <div class="ar-ava" id="arFoeAva">👹</div>
+          </div>
+          <div class="ar-name" id="arFoeName">魂兽</div>
+          <div class="ar-hp foe"><i id="arFoeHp"></i></div>
+          <div class="ar-mp foe"><i id="arFoeMp"></i></div>
+          <div class="ar-mpv" id="arFoeMpV">魂力 0 / 0</div>
+        </div>
+      </div>
+    </div>
+    <div id="dummyHud" class="dummyhud" aria-live="polite"></div>
+    <div class="fighters">
+      <div class="fighter">
+        <div class="nm serif" id="bpname">魂师</div>
+        <div class="mt" id="bpmt">-</div>
+        <div class="bar hp"><i id="bphpbar"></i></div>
+        <div class="small muted mono" id="bphp" style="margin-top:4px">0 / 0</div>
+        <div class="bar mp" style="margin-top:6px"><i id="bmpbar"></i></div>
+        <div class="small mono" id="bmp" style="margin-top:4px;color:#9fd9e8">魂力 0 / 100</div>
+        <div class="rage" id="brage"></div>
+        <div class="strow" id="bstate"></div>
+      </div>
+      <div class="vs serif" id="btvs">对 战</div>
+      <div class="fighter">
+        <div class="nm serif" id="bename">魂兽</div>
+        <div class="mt" id="bemt">-</div>
+        <div class="bar enemy"><i id="behpbar"></i></div>
+        <div class="small muted mono" id="behp" style="margin-top:4px">0 / 0</div>
+        <div class="bar mp" style="margin-top:6px"><i id="bempbar"></i></div>
+        <div class="small mono" id="bemp" style="margin-top:4px;color:#9fd9e8">魂力 0 / 0</div>
+        <div class="small" id="besk" style="margin-top:2px;color:#c7a6e6">魂技：—</div>
+        <div class="strow" id="estate"></div>
+      </div>
+    </div>
+    <div id="blog"></div>
+    <div class="bacts" id="bacts"></div>
+  </div>
+</div>
+
+<div id="autoPresetPop" role="dialog" aria-modal="true" aria-label="自动战斗设置">
+  <div class="du-card" id="autoPresetCard"></div>
+</div>
+
+<script src="b15.v4241.js?v=4.24.1"></script>
+<script src="b16_1.v4241.js?v=4.24.1"></script>
+<script src="b16_2.v4241.js?v=4.24.1"></script>
+<script src="b16_3.v4241.js?v=4.24.1"></script>
+<script src="b17.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" href="b18.v4241.css?v=4.24.1">
+<script src="b19.v4241.js?v=4.24.1"></script>
+<script src="b20.v4241.js?v=4.24.1"></script>
+<script src="b21.v4241.js?v=4.24.1"></script>
+
+<script src="b22.v4241.js?v=4.24.1"></script>
+<script src="b23.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" href="b24.v4241.css?v=4.24.1">
+<script src="b25.v4241.js?v=4.24.1"></script>
+<link rel="preload" as="image" href="art/lobby.webp" fetchpriority="high">
+<link rel="stylesheet" id="du-ui33" href="b26.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="chat270" href="b27.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="perf270" href="b28.v4241.css?v=4.24.1">
+<script src="b29.v4241.js?v=4.24.1"></script>
+<script src="b30.v4241.js?v=4.24.1"></script>
+<script src="b31.v4241.js?v=4.24.1"></script>
+<script src="b32.v4241.js?v=4.24.1"></script>
+<script src="b33.v4241.js?v=4.24.1"></script>
+<script src="b34.v4241.js?v=4.24.1"></script>
+<script src="b35.v4241.js?v=4.24.1"></script>
+<script src="b36.v4241.js?v=4.24.1"></script>
+<script src="b37.v4241.js?v=4.24.1"></script>
+<script src="b38.v4241.js?v=4.24.1"></script>
+
+<script src="b39.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="duNoGlass2212" href="b40.v4241.css?v=4.24.1">
+<script src="b41.v4241.js?v=4.24.1"></script>
+<script src="b42.v4241.js?v=4.24.1"></script>
+<script src="b43.v4241.js?v=4.24.1"></script>
+
+
+
+
+
+
+
+
+
+
+
+
+
+<!--__TRADE_BLOCK_START__-->
+<script src="b44.v4241.js?v=4.24.1"></script>
+<!--__TRADE_BLOCK_END__-->
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<script src="b45.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" href="b46.v4241.css?v=4.24.1">
+<script src="b47.v4241.js?v=4.24.1"></script>
+
+<!-- 3.14.0 appended
+     =====================================================================
+     3.14.0 新增模块：自动减负二期、离线挂机收益、神域无尽 2.0、十神位、体验优化
+     本段整体追加在页面末尾，不改动已有函数内部逻辑（必要的挂钩已在原函数中插入）。
+     ===================================================================== -->
+<script src="b48.v4241.js?v=4.24.1"></script>
+<script src="b49.v4241.js?v=4.24.1"></script>
+<script src="b50.v4241.js?v=4.24.1"></script>
+
+<link rel="stylesheet" id="dkStyle" href="b51.v4241.css?v=4.24.1">
+<script id="doukaiSystem" src="b52.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" href="b53.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="orient4121Style" href="b54.v4241.css?v=4.24.1">
+<script id="orient4121Script" src="b55.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="battleClean4133" href="b56.v4241.css?v=4.24.1">
+
+<script src="b57.v4241.js?v=4.24.1"></script>
+
+<link rel="stylesheet" id="arcade-theme" href="b58.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="v4170-style" href="b59.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="polar-theme" href="b60.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="v4190-style" href="b61.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="v4211-style" href="b62.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="v4200-style" href="b63.v4241.css?v=4.24.1">
+<script id="v4200-js" src="b64.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="v4212-style" href="b65.v4241.css?v=4.24.1">
+<script id="v4212-js" src="b66.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="v4213-style" href="b67.v4241.css?v=4.24.1">
+<script id="v4213-js" src="b68.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="v4214-style" href="b69.v4241.css?v=4.24.1">
+<script id="v4214-js" src="b70.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="v4215-style" href="b71.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="v4216-style" href="b72.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="v4218-style" href="b73.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="v4219-style" href="b74.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="v42110b-legal-style" href="b75.v4241.css?v=4.24.1">
+<script id="v42110b-legal-js" src="b76.v4241.js?v=4.24.1"></script>
+
+<link rel="stylesheet" id="reinc-style-4230" href="b77.v4241.css?v=4.24.1">
+
+
+<link rel="stylesheet" id="fix4230SocialPc" href="b78.v4241.css?v=4.24.1">
+
+
+<link rel="stylesheet" id="worldMap4230Css" href="b79.v4241.css?v=4.24.1">
+<div id="wmapModal" role="dialog" aria-modal="true" aria-label="斗罗大陆 · 猎魂地图">
+  <div class="wm-shell" id="wmapShell">
+    <div class="wm-head">
+      <span class="wm-badge" aria-hidden="true">图</span>
+      <div class="wm-headtxt">
+        <div class="wm-title">斗罗大陆 · 猎魂地图</div>
+        <div class="wm-sub">点击地图上的地名，查看猎场详情并选定猎场</div>
+      </div>
+      <button type="button" class="wm-x" id="wmapClose" aria-label="关闭地图">✕</button>
+    </div>
+    <div class="wm-main">
+      <div class="wm-stage">
+        <div class="wm-filters">
+          <span class="wm-hunt-count">猎场地图 <b id="wmCountAll">34</b> 处</span>
+          <span class="wm-pan-tip">拖动地图 · 点击地名查看</span>
+        </div>
+        <div class="wm-viewport" id="wmapViewport">
+          <div class="wm-canvas" id="wmapCanvas"></div>
+        </div>
+      </div>
+      <aside class="wm-side" id="wmapInfo" aria-live="polite"></aside>
+    </div>
+  </div>
+</div>
+<div id="wmapToast" class="wm-toast" role="status" aria-live="polite"></div>
+
+<script id="worldMap4230Js" src="b80.v4241.js?v=4.24.1"></script>
+<script id="battleOneScreen4230Js" src="b81.v4241.js?v=4.24.1"></script>
+<link rel="stylesheet" id="battleOneScreen4230" href="b82.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="fix4230LandAppearance" href="b83.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="fix4232ToySafe" href="b84.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="fix4233ToyMapClaim" href="b85.v4241.css?v=4.24.1">
+
+<link rel="stylesheet" id="fix4234Perf" href="b86.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="v4237-landscape-pf" href="b87.v4241.css?v=4.24.1">
+<link rel="stylesheet" id="v4240-css" href="b88.v4241.css?v=4.24.1">
+</body>
+</html>

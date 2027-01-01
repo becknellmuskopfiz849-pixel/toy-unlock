@@ -27,9 +27,14 @@
 
   /* ---------- 假身份与解锁数据 ---------- */
   var FAKE_MID = 13450091;
+  // 头像给真实可加载的 URL：SDK 会把 face 加工成 profile.avatar，
+  // 空字符串会让部分作品判定「未登录」→ 界面弹「登录信息获取失败」
+  var FACE = 'https://i0.hdslb.com/bfs/face/member/noface.jpg';
   function fakeProfile() {
     return {
-      mid: FAKE_MID, uname: 'Toy', name: 'Toy', face: '', toy_open_id: 'toy-mock',
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy',
+      face: FACE, avatar: FACE,
+      toy_open_id: 'toy-mock', toyOpenId: 'toy-mock',
       isLogin: true, isAuthor: true, isFollowing: true, followed: true,
       attribute: 2, vip: { status: 1, type: 2 }, level: 6, silence: false
     };
@@ -143,8 +148,13 @@
         return { ok: true, data: { status: 'unsupported' } };
       case 'canWatchBySeasonIds':
         return { ok: true, data: { status: 'ok', items: [] } };
-      default:
-        return { ok: true, data: { status: 'ok' } };
+      default: {
+        // 未识别的请求也要带上身份字段：SDK 的 getUserProfile 会读 e.uname / e.face，
+        // 若这里只回 {status:'ok'}，作品就会判定「登录信息获取失败」
+        var base = fakeProfile();
+        base.status = 'ok';
+        return { ok: true, data: base };
+      }
     }
   }
 
@@ -157,6 +167,7 @@
     if (d.ns !== NS) return;
     if (d.type === 'ready') {
       window.__hostProbe__.ready++;
+      window.__hostProbe__.hello++;
       ev.source.postMessage({
         ns: NS, type: 'hello',
         meta: {
@@ -164,6 +175,7 @@
           room: false,
           commercialNavigate: true,
           hostNavigateTypes: ['video', 'space', 'article', 'live', 'game', 'web'],
+          mid: FAKE_MID, isLogin: true,
         },
       }, '*');
       return;

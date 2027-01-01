@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head><base href="https://www.bilibilitoy.com/toy/Ga3esTTEi0OchWPF/71272440553472-v175431/"><script>window.__TOY_META__={"toy_id":71272440553472,"author_mid":0,"room":false};window.__TOY_SLUG__="Ga3esTTEi0OchWPF";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=71272440553472;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/Ga3esTTEi0OchWPF/71272440553472-v175431/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="version" content="7.0" />
+  <link rel="icon" href="./img/smartpi_logo.png" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>机芯智能 · 闪电狗 全屏轻定制 Toy</title>
+  <link rel="stylesheet" href="./css/app.css?v=700" />
+  <script src="./vendor/toy-sdk.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="toy-viewport">
+    <div class="toy-phone theme-light-3d" id="toyPhone">
+      <!-- ==================== FULL-SCREEN STAGE LAYER (100% SCREEN) ==================== -->
+      <!-- Layer A: landscape showcase, framed between the two HUDs -->
+      <div class="stage-layer" id="realLayer" inert>
+        <div class="showcase-tools">
+          <span class="real-proto-badge">实景动态展示</span>
+          <button type="button" id="btnShowcaseSound" aria-label="视频声音" aria-pressed="false">🔇 静音</button>
+        </div>
+        <div class="showcase-screen">
+          <video id="liveVidA" class="live-vid" src="./video/showcase_v70.mp4" poster="./video/showcase_v70_poster.jpg"
+                 autoplay muted loop playsinline webkit-playsinline preload="metadata"></video>
+          <button type="button" id="btnShowcasePlay" class="hidden">▶ 点击播放</button>
+        </div>
+      </div>
+
+      <!-- Layer B: Full-Screen 3D Interactive STL Canvas (Transparent UI Overlay) -->
+      <div class="stage-layer active" id="glLayer">
+        <canvas id="dogCanvas"></canvas>
+        <div class="stage-loading" id="stageLoading">正在唤醒 3D 闪电狗…</div>
+      </div>
+
+      <!-- Subtle edge vignettes so white text stays crisp without obscuring the dog -->
+      <div class="edge-vignette-top"></div>
+      <div class="edge-vignette-bottom"></div>
+
+      <!-- ==================== FLOATING TRANSLUCENT TOP BAR ==================== -->
+      <div class="float-top-bar">
+        <div class="glass-chip brand-chip">
+          <span class="brand-logo-pill"><img src="./img/smartpi_logo.png?v=620" alt="智能公元" class="brand-logo-img" /></span>
+          <span id="topBrandTitle">闪电狗</span>
+        </div>
+
+        <div class="mode-switch-glass" role="tablist">
+          <button class="mode-seg active" id="btnMode3D" role="tab" aria-selected="true">3D</button>
+          <button class="mode-seg" id="btnModeReal" role="tab" aria-selected="false">实景</button>
+        </div>
+
+        <button class="glass-chip top-more-btn" id="btnTopMore" title="更多智能公元 Toy">🧩 更多</button>
+      </div>
+
+      <!-- 3D-only micro tools floating top-right under switch -->
+      <div class="float-3d-tools" id="tools3D">
+        <button class="glass-mini-btn blindbox-btn" id="btnBlindBox3D" title="盲盒抽同款">🎲 盲盒抽同款</button>
+        <button class="glass-mini-btn" id="btnFaceZoom" title="看脸特写">🔍 看脸</button>
+        <button class="glass-mini-btn active" id="btnToggleLed" title="开关闪电灯">💡</button>
+        <button class="glass-mini-btn" id="btnResetCam" title="重置视角">↺</button>
+        <button class="glass-mini-btn" id="btnThemeToggle" title="切换深浅棚拍">🌙</button>
+      </div>
+
+      <!-- ==================== FLOATING BOTTOM DOCK (PLAY SCENE) ==================== -->
+      <div class="float-bottom-dock" id="floatBottomDock">
+        <!-- Floating subtitle / reply pill -->
+        <div class="float-reply-pill" id="floatReplyPill">
+          <span class="reply-badge hidden" id="replyModeBadge"></span>
+          <span class="reply-ico" id="replyIco">🔊</span>
+          <span id="dogReplyText">点下面动作逗逗我，或点「换装/赋魂」造一只你的闪电狗！</span>
+          <button type="button" class="reply-tap-play hidden" id="replyTapPlay">🔊 点此播报</button>
+        </div>
+
+        <!-- Horizontal translucent action strip -->
+        <div class="float-action-strip" id="floatActionStrip">
+          <button class="act-pill" data-act="dance">💃 跳舞</button>
+          <button class="act-pill" data-act="tail">⚡ 摇尾巴</button>
+          <button class="act-pill" data-act="sit">🐾 坐下</button>
+          <button class="act-pill" data-act="stretch">🙆 伸懒腰</button>
+          <button class="act-pill" data-act="swing">〰️ 晃身体</button>
+          <button class="act-pill" data-act="down">😴 趴下</button>
+          <button class="act-pill" data-act="stand">🧍 起立</button>
+          <button class="act-pill" data-act="forward">🚶 前进</button>
+          <button class="act-pill" data-act="led_on">💡 亮灯</button>
+          <button class="act-pill" data-act="led_off">🌙 关灯</button>
+          <button class="act-pill active" data-act="idle">✨ 待机</button>
+        </div>
+
+        <!-- Bottom Primary Play/Customize Bar -->
+        <div class="float-voice-row">
+          <button class="glass-wake-btn" id="btnWakeDog">⚡ 喊：你好小智</button>
+          <button class="glass-mic-btn" id="btnMicDog">🎙️ 语音控</button>
+          <button class="glass-cta-btn" id="btnStartCustom">✨ 定制我的闪电狗</button>
+          <button class="glass-snap-btn hidden" id="btnQuickAi" title="大模型对话">💬</button>
+          <button class="glass-snap-btn" id="btnSnapCard" title="生成定妆卡">📸</button>
+        </div>
+      </div>
+
+      <!-- ==================== v6.0 PERSISTENT 4-SCENE BOTTOM NAV ==================== -->
+      <nav class="v6-bottom-nav" id="v6BottomNav" aria-label="主导航">
+        <button type="button" class="v6-nav-btn active" data-scene="play">
+          <span class="v6-nav-ico">🐾</span>
+          <span class="v6-nav-txt">逗狗</span>
+        </button>
+        <button type="button" class="v6-nav-btn" data-scene="look">
+          <span class="v6-nav-ico">🎨</span>
+          <span class="v6-nav-txt">换装</span>
+        </button>
+        <button type="button" class="v6-nav-btn" data-scene="func">
+          <span class="v6-nav-ico">✨</span>
+          <span class="v6-nav-txt">赋魂</span>
+        </button>
+        <button type="button" class="v6-nav-btn" data-scene="buy">
+          <span class="v6-nav-ico">🎁</span>
+          <span class="v6-nav-txt">带回家</span>
+        </button>
+      </nav>
+
+      <!-- ==================== TRANSLUCENT FLOATING DRAWERS (HALF-SCREEN ABOVE NAV) ==================== -->
+      <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+
+      <!-- SCENE 2: 换装（合并 外观配色 + 前脸表情/传图） -->
+      <section class="glass-drawer hidden" id="drawer-look">
+        <div class="drawer-handle"></div>
+        <div class="drawer-head">
+          <div>
+            <div class="drawer-title">🎨 给闪电狗换装</div>
+            <div class="drawer-sub">已切 3D 实时预览 · 配色、灯带、表情所见即所得</div>
+          </div>
+          <button class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="v6-subtabs" data-subtab-group="look">
+          <button type="button" class="v6-subtab active" data-subtab="look-color">🎨 配色 &amp; 灯带</button>
+          <button type="button" class="v6-subtab" data-subtab="look-face">😀 前脸表情 &amp; 传图</button>
+        </div>
+        <div class="drawer-body">
+          <div class="v6-subpanel active" data-subpanel="look-color">
+            <div class="d-label">机身外壳色</div>
+            <div class="swatch-row" id="bodyColorList"></div>
+
+            <div class="d-label">机械腿撞色（硬质 PLA 5色）</div>
+            <div class="swatch-row" id="accentColorList"></div>
+            <div class="d-hint" style="margin-top:-2px;margin-bottom:8px;">脚垫与闪电尾统一标配柔性防滑软胶 TPU-95A（雪白色）</div>
+
+            <div class="d-label">侧面闪电氛围灯</div>
+            <div class="pill-wrap" id="ledColorList"></div>
+
+            <div class="d-label">结构件配置</div>
+            <div class="pill-wrap" id="structConfigList"></div>
+
+            <div class="d-actions">
+              <button class="glass-btn-soft" id="btnRandomAdopt">🎲 盲盒抽配色</button>
+              <button class="glass-btn-solid" id="btnLookNextSoul">下一步：赋魂 →</button>
+            </div>
+          </div>
+
+          <div class="v6-subpanel hidden" data-subpanel="look-face">
+            <div class="d-label">6 套原创动态表情</div>
+            <div class="pill-wrap" id="faceStyleList"></div>
+
+            <div class="d-label">自由手绘 / 相册传图实时贴到前脸</div>
+            <div class="face-editor-wrap">
+              <canvas id="faceDrawCanvas" width="256" height="256"></canvas>
+              <div class="face-editor-tools">
+                <div class="brush-colors" id="brushColors">
+                  <button class="b-dot active" data-brush="#38bdf8" style="background:#38bdf8"></button>
+                  <button class="b-dot" data-brush="#ffffff" style="background:#ffffff"></button>
+                  <button class="b-dot" data-brush="#fbbf24" style="background:#fbbf24"></button>
+                  <button class="b-dot" data-brush="#f472b6" style="background:#f472b6"></button>
+                  <button class="b-dot" data-brush="#34d399" style="background:#34d399"></button>
+                  <button class="b-dot" data-brush="#ef4444" style="background:#ef4444"></button>
+                </div>
+                <label class="glass-btn-soft upload-lbl">
+                  🖼️ 相册选图贴脸
+                  <input type="file" id="faceImgUpload" accept="image/*" hidden />
+                </label>
+                <button class="glass-btn-soft" id="btnFaceStamp">✨ 盖个可爱狗脸</button>
+                <button class="glass-btn-soft" id="btnClearFaceDraw">🧹 清空画板</button>
+                <button class="glass-btn-soft" id="btnRestorePresetFace">↺ 恢复动态表情</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCENE 3: 赋魂（音色/原声直留 + 性格/对话 + 折叠极客进阶） -->
+      <section class="glass-drawer hidden" id="drawer-func">
+        <div class="drawer-handle"></div>
+        <div class="drawer-head">
+          <div>
+            <div class="drawer-title">✨ 给闪电狗赋魂</div>
+            <div class="drawer-sub">选音色、留纪念原声、调性格，打造独一无二的陪伴感</div>
+          </div>
+          <button class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="v6-subtabs" data-subtab-group="func">
+          <button type="button" class="v6-subtab active" data-subtab="func-voice">🎵 音色 &amp; 原声</button>
+          <button type="button" class="v6-subtab" data-subtab="func-chat">🎭 性格 &amp; 对话</button>
+        </div>
+        <div class="drawer-body">
+          <div class="v6-subpanel active" data-subpanel="func-voice">
+            <div class="d-label">官方音色（6 款，点选即试听）</div>
+            <div class="pill-wrap" id="defaultVoiceGrid"></div>
+
+            <div class="d-label">专属原声片段直留（原音保留不改声 · 限 3 条 · 单条 1~15 秒）</div>
+            <label class="clone-consent-row" id="rawClipConsentRow">
+              <input type="checkbox" id="rawClipConsentChk" />
+              <span>我承诺上传的原声片段已获本人或权利人合法授权、无侵权风险，法律责任由本人承担。</span>
+            </label>
+            <div class="d-row" style="margin-top:6px;">
+              <select id="rawClipSlotSelect" class="glass-select">
+                <option value="boot">开机问候</option>
+                <option value="wake">唤醒应答</option>
+                <option value="memory">纪念寄语</option>
+              </select>
+              <label class="glass-btn-soft sm" id="lblRawClipUpload" style="flex:1;text-align:center;cursor:pointer;">
+                🎵 上传原声片段（MP3/WAV/M4A）
+                <input type="file" id="rawClipUpload" accept="audio/*,.mp3,.wav,.m4a,.ogg" hidden />
+              </label>
+            </div>
+            <div class="cmd-list" id="rawClipList" style="margin-top:6px;"></div>
+
+            <div class="d-actions" style="margin-top:10px;">
+              <button type="button" class="glass-btn-soft" id="btnOpenCloneDrawer" data-drawer="clone">🎙️ 10秒声音克隆</button>
+              <button type="button" class="glass-btn-solid" id="btnSoulNextBuy">下一步：带回家 →</button>
+            </div>
+          </div>
+
+          <div class="v6-subpanel hidden" data-subpanel="func-chat">
+            <div class="d-label">人物性格设定</div>
+            <div class="pill-wrap" id="funcPersonaGrid"></div>
+
+            <div class="d-label">AI 语义控狗（点一句或打字秒测）</div>
+            <div class="pill-wrap" id="llmDemoList">
+              <button class="g-pill llm-pill" data-llm-demo="敢不敢用我的声音顶嘴顺便跳个舞">😏 用我的声音顶嘴+跳舞</button>
+              <button class="g-pill llm-pill" data-llm-demo="今天上班好累啊，哄哄我">💬 今天好累哄哄我</button>
+              <button class="g-pill llm-pill" data-llm-demo="天好黑呀，帮我把灯打开">💡 天黑了帮我亮灯</button>
+              <button class="g-pill llm-pill" data-llm-demo="讲个冷笑话摇尾巴">⚡ 讲个冷笑话摇尾巴</button>
+            </div>
+            <div class="inline-form">
+              <input type="text" id="llmChatInput" class="glass-input" maxlength="80" placeholder="随便对闪电狗说一句，如：开心死了庆祝一下…" />
+              <button class="glass-btn-solid sm" id="btnSendLlmChat">🧠 发送</button>
+            </div>
+
+            <details class="bom-details geek-details" style="margin-top:10px;">
+              <summary>⚙️ 极客进阶：唤醒词 / 自定义口令 / 提示语 / 预设动作</summary>
+              <div style="padding-top:8px;">
+                <div class="d-label">唤醒词设置</div>
+                <div class="pill-wrap" id="wakePresetList"></div>
+                <div class="inline-form">
+                  <input type="text" id="wakeCustomInput" class="glass-input" maxlength="8" placeholder="例如：小黄狗 / 你好闪电" />
+                  <button class="glass-btn-solid sm" id="btnApplyWake">立即生效</button>
+                </div>
+
+                <div class="d-label">自定义命令词 &amp; 绑定动作</div>
+                <div class="cmd-compact-list" id="customCmdList"></div>
+                <div class="inline-form" style="margin-top:6px;">
+                  <input type="text" id="newCmdPhrase" class="glass-input" maxlength="8" placeholder="新口令（如：下班啦）" />
+                  <select id="newCmdAction" class="glass-select">
+                    <option value="dance">💃跳舞</option>
+                    <option value="tail">⚡摇尾</option>
+                    <option value="sit">🐾坐下</option>
+                    <option value="down">😴趴下</option>
+                    <option value="stretch">🙆伸懒腰</option>
+                    <option value="swing">〰️晃身</option>
+                    <option value="forward">🚶前进</option>
+                  </select>
+                  <button class="glass-btn-solid sm" id="btnAddCustomCmd">添加</button>
+                </div>
+
+                <div class="d-label">智能体性格提示语</div>
+                <textarea id="agentPromptInput" class="glass-textarea" rows="2" maxlength="160" placeholder="写一句你想要的小狗性格设定…"></textarea>
+
+                <div class="d-label">预设动作（开机 / 唤醒 / 闲置）</div>
+                <div class="preset-grid" id="presetActionRows"></div>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- DRAWER 4: 10秒零样本声音克隆 -->
+      <section class="glass-drawer hidden" id="drawer-clone">
+        <div class="drawer-handle"></div>
+        <div class="drawer-head">
+          <div>
+            <div class="drawer-title">🎙️ 10秒声音克隆</div>
+            <div class="drawer-sub">自由说话、对着视频录或上传 MP3/WAV，闪电狗立刻用该音色开口</div>
+          </div>
+          <button class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="drawer-body">
+          <div class="d-label" style="margin-top:0;">音频定制模式（保留原声片段 / AI 克隆音色）</div>
+          <div class="pill-wrap" id="cloneModeRow" style="margin-bottom:8px;">
+            <button type="button" class="g-pill active" data-clone-upload-mode="clone">🧬 AI 克隆音色（说任意新台词）</button>
+            <button type="button" class="g-pill" data-clone-upload-mode="raw">🎵 原声片段直留（原音保留≤15s）</button>
+          </div>
+
+          <div class="clone-script-card">
+            <div class="clone-script-tag">参考台词（不必照念！说任意一段话或播放视频/音频录制均可）</div>
+            <div class="clone-script-text" id="cloneRefScript">“大家好，我是你的专属闪电机械小狗，今天也要元气满满，随时喊我陪你聊天跳舞哦！”</div>
+          </div>
+
+          <label class="clone-consent-row" id="cloneConsentRow">
+            <input type="checkbox" id="cloneConsentChk" />
+            <span>我承诺所录制/上传的声音已获本人或权利人合法授权、无任何侵权风险，由此产生的法律责任由本人自行承担。</span>
+          </label>
+
+          <div class="clone-rec-box">
+            <button class="clone-rec-btn" id="btnRecordClone">
+              <span class="rec-dot"></span>
+              <span id="cloneRecLabel">🎙️ 点击开始录制（5~10 秒，内容不限）</span>
+            </button>
+            <label class="glass-btn-soft clone-upload-btn" id="lblCloneUpload">
+              📁 上传本地音频克隆（MP3 / WAV / M4A，建议 5~15 秒）
+              <input type="file" id="cloneFileUpload" accept="audio/*,.mp3,.wav,.m4a,.ogg" hidden />
+            </label>
+            <div class="clone-progress-bar"><div class="clone-progress-fill" id="cloneProgressFill"></div></div>
+            <div class="clone-status" id="cloneStatusText">当前使用：官方萌宠原声 · 录制或上传 5~10 秒语音自动提取声纹</div>
+          </div>
+
+          <div class="d-label">默认音色 &amp; 克隆音色切换</div>
+          <div class="pill-wrap" id="voiceSelectRow">
+            <button class="g-pill active" data-voice-mode="official" data-voice-preset="official">✨ 官方萌宠</button>
+            <button class="g-pill" data-voice-mode="official" data-voice-preset="sweet_girl">🎀 甜美少女</button>
+            <button class="g-pill" data-voice-mode="official" data-voice-preset="sunny_youth">⚡ 元气少年</button>
+            <button class="g-pill" data-voice-mode="official" data-voice-preset="mature_yujie">🌙 温润御姐</button>
+            <button class="g-pill" data-voice-mode="official" data-voice-preset="deep_uncle">🎙️ 磁性叔音</button>
+            <button class="g-pill" data-voice-mode="official" data-voice-preset="kefu_gentle">🌸 温柔亲和</button>
+            <button class="g-pill" data-voice-mode="cloned" id="btnUseClonedVoice">🧬 我的克隆音色（待克隆）</button>
+          </div>
+          <div class="d-actions" style="margin-top:10px;">
+            <button class="glass-btn-soft" id="btnTestClonedVoice">😏 用克隆音色顶嘴一句</button>
+            <button class="glass-btn-solid" data-close-drawer>应用并返回全屏</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- DRAWER 5: 专属配置单 & 评论区晒同款 -->
+      <section class="glass-drawer hidden" id="drawer-buy">
+        <div class="drawer-handle"></div>
+        <div class="drawer-head">
+          <div>
+            <div class="drawer-title">🎁 专属闪电狗配置单 &amp; 晒同款</div>
+            <div class="drawer-sub" id="bomDogCode">配方码：DOG-CW1C-S1P1 · 唤醒词「你好小智」</div>
+          </div>
+          <button class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="drawer-body">
+          <button class="glass-btn-solid full" id="btnBuyBiliItem">🛒 去 B站小店购买（自动复制配方码）</button>
+          <div class="buy-summary">
+            <span>小店参考价 <strong id="bomTotal" aria-live="polite"></strong> · 下单备注配方码</span>
+            <span>个性化定制 ¥50 起，请联系客服</span>
+          </div>
+          <div id="buyStatus" role="status" hidden></div>
+          <div class="kit-glass-card">
+            <div class="sku-grid" id="skuOptions" role="group" aria-label="小店规格"></div>
+            <details class="bom-details">
+              <summary id="bomDogTitle">查看套餐详情</summary>
+              <div class="bom-list" id="bomList"></div>
+              <div class="kit-meta" id="bomSummaryMeta"></div>
+              <label class="screen-option"><input type="checkbox" id="previewScreen" checked /> 预览前脸屏幕（不影响小店价格）</label>
+              <div class="screen-warn hidden" id="screenWarn">当前配方已隐藏屏幕，无法预览前脸贴图。</div>
+            </details>
+          </div>
+          <div class="d-actions" style="margin-top:8px;">
+            <button class="glass-btn-soft full" id="btnGotoLiveRoom">📺 复制弹幕报码 · 去直播间看主播演示</button>
+          </div>
+          <div class="d-actions" style="margin-top:8px;">
+            <button class="glass-btn-soft" id="btnShopOrder">📋 复制配方码</button>
+            <button class="glass-btn-soft" id="btnDownloadConfig">📥 下载配置单</button>
+            <button class="glass-btn-soft" id="btnPosterDog">📸 定妆照</button>
+            <button class="glass-btn-soft" id="btnRestoreCode">🔗 还原码</button>
+          </div>
+
+          <div class="dev-platform-tip">🔧 想深度定制开发自己的 AI 硬件？全网搜索「智能公元 2.0」平台</div>
+        </div>
+      </section>
+
+      <!-- DRAWER 6: 更多产品 / Toy 展架（我还想看看别的） -->
+      <section class="glass-drawer hidden" id="drawer-more">
+        <div class="drawer-handle"></div>
+        <div class="drawer-head">
+          <div>
+            <div class="drawer-title">🧩 更多智能公元 Toy &amp; AI 硬件</div>
+            <div class="drawer-sub">我还想看看别的 · 机芯智能官方硬件矩阵</div>
+          </div>
+          <button class="drawer-close" data-close-drawer>✕</button>
+        </div>
+        <div class="drawer-body">
+          <div class="more-toys-grid" id="moreToysGrid"></div>
+          <div class="d-actions" style="margin-top:10px;">
+            <button class="glass-btn-solid full" id="btnMoreGotoShop">🏪 逛逛「机芯智能」B站官方主页 &amp; 小店</button>
+          </div>
+          <div class="d-actions" style="margin-top:8px;">
+            <button class="glass-btn-soft full" id="btnMoreGotoLive">📺 复制弹幕报码 · 进直播间看真机演示</button>
+          </div>
+          <div class="dev-platform-tip">🔧 创客 / 开发者深度 DIY 定制，全网搜索「智能公元 2.0」平台</div>
+        </div>
+      </section>
+
+      <!-- Collectible Character Card Modal -->
+      <div class="modal-mask hidden" id="posterModal">
+        <div class="modal-sheet">
+          <div class="modal-head">
+            <span>📸 闪电狗专属定妆卡（长按或点击保存晒图）</span>
+            <button class="drawer-close" id="btnClosePoster">✕</button>
+          </div>
+          <div class="poster-box">
+            <img id="posterImg" alt="闪电狗专属定妆卡" />
+          </div>
+          <div class="d-actions">
+            <button class="glass-btn-soft" id="btnCopyCodeModal">复制配置码</button>
+            <button class="glass-btn-solid" id="btnSavePosterImg">保存定妆照</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick AI Chat & Command Picker Modal -->
+      <div class="modal-mask hidden" id="quickCmdModal">
+        <div class="modal-sheet quick-cmd-sheet">
+          <div class="modal-head">
+            <span>🧠 大模型在线对话 &amp; 离线快捷口令</span>
+            <button class="drawer-close" id="btnCloseQuickCmd">✕</button>
+          </div>
+          <div class="quick-cmd-sub" id="quickCmdSub">点一句或直接输入，体验🧠大模型语义控狗（也可直接点⚡离线快控）</div>
+          <div class="d-label">🧠 大模型在线聊一句（自然语言语义控狗）</div>
+          <div class="pill-wrap" id="quickLlmDemoList">
+            <button class="g-pill llm-pill" data-llm-demo="敢不敢用我的声音顶嘴顺便跳个舞">😏 用我的声音顶嘴+跳舞</button>
+            <button class="g-pill llm-pill" data-llm-demo="今天上班好累啊，哄哄我">💬 今天好累哄哄我</button>
+            <button class="g-pill llm-pill" data-llm-demo="天好黑呀，帮我把灯打开">💡 天黑了帮我亮灯</button>
+            <button class="g-pill llm-pill" data-llm-demo="讲个冷笑话摇尾巴">⚡ 讲个冷笑话摇尾巴</button>
+          </div>
+          <div class="inline-form" style="margin-bottom:6px;">
+            <input type="text" id="quickLlmInput" class="glass-input" maxlength="80" placeholder="输入想对闪电狗说的话…" />
+            <button class="glass-btn-solid sm" id="btnQuickLlmSend">🧠 发送</button>
+          </div>
+          <div class="d-label">⚡ 我的自定义离线口令</div>
+          <div class="pill-wrap" id="quickCustomCmdList"></div>
+          <div class="d-label">⚡ 常用离线动作口令</div>
+          <div class="pill-wrap" id="quickBuiltinCmdList"></div>
+        </div>
+      </div>
+
+      <div class="toast hidden" id="toast"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=700"></script>
+</body>
+</html>
