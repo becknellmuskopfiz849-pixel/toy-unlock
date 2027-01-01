@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/boys-sim-toy/71318108135424-v163831/"><script>window.__TOY_META__={"toy_id":71318108135424,"author_mid":0,"room":false};window.__TOY_SLUG__="boys-sim-toy";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=71318108135424;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/boys-sim-toy/71318108135424-v163831/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <title>男生模拟器 3D</title>
+  <link rel="icon" href="data:," />
+  <script>
+    if (location.protocol === "http:" || location.protocol === "https:") {
+      var s = document.createElement("script");
+      s.src = "https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js";
+      s.async = true;
+      document.head.appendChild(s);
+    }
+  </script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #141920;
+      font-family: "Comic Sans MS", "Chalkboard SE", "YouYuan", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    #safe-shell {
+      width: 100%; height: 100%;
+      padding-top: max(56px, env(safe-area-inset-top));
+      padding-bottom: env(safe-area-inset-bottom);
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+      display: flex; align-items: center; justify-content: center;
+      background: #141920;
+    }
+    #game-stage {
+      position: relative;
+      height: 100%; max-height: 860px;
+      width: 100%; max-width: 430px;
+      aspect-ratio: 430 / 820;
+      overflow: hidden;
+      background: #dbe6ed;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+    }
+    @media (max-width: 500px) {
+      #game-stage { max-width: 100%; max-height: 100%; aspect-ratio: auto; box-shadow: none; }
+    }
+    #gl-canvas {
+      display: block; width: 100%; height: 100%; touch-action: none;
+    }
+
+    /* Subtle lens micro-mist when high-pressure splashback hits camera */
+    #lens-splash {
+      position: absolute; inset: 0; pointer-events: none; z-index: 8;
+      opacity: 0; transition: opacity 0.14s ease-out;
+      background:
+        radial-gradient(circle at 24% 74%, rgba(255, 226, 108, 0.36) 0 8px, transparent 10px),
+        radial-gradient(circle at 76% 66%, rgba(255, 226, 108, 0.30) 0 6px, transparent 8px),
+        radial-gradient(circle at 49% 80%, rgba(255, 234, 134, 0.28) 0 10px, transparent 12px),
+        radial-gradient(circle at 62% 34%, rgba(255, 226, 108, 0.22) 0 5px, transparent 7px);
+    }
+
+    /* Hand-drawn Sketch Utilities */
+    .sketch-box {
+      background: #fbf6e9;
+      color: #1a2129;
+      border: 2.5px solid #1a2129;
+      border-radius: 18px 6px 20px 8px / 8px 18px 6px 20px;
+      box-shadow: 4px 4px 0 #1a2129;
+    }
+    .sketch-pill {
+      background: rgba(251, 246, 233, 0.92);
+      color: #1a2129;
+      border: 2px solid #1a2129;
+      border-radius: 22px 10px 20px 12px / 10px 22px 12px 20px;
+      box-shadow: 2.5px 2.5px 0 #1a2129;
+    }
+
+    .overlay {
+      position: absolute; inset: 0; z-index: 20;
+      display: none; flex-direction: column;
+      pointer-events: none;
+    }
+    .overlay.active { display: flex; }
+
+    /* ============ HOME SCREEN (Clear Hierarchy: 3D Urinal Hero + Primary CTA) ============ */
+    #screen-home {
+      justify-content: space-between;
+      padding: 16px 16px 18px;
+      background: linear-gradient(180deg, rgba(20, 26, 34, 0.28) 0%, rgba(20, 26, 34, 0.0) 35%, rgba(20, 26, 34, 0.0) 62%, rgba(20, 26, 34, 0.42) 100%);
+    }
+    .home-top {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+    }
+    .title-sticker {
+      pointer-events: auto;
+      padding: 9px 14px 8px;
+      transform: rotate(-1.4deg);
+    }
+    .title-sticker h1 {
+      margin: 0; font-size: 24px; font-weight: 900; letter-spacing: 0.5px; line-height: 1.1;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .stamp-3d {
+      display: inline-block; padding: 1px 6px; font-size: 12px; font-weight: 900;
+      color: #fbf6e9; background: #d64533;
+      border: 2px solid #1a2129; border-radius: 6px 3px 7px 4px;
+      transform: rotate(5deg);
+    }
+    .title-sticker p {
+      margin: 3px 0 0; font-size: 11px; font-weight: 800; color: #546270;
+    }
+
+    .rank-corner-btn {
+      pointer-events: auto; cursor: pointer;
+      padding: 8px 11px; font-size: 12px; font-weight: 900;
+      transform: rotate(1.8deg);
+    }
+    .rank-corner-btn:active { transform: rotate(1.8deg) translate(1px, 1px); }
+
+    .home-bottom {
+      pointer-events: auto;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .mode-strip {
+      display: flex; gap: 6px; justify-content: center;
+    }
+    .mode-btn {
+      flex: 1; padding: 7px 4px; font-size: 12px; font-weight: 900; cursor: pointer;
+      background: rgba(251, 246, 233, 0.90); color: #3a4652;
+      border: 2px solid #1a2129;
+      border-radius: 14px 5px 14px 6px / 6px 14px 5px 14px;
+      box-shadow: 2px 2px 0 #1a2129;
+      transition: transform 0.1s;
+    }
+    .mode-btn.active {
+      background: #1a2129; color: #f6c43c;
+      transform: translateY(-2px) rotate(-0.8deg);
+    }
+
+    /* Hand-drawn Water Skin Swatch Strip */
+    .skin-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 10px;
+    }
+    .skin-label { font-size: 11px; font-weight: 900; color: #1a2129; white-space: nowrap; }
+    .skin-dots { display: flex; align-items: center; gap: 7px; }
+    .skin-dot {
+      width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+      border: 2px solid #1a2129; box-shadow: 1.5px 1.5px 0 #1a2129;
+      padding: 0; transition: transform 0.1s;
+    }
+    .skin-dot.active {
+      transform: scale(1.22) translateY(-1px);
+      box-shadow: 0 0 0 2px #fbf6e9, 0 0 0 4px #1a2129;
+    }
+
+    /* Dominant Primary CTA */
+    .btn-primary {
+      width: 100%; cursor: pointer;
+      background: #f6c43c; color: #1a2129;
+      font-size: 18px; font-weight: 900; letter-spacing: 1px;
+      padding: 13px 16px;
+      border: 3px solid #1a2129;
+      border-radius: 24px 8px 22px 10px / 10px 22px 8px 24px;
+      box-shadow: 4px 5px 0 #1a2129;
+      transform: rotate(-0.5deg);
+    }
+    .btn-primary:active { transform: translate(2px, 2px) rotate(-0.5deg); box-shadow: 2px 3px 0 #1a2129; }
+
+    .best-mini {
+      text-align: center; font-size: 11px; font-weight: 900;
+      color: #fbf6e9; text-shadow: 1.5px 1.5px 0 #1a2129;
+    }
+
+    /* ============ PLAY HUD (Minimal, Non-Intrusive, Hand-Drawn Comic) ============ */
+    #screen-play { justify-content: space-between; padding: 10px 10px 14px; }
+
+    .hud-header {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;
+    }
+    .hud-left-tools {
+      display: flex; align-items: center; gap: 6px; pointer-events: auto;
+    }
+    .back-btn {
+      cursor: pointer; height: 34px; padding: 0 9px; font-size: 11.5px; font-weight: 900;
+      display: flex; align-items: center; justify-content: center;
+      transform: rotate(-1.2deg);
+    }
+    .back-btn:active { transform: rotate(-1.2deg) translate(1px, 1px); }
+    /* Primary HUD: Remaining Water Capsule */
+    .water-card {
+      pointer-events: none;
+      padding: 5px 9px 6px; min-width: 116px;
+      transform: rotate(-0.8deg);
+    }
+    .water-top {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 11px; font-weight: 900; margin-bottom: 3px;
+    }
+    #water-pct { font-size: 14px; color: #1a2129; }
+    .sketch-bar {
+      position: relative; height: 12px; background: #e3dac6;
+      border: 2px solid #1a2129; border-radius: 10px 4px 10px 4px; overflow: hidden;
+    }
+    #water-fill { height: 100%; width: 100%; background: #f2be2e; transition: width 0.04s linear; }
+
+    /* Secondary HUD: Mute + Wind Pill */
+    .hud-right-tools {
+      display: flex; align-items: center; gap: 5px; pointer-events: auto;
+    }
+    .bgm-btn {
+      cursor: pointer; padding: 5px 8px; font-size: 10.5px; font-weight: 900;
+      max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      transform: rotate(0.8deg);
+    }
+    .mute-btn {
+      width: 34px; height: 34px; cursor: pointer; font-size: 12px; font-weight: 900;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #wind-pill {
+      display: none; pointer-events: none;
+      background: #1a2129; color: #7fd4f2;
+      padding: 5px 10px; font-size: 11px; font-weight: 900;
+      border: 2px solid #fbf6e9; border-radius: 14px 6px 14px 6px;
+    }
+
+    .hud-mid { flex: 1; position: relative; pointer-events: none; }
+
+    /* Vertical Hand-Drawn Pressure Gauge on Right Edge (doesn't crowd the urinal!) */
+    .power-dock {
+      position: absolute; right: 2px; top: 50%; transform: translateY(-50%) rotate(0.8deg);
+      width: 36px; padding: 6px 5px 7px;
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+    }
+    .power-title { font-size: 10px; font-weight: 900; writing-mode: horizontal-tb; }
+    .power-vtrack {
+      position: relative; width: 14px; height: 132px;
+      background: #e3dac6; border: 2px solid #1a2129;
+      border-radius: 8px 4px 8px 4px; overflow: hidden;
+    }
+    .power-vsweet {
+      position: absolute; left: 0; right: 0; bottom: 36%; height: 36%;
+      background: rgba(66, 174, 118, 0.36);
+      border-top: 1.5px dashed #1f784c; border-bottom: 1.5px dashed #1f784c;
+    }
+    #power-fill {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 0%;
+      background: #4a8ec2; transition: height 0.04s linear;
+    }
+    #power-tag { font-size: 9.5px; font-weight: 900; text-align: center; line-height: 1.1; }
+
+    /* Floating Comic Incidence Angle Sticker */
+    #angle-badge {
+      position: absolute; display: none;
+      transform: translate(-50%, -145%) rotate(-2deg);
+      padding: 2px 8px; color: #ffffff;
+      font-size: 11px; font-weight: 900; white-space: nowrap;
+      border: 2px solid #1a2129; border-radius: 10px 4px 10px 4px;
+      box-shadow: 2px 2px 0 #1a2129;
+    }
+
+    /* Compact Comic Speech Bubble Tip + Bottom-Left Home Button (never overlaps Toy top corners!) */
+    .hud-bottom {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: auto;
+    }
+    #status-tip {
+      flex: 1; padding: 7px 12px; font-size: 12px; font-weight: 900; text-align: center;
+      pointer-events: none;
+    }
+
+    /* ============ RESULT SCREEN (Stamped Hand-Drawn Inspection Receipt) ============ */
+    #screen-result {
+      align-items: center; justify-content: center; padding: 16px;
+      background: rgba(16, 22, 28, 0.68);
+    }
+    .result-card {
+      pointer-events: auto; width: 100%; max-width: 344px;
+      padding: 16px 16px 16px;
+      transform: rotate(-0.6deg);
+      position: relative;
+    }
+    .receipt-head {
+      text-align: center; padding-bottom: 10px; margin-bottom: 10px;
+      border-bottom: 2px dashed #1a2129;
+    }
+    .receipt-head h2 { margin: 0; font-size: 17px; font-weight: 900; }
+    .receipt-head small { font-size: 11px; font-weight: 800; color: #5c6a76; }
+
+    .result-hero {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 8px 12px;
+    }
+    .grade-stamp {
+      width: 78px; height: 78px; border-radius: 50%;
+      border: 3.5px solid #c4422a;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 38px; font-weight: 900; color: #c4422a;
+      transform: rotate(-10deg);
+      box-shadow: inset 0 0 0 2px rgba(196, 66, 42, 0.25);
+    }
+    .grade-stamp.good { border-color: #1f7d4e; color: #1f7d4e; box-shadow: inset 0 0 0 2px rgba(31, 125, 78, 0.22); }
+    .score-block { text-align: right; }
+    #res-score { font-size: 32px; font-weight: 900; line-height: 1.05; }
+    #res-title { font-size: 13.5px; font-weight: 900; color: #465564; margin-top: 3px; }
+
+    .res-stats {
+      background: #efe7d5; border: 2px solid #1a2129;
+      border-radius: 12px 5px 12px 6px;
+      padding: 8px 12px; margin-bottom: 10px;
+    }
+    .res-row {
+      display: flex; justify-content: space-between;
+      font-size: 12.5px; font-weight: 800; padding: 3.5px 0;
+    }
+    #res-comment {
+      text-align: center; font-size: 12px; font-weight: 800; color: #3a4652;
+      margin-bottom: 12px; line-height: 1.4;
+    }
+    .res-secondary {
+      display: flex; justify-content: center; gap: 18px; margin-top: 10px;
+    }
+    .link-btn {
+      background: none; border: none; cursor: pointer; padding: 4px 6px;
+      font-size: 12.5px; font-weight: 900; color: #3a4a58;
+      text-decoration: underline; text-underline-offset: 3px;
+    }
+
+    /* Leaderboard Modal */
+    #rank-modal {
+      position: absolute; inset: 0; z-index: 40;
+      background: rgba(16, 22, 28, 0.82);
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    #rank-modal.open { display: flex; }
+    .rank-card {
+      width: 100%; max-width: 348px; max-height: 78%;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .rank-head {
+      background: #1a2129; color: #f6c43c; padding: 10px 14px;
+      display: flex; align-items: center; justify-content: space-between;
+      font-weight: 900; font-size: 15px;
+    }
+    .rank-close {
+      background: #f6c43c; color: #1a2129; border: 2px solid #1a2129; border-radius: 6px;
+      padding: 3px 10px; font-weight: 900; cursor: pointer;
+    }
+    #rank-list { flex: 1; overflow-y: auto; padding: 8px 12px; min-height: 160px; }
+    .rank-row {
+      display: flex; align-items: center; gap: 8px; padding: 7px 6px;
+      border-bottom: 1.5px dashed rgba(26, 33, 41, 0.2); font-size: 13px; font-weight: 800;
+    }
+    .rk-num { width: 32px; color: #c4422a; font-weight: 900; }
+    .rk-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .rk-note { display: block; font-size: 10px; color: #546472; font-weight: 700; }
+    .rk-score { font-weight: 900; }
+    .rank-empty { text-align: center; padding: 36px 12px; color: #546472; font-weight: 800; font-size: 13px; }
+    .rank-foot {
+      background: #1a2129; color: #fbf6e9; padding: 9px 12px;
+      font-size: 12px; font-weight: 800;
+    }
+  </style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="safe-shell">
+    <div id="game-stage">
+      <canvas id="gl-canvas"></canvas>
+      <div id="lens-splash"></div>
+
+      <!-- Home Overlay (Hand-drawn Comic Stickers, Urinal Hero Unobstructed) -->
+      <div id="screen-home" class="overlay active">
+        <div class="home-top">
+          <div class="title-sticker sketch-box">
+            <h1>男生模拟器<span class="stamp-3d">3D</span></h1>
+            <p>曲面物理 · 贴壁静音挑战</p>
+          </div>
+          <button class="rank-corner-btn sketch-pill" id="btn-rank-home" type="button">射手榜</button>
+        </div>
+
+        <div class="home-bottom">
+          <div class="best-mini" id="best-label">最高纪录：0 分</div>
+          <div class="mode-strip">
+            <button class="mode-btn active" data-mode="0" type="button">标准单间</button>
+            <button class="mode-btn" data-mode="1" type="button">微醺模式</button>
+            <button class="mode-btn" data-mode="2" type="button">穿堂风</button>
+          </div>
+          <div class="skin-bar sketch-pill">
+            <span class="skin-label" id="skin-name">水柱：经典原味</span>
+            <div class="skin-dots">
+              <button class="skin-dot active" data-skin="0" title="经典原味" style="background:linear-gradient(135deg,#fff5c0,#f5cc42)" type="button"></button>
+              <button class="skin-dot" data-skin="1" title="淡蓝透明" style="background:linear-gradient(135deg,#dff8ff,#58c8f5)" type="button"></button>
+              <button class="skin-dot" data-skin="2" title="炫彩彩虹" style="background:conic-gradient(#ff5252,#ffca28,#66bb6a,#29b6f6,#ab47bc,#ff5252)" type="button"></button>
+              <button class="skin-dot" data-skin="3" title="赛博荧光" style="background:linear-gradient(135deg,#ffb8f0,#d938c4)" type="button"></button>
+              <button class="skin-dot" data-skin="4" title="快乐可乐" style="background:linear-gradient(135deg,#d98842,#6e3210)" type="button"></button>
+            </div>
+          </div>
+          <button class="btn-primary" id="btn-start" type="button">开 始 挑 战 ！</button>
+        </div>
+      </div>
+
+      <!-- Play HUD (Minimal Corner Water + Slim Side Pressure Gauge) -->
+      <div id="screen-play" class="overlay">
+        <div class="hud-header">
+          <div class="water-card sketch-box">
+            <div class="water-top"><span>剩余水量</span><span id="water-pct">100%</span></div>
+            <div class="sketch-bar"><div id="water-fill"></div></div>
+          </div>
+          <div class="hud-right-tools">
+            <div id="wind-pill">微风平稳</div>
+            <button class="bgm-btn sketch-pill" id="btn-bgm" type="button">♪ 切歌</button>
+            <button class="mute-btn sketch-pill" id="btn-mute" type="button">音</button>
+          </div>
+        </div>
+
+        <div class="hud-mid">
+          <div class="power-dock sketch-box">
+            <div class="power-title">水压</div>
+            <div class="power-vtrack">
+              <div class="power-vsweet"></div>
+              <div id="power-fill"></div>
+            </div>
+            <div id="power-tag">待机</div>
+          </div>
+          <div id="angle-badge">0°</div>
+        </div>
+
+        <div class="hud-bottom">
+          <button class="back-btn sketch-pill" id="btn-back-home" type="button">←首页</button>
+          <div id="status-tip" class="sketch-pill">长按蓄力 · 滑动瞄准</div>
+        </div>
+      </div>
+
+      <!-- Result Overlay (Stamped Hand-Drawn Inspection Receipt) -->
+      <div id="screen-result" class="overlay">
+        <div class="result-card sketch-box">
+          <div class="receipt-head">
+            <h2>如厕流体质检单</h2>
+            <small id="res-mode-sub">标准单间 · 质检留存</small>
+          </div>
+          <div class="result-hero">
+            <div class="grade-stamp" id="res-grade">S+</div>
+            <div class="score-block">
+              <div id="res-score">980 分</div>
+              <div id="res-title">流体力学大师</div>
+            </div>
+          </div>
+          <div class="res-stats">
+            <div class="res-row"><span>入池命中率</span><span id="res-hit" style="color:#1f7d4e">100%</span></div>
+            <div class="res-row"><span>池外漏水量</span><span id="res-miss">0 ml</span></div>
+            <div class="res-row"><span>角度反溅出池</span><span id="res-splash">0 ml</span></div>
+            <div class="res-row"><span>静音贴壁占比</span><span id="res-silent" style="color:#1f5f8b">0%</span></div>
+          </div>
+          <div id="res-comment">完美贴壁切线入池！</div>
+          <button class="btn-primary" id="btn-retry" type="button">再 来 一 泡 ！</button>
+          <div class="res-secondary">
+            <button class="link-btn" id="btn-rank-res" type="button">查看射手榜</button>
+            <button class="link-btn" id="btn-home" type="button">切换模式</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Leaderboard Modal -->
+      <div id="rank-modal">
+        <div class="rank-card sketch-box">
+          <div class="rank-head">
+            <span>精准射手榜</span>
+            <button class="rank-close" id="btn-rank-close" type="button">关闭</button>
+          </div>
+          <div id="rank-list"></div>
+          <div class="rank-foot"><span id="rank-my">我的排名：-</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="./js/three.min.js"></script>
+  <script src="./js/game.js"></script>
+</body>
+</html>
