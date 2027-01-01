@@ -1,0 +1,1548 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/zhapi-shrine/69302195600384-v173327/"><script>window.__TOY_META__={"toy_id":69302195600384,"author_mid":0,"room":false};window.__TOY_SLUG__="zhapi-shrine";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=69302195600384;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/zhapi-shrine/69302195600384-v173327/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<title>扎啤神社不打烊</title>
+<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png">
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png">
+<script async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<script defer src="naiwa-portal.js" data-current-game="zhapi-shrine" data-auto-open="false"></script>
+<style>
+:root {
+	--safe-top: env(safe-area-inset-top, 0px);
+	--safe-right: env(safe-area-inset-right, 0px);
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	--safe-left: env(safe-area-inset-left, 0px);
+}
+html, body {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	width: 100%;
+	height: 100%;
+	color: #f4ece0;
+	background: #0d0a08;
+	overflow: hidden;
+	touch-action: none;
+	font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+#canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+	transform: translateZ(0);
+	-webkit-transform: translateZ(0);
+}
+#canvas:focus { outline: none; }
+body.force-landscape #canvas {
+	position: fixed !important;
+	top: 50% !important;
+	left: 50% !important;
+	width: 100vh !important;
+	height: 100vw !important;
+	width: 100dvh !important;
+	height: 100dvw !important;
+	max-width: none !important;
+	max-height: none !important;
+	transform: translate(-50%, -50%) rotate(90deg) !important;
+	-webkit-transform: translate(-50%, -50%) rotate(90deg) !important;
+	transform-origin: center center !important;
+}
+body:has(#status) #naiwa-portal-fab {
+	display: none !important;
+}
+#status {
+	position: fixed;
+	inset: 0;
+	background: radial-gradient(circle at 50% 42%, #241913 0%, #0d0a08 75%);
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	gap: 16px;
+	z-index: 20;
+}
+#status-title {
+	font-size: 28px;
+	font-weight: 700;
+	letter-spacing: 6px;
+	color: #f1dfbe;
+	text-shadow: 0 2px 12px rgba(0,0,0,0.65);
+}
+#status-progress {
+	width: min(320px, 68vw);
+	height: 8px;
+	border-radius: 999px;
+	overflow: hidden;
+	appearance: none;
+	-webkit-appearance: none;
+	background: rgba(255, 240, 200, 0.14);
+	border: 0;
+}
+#status-progress::-webkit-progress-bar {
+	background: rgba(255, 240, 200, 0.14);
+	border-radius: 999px;
+}
+#status-progress::-webkit-progress-value {
+	background: linear-gradient(90deg, #c9863c, #f3c86f);
+	border-radius: 999px;
+}
+#status-progress::-moz-progress-bar {
+	background: linear-gradient(90deg, #c9863c, #f3c86f);
+	border-radius: 999px;
+}
+#status-text {
+	font-size: 13px;
+	color: rgba(241, 223, 190, 0.78);
+	letter-spacing: 1px;
+}
+#status-notice {
+	display: none;
+	background: #5b3943;
+	border-radius: 8px;
+	border: 1px solid #9b3943;
+	color: #f6e9ec;
+	line-height: 1.45;
+	margin: 0 2rem;
+	padding: 12px 16px;
+	text-align: center;
+	max-width: 520px;
+	font-size: 13px;
+}
+#ver-pill {
+	position: fixed;
+	top: calc(var(--safe-top) + 4px);
+	left: calc(var(--safe-left) + 6px);
+	z-index: 30;
+	appearance: none;
+	border: 1px solid rgba(241, 223, 190, 0.24);
+	background: rgba(20, 14, 10, 0.72);
+	color: rgba(241, 223, 190, 0.9);
+	font-size: 9px;
+	line-height: 1;
+	padding: 2px 6px;
+	border-radius: 999px;
+	opacity: 0.78;
+	cursor: pointer;
+	transition: opacity 0.15s ease;
+}
+#ver-pill:hover, #ver-pill:active { opacity: 1; }
+#top-actions {
+	position: fixed;
+	top: calc(var(--safe-top) + 46px);
+	right: calc(var(--safe-right) + 10px);
+	z-index: 30;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+@media (orientation: portrait) and (max-width: 900px) {
+	#ver-pill {
+		top: calc(max(var(--safe-top), 96px) + 14px);
+		left: calc(var(--safe-left) + 12px);
+	}
+	#top-actions {
+		top: calc(max(var(--safe-top), 96px) + 10px);
+		right: calc(var(--safe-right) + 12px);
+	}
+}
+#settings-fab, #rotate-fab {
+	appearance: none;
+	border: 1px solid rgba(249, 206, 114, 0.42);
+	background: rgba(24, 16, 12, 0.78);
+	color: #f9ce72;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
+	padding: 6px 10px;
+	border-radius: 999px;
+	cursor: pointer;
+	box-shadow: 0 4px 12px rgba(0,0,0,0.35);
+}
+#rotate-fab {
+	display: none;
+}
+@media (orientation: portrait) and (max-width: 900px) {
+	#rotate-fab { display: inline-flex; align-items: center; gap: 3px; }
+}
+body.force-landscape #rotate-fab {
+	background: rgba(249, 206, 114, 0.22);
+	border-color: rgba(249, 206, 114, 0.75);
+}
+#rotate-tip {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	background: rgba(13, 9, 8, 0.92);
+	display: none;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	padding: 24px;
+	text-align: center;
+	color: #f6e7cb;
+}
+@media (orientation: portrait) and (max-width: 900px) {
+	#rotate-tip:not(.dismissed) { display: flex; }
+}
+#rotate-icon {
+	font-size: 46px;
+	animation: rotPhone 2.2s ease-in-out infinite;
+}
+@keyframes rotPhone {
+	0%, 20% { transform: rotate(0deg); }
+	55%, 80% { transform: rotate(-90deg); }
+	100% { transform: rotate(0deg); }
+}
+#rotate-now {
+	appearance: none;
+	border: 1px solid rgba(249, 206, 114, 0.85);
+	background: linear-gradient(135deg, #c9863c, #f3c86f);
+	color: #1a110a;
+	font-size: 13px;
+	font-weight: 700;
+	padding: 9px 22px;
+	border-radius: 999px;
+	cursor: pointer;
+	box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+}
+#rotate-dismiss {
+	appearance: none;
+	border: 1px solid rgba(249, 206, 114, 0.4);
+	background: rgba(249, 206, 114, 0.14);
+	color: #f9ce72;
+	font-size: 12px;
+	padding: 7px 16px;
+	border-radius: 999px;
+	cursor: pointer;
+}
+#ver-modal {
+	position: fixed;
+	inset: 0;
+	z-index: 40;
+	background: rgba(0, 0, 0, 0.62);
+	display: none;
+	align-items: center;
+	justify-content: center;
+	padding: 20px;
+}
+#ver-modal.open { display: flex; }
+#ver-card {
+	width: min(360px, 90vw);
+	max-height: 75vh;
+	overflow: auto;
+	background: #221811;
+	border: 1px solid rgba(217, 164, 91, 0.45);
+	border-radius: 14px;
+	padding: 18px 20px;
+	color: #f1dfbe;
+	box-shadow: 0 18px 48px rgba(0,0,0,0.55);
+}
+#ver-card h3 {
+	margin: 0 0 12px;
+	font-size: 16px;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+#ver-close {
+	appearance: none;
+	border: 0;
+	background: rgba(255,255,255,0.1);
+	color: #f1dfbe;
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	cursor: pointer;
+	font-size: 14px;
+}
+#ver-list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.75;
+}
+#ver-list li {
+	border-bottom: 1px solid rgba(255,255,255,0.08);
+	padding: 6px 0;
+	display: flex;
+	gap: 10px;
+}
+#ver-list li:last-child { border-bottom: 0; }
+.v-tag { color: #e2b46d; font-weight: 600; flex-shrink: 0; }
+</style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<canvas id="canvas">当前浏览器不支持 Canvas。</canvas>
+<div id="status">
+	<div id="status-title">扎啤神社不打烊</div>
+	<progress id="status-progress" max="100" value="0"></progress>
+	<div id="status-text">正在加载游戏资源…</div>
+	<div id="status-notice"></div>
+</div>
+<button id="ver-pill" type="button" aria-label="版本与更新日志">v1.0.59</button>
+<div id="top-actions">
+	<button id="rotate-fab" type="button" aria-label="旋转屏幕">↻ 旋转</button>
+	<button id="settings-fab" type="button" aria-label="设置与暂停">⚙ 设置</button>
+</div>
+<div id="rotate-tip" role="dialog" aria-label="横屏游玩提示">
+	<div id="rotate-icon">📱</div>
+	<div style="font-size:17px;font-weight:700;color:#f9ce72;">建议横屏游玩</div>
+	<div style="font-size:13px;opacity:0.8;max-width:260px;line-height:1.6;">将手机横过来，或点击下方按钮一键旋转画面，操作更顺手哦。</div>
+	<button id="rotate-now" type="button">↻ 一键旋转横屏</button>
+	<button id="rotate-dismiss" type="button">继续竖屏游玩</button>
+</div>
+<div id="ver-modal" role="dialog" aria-modal="true" aria-label="更新日志">
+	<div id="ver-card">
+		<h3><span>扎啤神社不打烊 · 更新日志</span><button id="ver-close" type="button" aria-label="关闭">×</button></h3>
+		<ul id="ver-list">
+			<li><span class="v-tag">v1.0.59</span><span>传送门新增勇者自走棋</span></li>
+			<li><span class="v-tag">v1.0.58</span><span>完善终局外观解锁条件文案</span></li>
+			<li><span class="v-tag">v1.0.57</span><span>修复已解锁皮肤异常锁定</span></li>
+			<li><span class="v-tag">v1.0.56</span><span>加载完成后再弹出传送门</span></li>
+			<li><span class="v-tag">v1.0.55</span><span>修复跨端云档与传送门图标</span></li>
+			<li><span class="v-tag">v1.0.54</span><span>优化外观成就展示与对话</span></li>
+			<li><span class="v-tag">v1.0.53</span><span>修复横屏旋转后全屏显示</span></li>
+			<li><span class="v-tag">v1.0.52</span><span>调整竖屏按钮避开系统栏</span></li>
+			<li><span class="v-tag">v1.0.51</span><span>新增手机竖屏旋转按钮</span></li>
+			<li><span class="v-tag">v1.0.50</span><span>新增通关后分支成就与外观</span></li>
+			<li><span class="v-tag">v1.0.49</span><span>优化加载音效与文本云档</span></li>
+			<li><span class="v-tag">v1.0.48</span><span>修复外观成就与云档恢复</span></li>
+			<li><span class="v-tag">v1.0.47</span><span>修复区域与首领解锁</span></li>
+			<li><span class="v-tag">v1.0.46</span><span>优化加载与音频体积</span></li>
+			<li><span class="v-tag">v1.0.45</span><span>修复云端存档与安全区</span></li>
+			<li><span class="v-tag">v1.0.44</span><span>优化动态帧率与能耗</span></li>
+			<li><span class="v-tag">v1.0.43</span><span>消除启动与进场卡顿</span></li>
+			<li><span class="v-tag">v1.0.42</span><span>修复画面闪烁问题</span></li>
+			<li><span class="v-tag">v1.0.41</span><span>优化运行引擎体积</span></li>
+			<li><span class="v-tag">v1.0.40</span><span>修复战斗灵体显示</span></li>
+			<li><span class="v-tag">v1.0.39</span><span>统一传送门界面样式</span></li>
+			<li><span class="v-tag">v1.0.38</span><span>横屏适配与设置入口</span></li>
+			<li><span class="v-tag">v1.0.37</span><span>精简核心运行体积</span></li>
+			<li><span class="v-tag">v1.0.36</span><span>接入云端双备份存档</span></li>
+			<li><span class="v-tag">v1.0.35</span><span>新增作品传送门入口</span></li>
+			<li><span class="v-tag">v1.0.34</span><span>调整版本角标位置</span></li>
+			<li><span class="v-tag">v1.0.33</span><span>音频改为后台流式加载</span></li>
+			<li><span class="v-tag">v1.0.32</span><span>焕新标题与视觉形象</span></li>
+			<li><span class="v-tag">v1.0.31</span><span>优化资源加载速度</span></li>
+			<li><span class="v-tag">v1.0.30</span><span>开放全部区域与内容</span></li>
+			<li><span class="v-tag">v1.0.29</span><span>固定角色名与新图标</span></li>
+			<li><span class="v-tag">v1.0.28</span><span>精简设置界面选项</span></li>
+			<li><span class="v-tag">v1.0.27</span><span>补全日志并优化措辞</span></li>
+			<li><span class="v-tag">v1.0.26</span><span>精简开屏与界面提示</span></li>
+			<li><span class="v-tag">v1.0.25</span><span>修复开局对话与音效</span></li>
+			<li><span class="v-tag">v1.0.24</span><span>升级底层运行架构</span></li>
+			<li><span class="v-tag">v1.0.23</span><span>新增区域剪影与夜色</span></li>
+			<li><span class="v-tag">v1.0.22</span><span>优化阵图纸纹与底色</span></li>
+			<li><span class="v-tag">v1.0.21</span><span>调整阵图视差与光影</span></li>
+			<li><span class="v-tag">v1.0.20</span><span>焕新界面纹样与底框</span></li>
+			<li><span class="v-tag">v1.0.19</span><span>优化流程与音频过渡</span></li>
+			<li><span class="v-tag">v1.0.18</span><span>完善弹幕互动与设置</span></li>
+			<li><span class="v-tag">v1.0.17</span><span>焕新节点与血条表现</span></li>
+			<li><span class="v-tag">v1.0.16</span><span>优化技能流畅与底纹</span></li>
+			<li><span class="v-tag">v1.0.15</span><span>扩展灵体与首领阶段</span></li>
+			<li><span class="v-tag">v1.0.14</span><span>新增漂浮书卷武器</span></li>
+			<li><span class="v-tag">v1.0.13</span><span>微调灵石与角色动态</span></li>
+			<li><span class="v-tag">v1.0.12</span><span>优化灵体色彩呈现</span></li>
+			<li><span class="v-tag">v1.0.11</span><span>丰富多彩灵体表现</span></li>
+			<li><span class="v-tag">v1.0.10</span><span>修复成就图标显示</span></li>
+			<li><span class="v-tag">v1.0.9</span><span>修正部分数值显示</span></li>
+			<li><span class="v-tag">v1.0.8</span><span>调整阵图间距与迷雾</span></li>
+			<li><span class="v-tag">v1.0.7</span><span>新增阵图探索迷雾</span></li>
+			<li><span class="v-tag">v1.0.6</span><span>优化立绘比例与对话</span></li>
+			<li><span class="v-tag">v1.0.5</span><span>统一界面属性命名</span></li>
+			<li><span class="v-tag">v1.0.4</span><span>新增形态选择与晶石</span></li>
+			<li><span class="v-tag">v1.0.3</span><span>补齐音效场景与剧情</span></li>
+			<li><span class="v-tag">v1.0.2</span><span>神社试炼初版上线</span></li>
+		</ul>
+	</div>
+</div>
+<script src="index.js"></script>
+<script>
+(function () {
+	const pill = document.getElementById('ver-pill');
+	const modal = document.getElementById('ver-modal');
+	const closeBtn = document.getElementById('ver-close');
+	pill.addEventListener('click', (e) => { e.stopPropagation(); modal.classList.add('open'); });
+	closeBtn.addEventListener('click', () => modal.classList.remove('open'));
+	modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+
+	const sFab = document.getElementById('settings-fab');
+	const rFab = document.getElementById('rotate-fab');
+	const rTip = document.getElementById('rotate-tip');
+	const rNow = document.getElementById('rotate-now');
+	const rDismiss = document.getElementById('rotate-dismiss');
+	// Trigger Godot native pause/settings menu via Escape key event
+	sFab.addEventListener('click', (e) => {
+		e.stopPropagation();
+		const canvas = document.getElementById('canvas');
+		try { canvas && canvas.focus && canvas.focus(); } catch (_e) {}
+		['keydown', 'keyup'].forEach((type) => {
+			const ev = new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true });
+			window.dispatchEvent(ev);
+			if (canvas) canvas.dispatchEvent(ev);
+		});
+	});
+	// Request native Bilibili container landscape fullscreen first,
+	// falling back to 90deg software rotation only when native rotation fails.
+	function tryNativeContainerMode(orientation, immersive) {
+		const sdk = getToySdk();
+		if (sdk && typeof sdk.setContainerMode === 'function') {
+			return Promise.resolve().then(() => sdk.setContainerMode({ orientation, immersive: !!immersive })).then(() => true).catch(() => false);
+		}
+		return Promise.resolve(false);
+	}
+	function tryLockLandscape() {
+		try {
+			if (screen.orientation && typeof screen.orientation.lock === 'function') {
+				screen.orientation.lock('landscape').catch(() => {});
+			}
+		} catch (_e) {}
+	}
+	function setSoftRotated(on) {
+		const next = !!on && window.innerHeight > window.innerWidth;
+		window.__zhapiRotated = next;
+		document.body.classList.toggle('force-landscape', next);
+		if (rFab) rFab.textContent = next ? '↺ 还原' : '↻ 旋转';
+		window.dispatchEvent(new Event('resize'));
+		requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+		setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
+	}
+	function toggleRotateScreen() {
+		if (window.__zhapiRotated || window.__zhapiNativeLandscape) {
+			window.__zhapiNativeLandscape = false;
+			setSoftRotated(false);
+			tryNativeContainerMode('portrait', false);
+			try {
+				if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+					document.exitFullscreen().catch(() => {});
+				}
+			} catch (_e) {}
+			try {
+				if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+					screen.orientation.unlock();
+				}
+			} catch (_e) {}
+			return;
+		}
+		rTip.classList.add('dismissed');
+		tryNativeContainerMode('landscape', true).then((nativeOk) => {
+			if (nativeOk) {
+				window.__zhapiNativeLandscape = true;
+				setTimeout(() => {
+					window.dispatchEvent(new Event('resize'));
+					if (window.innerHeight > window.innerWidth) {
+						setSoftRotated(true);
+					}
+				}, 450);
+				return;
+			}
+			try {
+				if (document.documentElement && typeof document.documentElement.requestFullscreen === 'function' && !document.fullscreenElement) {
+					document.documentElement.requestFullscreen().catch(() => {});
+				}
+			} catch (_e) {}
+			tryLockLandscape();
+			setTimeout(() => {
+				if (window.innerHeight > window.innerWidth) {
+					setSoftRotated(true);
+				}
+			}, 180);
+		});
+	}
+	window.addEventListener('resize', function () {
+		if (window.__zhapiRotated && window.innerWidth >= window.innerHeight) {
+			setSoftRotated(false);
+		}
+	});
+	if (rFab) rFab.addEventListener('click', (e) => { e.stopPropagation(); toggleRotateScreen(); });
+	if (rNow) rNow.addEventListener('click', (e) => { e.stopPropagation(); toggleRotateScreen(); });
+	tryLockLandscape();
+	document.addEventListener('pointerdown', tryLockLandscape, { once: true });
+	rDismiss.addEventListener('click', () => { rTip.classList.add('dismissed'); tryLockLandscape(); });
+
+	function applySafeArea(a) {
+		if (!a) return;
+		const r = document.documentElement.style;
+		if (typeof a.top === 'number' && a.top >= 0) {
+			r.setProperty('--safe-top', a.top + 'px');
+			r.setProperty('--toy-safe-top', a.top + 'px');
+			r.setProperty('--toy-top', a.top + 'px');
+		}
+		if (typeof a.right === 'number' && a.right >= 0) {
+			r.setProperty('--safe-right', a.right + 'px');
+			r.setProperty('--toy-safe-right', a.right + 'px');
+			r.setProperty('--toy-right', a.right + 'px');
+		}
+		if (typeof a.bottom === 'number' && a.bottom >= 0) {
+			r.setProperty('--safe-bottom', a.bottom + 'px');
+			r.setProperty('--toy-safe-bottom', a.bottom + 'px');
+			r.setProperty('--toy-bottom', a.bottom + 'px');
+		}
+		if (typeof a.left === 'number' && a.left >= 0) {
+			r.setProperty('--safe-left', a.left + 'px');
+			r.setProperty('--toy-safe-left', a.left + 'px');
+		}
+	}
+	function getToySdk() {
+		return window.toy || window.bilibiliToy || window.ToySDK || window.toySdk || null;
+	}
+	function waitForToySdk(timeoutMs) {
+		const existing = getToySdk();
+		if (existing) return Promise.resolve(existing);
+		const limit = timeoutMs || 2500;
+		return new Promise((resolve) => {
+			let done = false;
+			let poll = null;
+			let timer = null;
+			const finish = (val) => {
+				if (done) return;
+				done = true;
+				clearInterval(poll);
+				clearTimeout(timer);
+				resolve(val || null);
+			};
+			poll = setInterval(() => {
+				const s = getToySdk();
+				if (s) finish(s);
+			}, 200);
+			timer = setTimeout(() => finish(getToySdk()), limit);
+		});
+	}
+	function bindToySdk() {
+		const sdk = getToySdk();
+		if (!sdk || sdk.__zhapiSafeAreaBound) return;
+		sdk.__zhapiSafeAreaBound = true;
+		try {
+			if (typeof sdk.onContainerChange === 'function') {
+				sdk.onContainerChange((state) => {
+					if (state && state.safeArea) applySafeArea(state.safeArea);
+				});
+			}
+			if (typeof sdk.getContainerState === 'function') {
+				Promise.resolve(sdk.getContainerState()).then((state) => {
+					if (state && state.safeArea) applySafeArea(state.safeArea);
+				}).catch(() => {});
+			}
+			if (typeof sdk.getSafeArea === 'function') {
+				Promise.resolve(sdk.getSafeArea()).then(applySafeArea).catch(() => {});
+			}
+			if (typeof sdk.onSafeAreaChange === 'function') {
+				sdk.onSafeAreaChange(applySafeArea);
+			}
+		} catch (_e) {}
+	}
+	window.addEventListener('load', bindToySdk);
+	waitForToySdk(3000).then((sdk) => { if (sdk) bindToySdk(); });
+
+	// 3-tier save backup: localStorage + previous good snapshot + Bilibili Toy CloudStorage (UTF-8 chunked + optional gzip)
+	window.ZhapiSave = (function () {
+		const PREFIX = 'zhapi-shrine-save-';
+		const FILES = ['save_data.json', 'achievements.json'];
+		const MAX_BYTES = 1024;
+		const CLOUD_LIMIT = 128;
+		const mem = new Map();
+		const dirty = new Set();
+		const cloudChunks = new Map();
+		let flushTimer = null;
+		let activeFlush = null;
+		let cloudReady = false;
+
+		function lsGet(k) { try { return window.localStorage.getItem(k); } catch (_e) { return null; } }
+		function lsSet(k, v) { try { window.localStorage.setItem(k, v); } catch (_e) {} }
+		function getTs(k) {
+			const n = Number(lsGet(k + '.ts'));
+			return Number.isFinite(n) && n > 0 ? n : 0;
+		}
+		function setTs(k, ts) {
+			const n = Number(ts);
+			if (Number.isFinite(n) && n > 0) lsSet(k + '.ts', String(Math.floor(n)));
+		}
+
+		function sumNumeric(obj) {
+			if (!obj || typeof obj !== 'object') return 0;
+			let total = 0;
+			for (const v of Object.values(obj)) {
+				const n = Number(v);
+				if (Number.isFinite(n) && n > 0) total += n;
+			}
+			return total;
+		}
+
+		function scoreSave(key, text) {
+			if (typeof text !== 'string' || !text) return -1;
+			let obj;
+			try { obj = JSON.parse(text); } catch (_e) { return -1; }
+			if (!obj || typeof obj !== 'object') return -1;
+			if (String(key).includes('achievements')) {
+				const unlockedCount = Array.isArray(obj.unlocked)
+					? obj.unlocked.length
+					: (obj.unlocked && typeof obj.unlocked === 'object' ? Object.keys(obj.unlocked).length : 0);
+				const totalsSum = sumNumeric(obj.totals);
+				const bestCount = obj.best_runs && typeof obj.best_runs === 'object' ? Object.keys(obj.best_runs).length : 0;
+				return unlockedCount * 1000 + bestCount * 50 + Math.log10(1 + totalsSum) * 10 + Object.keys(obj).length;
+			}
+			const upgMap = (obj.upgrades && typeof obj.upgrades === 'object')
+				? obj.upgrades
+				: (obj.bought_upgrades && typeof obj.bought_upgrades === 'object' ? obj.bought_upgrades : null);
+			const upgScore = upgMap ? (Object.keys(upgMap).length * 500 + sumNumeric(upgMap) * 500) : 0;
+			const bodies = Array.isArray(obj.unlocked_bodies) ? obj.unlocked_bodies.length : 0;
+			const scrolls = Array.isArray(obj.seen_scrolls) ? obj.seen_scrolls.length : 0;
+			const talents = obj.talents && typeof obj.talents === 'object' ? Object.keys(obj.talents).length : (Array.isArray(obj.talents) ? obj.talents.length : 0);
+			const bossScore = (obj.boss_1_unlocked || obj.boss_1_killed) ? 2000 : 0;
+			const milestoneScore = Number.isFinite(Number(obj.milestones)) ? Number(obj.milestones) * 2000 : (Array.isArray(obj.milestones) ? obj.milestones.length * 2000 : 0);
+			const moneyVal = Math.max(0, Number(obj.money) || 0, Number(obj.souls) || 0, Number(obj.total_money) || 0);
+			return upgScore + bodies * 500 + (scrolls + talents) * 200 + bossScore + milestoneScore + Math.log10(1 + moneyVal) * 10 + Object.keys(obj).length;
+		}
+
+		function isBetter(key, candText, baseText, candTs, baseTs) {
+			const candScore = scoreSave(key, candText);
+			if (candScore < 0) return false;
+			const baseScore = scoreSave(key, baseText);
+			if (baseScore < 0) return true;
+			if (candScore !== baseScore) return candScore > baseScore;
+			return (Number(candTs) || 0) > (Number(baseTs) || 0);
+		}
+
+		// Load existing local backups synchronously
+		try {
+			for (let i = 0; i < window.localStorage.length; i++) {
+				const k = window.localStorage.key(i);
+				if (k && k.startsWith(PREFIX) && !k.endsWith('.bak') && !k.endsWith('.ts')) {
+					const v = lsGet(k);
+					if (v) mem.set(k, v);
+				}
+			}
+		} catch (_e) {}
+
+		function baseName(k) {
+			return 'zs_' + k.replace(PREFIX, '').replace(/[^a-zA-Z0-9_]/g, '_');
+		}
+
+		function chunkUtf8(text) {
+			const pieces = [];
+			let start = 0;
+			let offset = 0;
+			let bytes = 0;
+			for (const ch of text) {
+				const cp = ch.codePointAt(0);
+				const size = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+				if (bytes + size > MAX_BYTES) {
+					pieces.push(text.slice(start, offset));
+					start = offset;
+					bytes = 0;
+				}
+				bytes += size;
+				offset += ch.length;
+			}
+			if (start < text.length || pieces.length === 0) {
+				pieces.push(text.slice(start));
+			}
+			return pieces;
+		}
+
+		async function encodePayload(text) {
+			const plain = chunkUtf8(text);
+			if (plain.length > 1 && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function' && typeof Blob === 'function' && typeof Response === 'function' && typeof btoa === 'function') {
+				try {
+					const stream = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+					const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+					let binary = '';
+					for (let i = 0; i < buf.length; i += 8192) {
+						binary += String.fromCharCode.apply(null, buf.subarray(i, i + 8192));
+					}
+					const b64 = btoa(binary);
+					const compressed = chunkUtf8(b64);
+					if (compressed.length < plain.length) {
+						return { pieces: compressed, codec: 'gzip' };
+					}
+				} catch (_e) {}
+			}
+			return { pieces: plain, codec: null };
+		}
+
+		async function decodePayload(text, codec) {
+			if (!codec) return text;
+			if (codec !== 'gzip' || typeof DecompressionStream !== 'function' || typeof atob !== 'function') {
+				throw new Error('unsupported codec');
+			}
+			const raw = atob(text);
+			const bytes = new Uint8Array(raw.length);
+			for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+			const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+			const decoder = new TextDecoder('utf-8', { fatal: true });
+			const reader = stream.getReader();
+			let out = '';
+			for (;;) {
+				const step = await reader.read();
+				if (step.done) return out + decoder.decode();
+				out += decoder.decode(step.value, { stream: true });
+				if (out.length > 1500000) {
+					await reader.cancel();
+					throw new Error('payload too large');
+				}
+			}
+		}
+
+		function parseMeta(raw) {
+			if (typeof raw !== 'string' || !raw) return null;
+			try {
+				const obj = JSON.parse(raw);
+				if (typeof obj === 'number' && Number.isInteger(obj) && obj > 0 && obj <= CLOUD_LIMIT) {
+					return { count: obj, codec: null, ts: 0 };
+				}
+				if (obj && typeof obj === 'object' && Number.isInteger(obj.count) && obj.count > 0 && obj.count <= CLOUD_LIMIT) {
+					return {
+						count: obj.count,
+						codec: obj.codec === 'gzip' ? 'gzip' : null,
+						ts: Number.isFinite(Number(obj.ts)) ? Number(obj.ts) : 0,
+					};
+				}
+			} catch (_e) {}
+			return null;
+		}
+
+		async function getCloudSdk() {
+			const sdk = await waitForToySdk(2500);
+			if (!sdk) return null;
+			if (typeof sdk.getCloudStorage !== 'function' || typeof sdk.setCloudStorage !== 'function') return null;
+			return sdk;
+		}
+
+		async function writePending() {
+			const sdk = await getCloudSdk();
+			if (!sdk || !cloudReady) return;
+			while (dirty.size > 0) {
+				const keys = Array.from(dirty);
+				dirty.clear();
+				let existing = {};
+				try {
+					const data = await sdk.getCloudStorage();
+					if (data && typeof data === 'object') existing = data;
+				} catch (_e) {
+					keys.forEach((k) => dirty.add(k));
+					return;
+				}
+				const existingKeys = new Set(Object.keys(existing));
+				for (const k of keys) {
+					const val = mem.get(k);
+					if (typeof val !== 'string') continue;
+					const base = baseName(k);
+					const metaKey = base + '_meta';
+					const oldMeta = parseMeta(existing[metaKey]);
+					const oldTotal = Math.max(cloudChunks.get(base) || 0, oldMeta ? oldMeta.count : 0);
+					const payload = await encodePayload(val);
+					const total = payload.pieces.length;
+					const items = {};
+					let newKeysNeeded = existingKeys.has(metaKey) ? 0 : 1;
+					for (let i = 0; i < total; i++) {
+						const ck = base + '_c' + i;
+						items[ck] = payload.pieces[i];
+						if (!existingKeys.has(ck)) newKeysNeeded++;
+					}
+					if (existingKeys.size + newKeysNeeded > CLOUD_LIMIT) {
+						console.warn('ZhapiSave: cloud storage quota exceeded (' + existingKeys.size + '/' + CLOUD_LIMIT + ', need +' + newKeysNeeded + ')');
+						dirty.add(k);
+						return;
+					}
+					try {
+						// Write chunks first, then update meta atomically (including timestamp)
+						await sdk.setCloudStorage(items);
+						const metaObj = { count: total, ts: getTs(k) || Date.now() };
+						if (payload.codec) metaObj.codec = payload.codec;
+						const metaVal = JSON.stringify(metaObj);
+						await sdk.setCloudStorage({ [metaKey]: metaVal });
+						existingKeys.add(metaKey);
+						Object.keys(items).forEach((ck) => existingKeys.add(ck));
+						const removals = [];
+						for (let i = total; i < oldTotal; i++) {
+							const rk = base + '_c' + i;
+							if (existingKeys.has(rk)) removals.push(rk);
+						}
+						if (removals.length > 0 && typeof sdk.removeCloudStorage === 'function') {
+							await sdk.removeCloudStorage(removals);
+							removals.forEach((rk) => existingKeys.delete(rk));
+						}
+						cloudChunks.set(base, total);
+					} catch (_e) {
+						dirty.add(k);
+						return;
+					}
+				}
+			}
+		}
+
+		function flushCloud() {
+			if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+			if (!cloudReady || dirty.size === 0) return activeFlush;
+			if (!activeFlush) {
+				activeFlush = writePending().finally(() => { activeFlush = null; });
+			}
+			return activeFlush;
+		}
+
+		function scheduleFlush() {
+			if (flushTimer) return;
+			flushTimer = setTimeout(flushCloud, 450);
+		}
+
+		window.addEventListener('pagehide', flushCloud);
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'hidden') flushCloud();
+		});
+
+		async function hydrateFromCloud() {
+			const sdk = await getCloudSdk();
+			if (!sdk) return;
+			let data;
+			try {
+				data = await Promise.race([
+					sdk.getCloudStorage(),
+					new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+				]);
+			} catch (_e) {
+				return;
+			}
+			if (!data || typeof data !== 'object') return;
+			cloudReady = true;
+			await Promise.all(FILES.map(async (fn) => {
+				const key = PREFIX + fn;
+				const base = baseName(key);
+				const meta = parseMeta(data[base + '_meta']);
+				if (!meta) return;
+				cloudChunks.set(base, meta.count);
+				try {
+					const parts = [];
+					for (let i = 0; i < meta.count; i++) {
+						const part = data[base + '_c' + i];
+						if (typeof part !== 'string') return;
+						parts.push(part);
+					}
+					const decoded = await decodePayload(parts.join(''), meta.codec);
+					if (!decoded) return;
+					JSON.parse(decoded); // Verify valid JSON before trusting
+					const localVal = mem.get(key) || '';
+					const localTs = getTs(key);
+					if (!localVal || isBetter(key, decoded, localVal, meta.ts, localTs)) {
+						if (localVal && localVal !== decoded) lsSet(key + '.bak', localVal);
+						mem.set(key, decoded);
+						lsSet(key, decoded);
+						setTs(key, meta.ts || Date.now());
+					} else if (decoded !== localVal && isBetter(key, localVal, decoded, localTs, meta.ts)) {
+						dirty.add(key);
+					}
+				} catch (_e) {}
+			}));
+			for (const k of mem.keys()) {
+				if (k.endsWith('.bak') || k.endsWith('.ts')) continue;
+				const base = baseName(k);
+				if (!cloudChunks.has(base)) dirty.add(k);
+			}
+			if (dirty.size > 0) flushCloud();
+		}
+
+		return {
+			get: function (k) {
+				if (mem.has(k)) return mem.get(k);
+				const v = lsGet(k);
+				if (v) { mem.set(k, v); return v; }
+				const bak = lsGet(k + '.bak');
+				return bak || '';
+			},
+			set: function (k, v) {
+				if (typeof v !== 'string' || !v) return;
+				const prev = mem.get(k);
+				if (prev && prev !== v) lsSet(k + '.bak', prev);
+				mem.set(k, v);
+				lsSet(k, v);
+				setTs(k, Date.now());
+				dirty.add(k);
+				scheduleFlush();
+			},
+			ensureMirror: function (k, v) {
+				if (typeof v !== 'string' || !v) return;
+				const cur = mem.get(k) || '';
+				if (!cur || isBetter(k, v, cur, Date.now(), getTs(k))) {
+					this.set(k, v);
+				}
+			},
+			pickBest: function (k, localRaw) {
+				const memVal = mem.get(k) || '';
+				if (memVal && memVal !== localRaw && isBetter(k, memVal, localRaw, getTs(k), 0)) {
+					return memVal;
+				}
+				if (typeof localRaw === 'string' && localRaw && localRaw !== memVal && (!memVal || isBetter(k, localRaw, memVal, Date.now(), getTs(k)))) {
+					this.set(k, localRaw);
+				}
+				return '';
+			},
+			ready: function () {
+				return Promise.race([
+					hydrateFromCloud(),
+					new Promise((r) => setTimeout(r, 1500)),
+				]);
+			}
+		};
+	}());
+
+	let engineReady = false;
+	const readyListeners = [];
+	function onEngineReady(fn) {
+		if (engineReady) fn();
+		else readyListeners.push(fn);
+	}
+	function markEngineReady() {
+		if (engineReady) return;
+		engineReady = true;
+		while (readyListeners.length > 0) {
+			try { readyListeners.shift()(); } catch (_e) {}
+		}
+		try {
+			if (window.NaiwaPortal && typeof window.NaiwaPortal.openPortal === 'function') {
+				requestAnimationFrame(() => window.NaiwaPortal.openPortal());
+			}
+		} catch (_e) {}
+	}
+
+	// Lazy streaming dual-track BGM (compact MP3, 0 bytes loaded before engine ready)
+	window.ShrineBGM = (function () {
+		const tracks = [
+			['music/pulse_1.mp3', 'music/pulse_1_muffled.mp3'],
+			['music/loop.mp3', 'music/loop_muffled.mp3'],
+		];
+		let idx = 0, started = false, requested = false, muted = false, masterVol = 0.8, musicVol = 0.4, muffle = 0, muffleTarget = 0;
+		let aMain = null, aMuf = null, timer = null, mufLoadedIdx = -1;
+		function applyVol() {
+			if (!aMain) return;
+			const base = muted ? 0 : Math.max(0, Math.min(1, masterVol * musicVol));
+			aMain.volume = base * (1 - muffle);
+			if (aMuf) aMuf.volume = base * muffle;
+		}
+		function tickMuffle() {
+			const step = 0.06;
+			if (Math.abs(muffleTarget - muffle) <= step) {
+				muffle = muffleTarget;
+				clearInterval(timer);
+				timer = null;
+			} else {
+				muffle += muffleTarget > muffle ? step : -step;
+			}
+			applyVol();
+		}
+		function ensureMuffledTrack(i) {
+			if (!aMuf || mufLoadedIdx === i) return;
+			mufLoadedIdx = i;
+			const pair = tracks[i % tracks.length];
+			aMuf.src = pair[1];
+			aMuf.loop = (i >= 1);
+			if (aMain && !aMain.paused) {
+				try { aMuf.currentTime = aMain.currentTime || 0; } catch (_e) {}
+			}
+			applyVol();
+			aMuf.play().catch(() => {});
+		}
+		function playTrack(i) {
+			if (!aMain) return;
+			const pair = tracks[i % tracks.length];
+			mufLoadedIdx = -1;
+			aMain.src = pair[0];
+			aMain.loop = (i >= 1);
+			applyVol();
+			aMain.play().catch(() => {});
+			if (muffleTarget > 0) {
+				ensureMuffledTrack(i);
+			} else if (aMuf) {
+				try { aMuf.pause(); } catch (_e) {}
+			}
+		}
+		function boot() {
+			if (started) return;
+			started = true;
+			aMain = new Audio();
+			aMuf = new Audio();
+			aMain.preload = 'auto';
+			aMuf.preload = 'metadata';
+			aMain.addEventListener('ended', function () {
+				if (idx === 0) {
+					idx = 1;
+					setTimeout(() => playTrack(idx), 2500);
+				}
+			});
+			playTrack(0);
+		}
+		return {
+			start: function () {
+				if (requested) return;
+				requested = true;
+				onEngineReady(() => setTimeout(boot, 350));
+			},
+			setMuffled: function (m) {
+				muffleTarget = m ? 1 : 0;
+				if (m && started) ensureMuffledTrack(idx);
+				if (!timer) timer = setInterval(tickMuffle, 40);
+			},
+			setVolume: function (bus, lin) {
+				if (bus === 'master') masterVol = Math.max(0, Math.min(1, Number(lin) || 0));
+				else musicVol = Math.max(0, Math.min(1, Number(lin) || 0));
+				applyVol();
+			},
+			setMuted: function (m) {
+				muted = !!m;
+				applyVol();
+			}
+		};
+	}());
+
+	const GODOT_CONFIG = {
+		args: [],
+		canvasResizePolicy: 2,
+		emscriptenPoolSize: 8,
+		ensureCrossOriginIsolationHeaders: false,
+		executable: "index",
+		experimentalVK: false,
+		fileSizes: { "index.pck": 0, "index.wasm": 0 },
+		focusCanvas: true,
+		gdextensionLibs: [],
+		godotPoolSize: 4
+	};
+	const engine = new Engine(GODOT_CONFIG);
+	const statusOverlay = document.getElementById('status');
+	const statusProgress = document.getElementById('status-progress');
+	const statusText = document.getElementById('status-text');
+	const statusNotice = document.getElementById('status-notice');
+
+	function displayFailureNotice(err) {
+		console.error(err);
+		statusProgress.style.display = 'none';
+		statusText.style.display = 'none';
+		statusNotice.style.display = 'block';
+		statusNotice.textContent = (err && err.message) ? err.message : String(err || '加载失败');
+	}
+
+	const missing = Engine.getMissingFeatures({ threads: false });
+	if (missing.length !== 0) {
+		displayFailureNotice('浏览器缺少运行所需特性：' + missing.join('、'));
+		return;
+	}
+
+	// Always pull & compare cloud backup before starting the engine (capped at 1.5s)
+	// so phone and PC stay synchronized regardless of stale local snapshots.
+	const preHydrate = Promise.race([
+		window.ZhapiSave.ready(),
+		new Promise((r) => setTimeout(r, 1500)),
+	]);
+	// Start engine after first paint
+	requestAnimationFrame(function () {
+		preHydrate.finally(function () {
+			engine.startGame({
+				onProgress: function (current, total) {
+					if (current > 0 && total > 0) {
+						const pct = Math.min(100, Math.round((current / total) * 100));
+						const curMb = (current / 1048576).toFixed(1);
+						const totMb = (total / 1048576).toFixed(1);
+						statusProgress.value = pct;
+						statusText.textContent = pct >= 100 ? '正在初始化场景，请稍候…' : ('正在加载资源… ' + curMb + ' / ' + totMb + ' MB (' + pct + '%)');
+					}
+				},
+			}).then(() => {
+				statusOverlay.remove();
+				markEngineReady();
+			}, displayFailureNotice);
+		});
+	});
+}());
+</script>
+</body>
+</html>
