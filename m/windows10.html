@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/windows10/45238278419456-v173723/"><script>window.__TOY_META__={"toy_id":45238278419456,"author_mid":0,"room":false};window.__TOY_SLUG__="windows10";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=45238278419456;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/windows10/45238278419456-v173723/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Windows 10 复刻</title>
+<link rel="stylesheet" href="css/base.css?v=20261227r6">
+<link rel="stylesheet" href="css/apps.css?v=motion1">
+<link rel="stylesheet" href="css/activation.css?v=20261117l">
+<link rel="stylesheet" href="css/wm-upgrade.css?v=motion1">
+<link rel="stylesheet" href="css/games-upgrade.css">
+<link rel="stylesheet" href="css/uwp-upgrade.css">
+<link rel="stylesheet" href="css/system-upgrade.css?v=20261227r6">
+<link rel="stylesheet" href="css/bonus-upgrade.css">
+<link rel="stylesheet" href="css/fluent.css?v=1">
+<link rel="stylesheet" href="css/surfaces.css?v=win10r3">
+<link rel="stylesheet" href="css/desktop-refine.css?v=win10r3">
+<link rel="stylesheet" href="css/explorer-refine.css?v=win10r3">
+<link rel="stylesheet" href="css/utilities-refine.css?v=win10r3">
+<link rel="stylesheet" href="css/precise-win32.css?v=win10r3">
+<link rel="stylesheet" href="css/precise-tools.css?v=win10r3">
+<link rel="stylesheet" href="css/precise-office.css?v=win10r3">
+<link rel="stylesheet" href="css/comms.css?v=win10r3">
+<link rel="stylesheet" href="css/clock-recorder.css?v=win10r3">
+<link rel="stylesheet" href="css/precision-help.css?v=win10r3">
+<link rel="stylesheet" href="css/precision.css?v=win10r3">
+<link rel="stylesheet" href="css/oobe-upgrade.css?v=win10r4">
+<link rel="stylesheet" href="css/first-login.css?v=win10r4">
+<link rel="stylesheet" href="css/boot-real.css?v=win10r4">
+<link rel="stylesheet" href="css/code-app.css?v=r6">
+<link rel="stylesheet" href="css/store.css?v=r6">
+<link rel="stylesheet" href="css/vlc.css?v=r6">
+<link rel="stylesheet" href="css/ziptool.css?v=r6">
+<link rel="stylesheet" href="css/notepadplus.css?v=r6">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="screen">
+
+  <!-- ========== 开机画面 ========== -->
+  <div id="boot" class="layer">
+    <div class="boot-logo" id="boot-logo" role="img" aria-label="Windows"></div>
+    <div class="boot-spinner" aria-label="正在启动 Windows"><i></i><i></i><i></i><i></i><i></i></div>
+  </div>
+
+
+  <!-- ========== 首次设置 (OOBE) ========== -->
+  <div id="oobe" class="layer hide">
+    <div class="oobe-bg"></div>
+    <div class="oobe-chapter" aria-live="polite"><span id="oobe-chapter-name">基本</span></div>
+    <button class="oobe-back" id="oobe-back" hidden aria-label="返回"></button>
+    <div class="oobe-panel">
+      <section class="oobe-step" data-step="1">
+        <h1 class="ob-original" aria-label="让我们先从区域设置开始。"><img src="assets/setup/region.png" width="576" height="64" alt="让我们先从区域设置开始。"></h1>
+        <div class="oobe-list ob-scroll" id="oobe-regions" aria-label="区域"></div>
+      </section>
+
+      <section class="oobe-step" data-step="2" hidden>
+        <h1 class="ob-original" aria-label="这种键盘布局是否合适？"><img src="assets/setup/keyboard.png" width="576" height="64" alt="这种键盘布局是否合适？"></h1>
+        <p class="oobe-sub ob-original" aria-label="如果你还使用其他键盘布局，可以在下一步添加。"><img src="assets/setup/keyboard-hint.png" width="384" height="24" alt="如果你还使用其他键盘布局，可以在下一步添加。"></p>
+        <div class="oobe-list ob-scroll" id="oobe-keyboards" aria-label="键盘布局"></div>
+      </section>
+
+      <section class="oobe-step" data-step="3" hidden>
+        <div id="ob-second-question">
+          <h1 class="ob-original" aria-label="是否想要添加第二种键盘布局？"><img src="assets/setup/keyboard-two.png" width="672" height="64" alt="是否想要添加第二种键盘布局？"></h1>
+          <div class="ob-kb-art"><img src="assets/setup/layout.png" width="192" height="128" alt=""></div>
+        </div>
+        <div id="ob-second-menu" hidden>
+          <h1></h1>
+          <div class="oobe-list ob-scroll" id="oobe-keyboards2"></div>
+        </div>
+      </section>
+
+      <section class="oobe-step" data-step="4" hidden>
+        <h1>让我们为你连接到网络</h1>
+        <div class="oobe-list ob-scroll" id="oobe-wifi"></div>
+        <div class="ob-network-info" hidden>
+          <p>连接到 Internet 后，可以使用联机服务。也可以选择继续执行受限设置。</p>
+          <div><span>联机帐户</span><small>在不同设备上保持你的设置。</small></div>
+          <div><span>云存储</span><small>使用 OneDrive 备份文件。</small></div>
+          <div><span>保护和安全</span><small>及时获取更新。</small></div>
+        </div>
+      </section>
+
+
+      <!-- 5 许可条款 -->
+      <section class="oobe-step" data-step="5" hidden>
+        <svg aria-hidden="true" class="oobe-glyph" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="round"><path d="M27 13h32l17 17v55H27zM59 13v18h17M37 43h28m-28 10h28m-28 10h20"/></svg>
+        <h1>适用的声明和许可条款</h1>
+        <p class="oobe-sub">请阅读以下说明。继续使用即表示你已了解这些内容。</p>
+        <div class="oobe-legal" id="oobe-legal">
+          <p><b>本作品是 Windows 10 界面的学习性复刻。</b>界面使用网页控件和部分 Windows 10 静态图像，仅用于前端技术演示，与 Microsoft Corporation 无隶属关系，也不包含任何 Windows 系统文件。</p>
+          <p><b>账户与数据。</b>登录用的头像与昵称来自哔哩哔哩开放平台，仅保存在本机浏览器中，用于登录界面与用户文件夹的显示。清除站点数据或重置系统会一并清除这些信息。</p>
+          <p><b>激活说明。</b>作品内的“激活 Windows”用于演示激活状态与个性化设置的联动，通过作品作者关系校验完成，不会改变任何真实设备的授权状态。</p>
+          <p><b>重置。</b>你可以随时在“设置 → 更新和安全 → 恢复”中重置本演示系统，重置后需要重新完成这些设置步骤。</p>
+          <p><b>内容说明。</b>作品内的应用、文档与新闻均为示例数据，不代表真实的产品功能或信息。</p>
+        </div>
+      </section>
+
+      <!-- 6 账户 -->
+      <section class="oobe-step" data-step="6" hidden>
+        <svg aria-hidden="true" class="oobe-glyph" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="round"><circle cx="50" cy="34" r="16"/><path d="M20 80c0-15 13-25 30-25s30 10 30 25z"/></svg>
+        <h1>谁将使用这台电脑？</h1>
+        <p class="oobe-sub">你要使用什么名字？</p>
+        <div class="oobe-account">
+          <div class="oobe-avatar" id="oobe-avatar"><svg viewBox="0 0 64 64" width="64" height="64" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="1.5"><circle cx="32" cy="22" r="8.5"/><path d="M15 54c0-9.2 7.6-14.5 17-14.5S49 44.8 49 54"/></svg></div>
+          <input class="oobe-input" id="oobe-acc-name" readonly placeholder="名称" autocomplete="off">
+          <div class="oobe-acc-tip" id="oobe-acc-tip">使用哔哩哔哩账号继续</div>
+          <button class="oobe-primary" id="oobe-bili">登录</button>
+        </div>
+      </section>
+
+      <!-- 7 激活 Windows -->
+      <section class="oobe-step" data-step="7" hidden>
+        <svg aria-hidden="true" class="oobe-glyph" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="round"><rect x="16" y="22" width="68" height="46" rx="2"/><path d="M35 79h30m-15-11v11M38 45l9 9 17-20"/></svg>
+        <h1>激活 Windows</h1>
+        <p class="oobe-sub">关注本作品作者后可以激活模拟的 Windows 10 专业版。你也可以选择暂时不激活。</p>
+        <div class="oobe-list">
+          <div class="oobe-row static">
+            <span class="oobe-up-av photo" id="oobe-up-av"><img src="assets/brand/ling-up.jpg?v=20261117l" alt="" onerror="this.parentNode.classList.remove('photo');this.parentNode.innerHTML='<span class=&quot;oobe-up-initial&quot;>L</span>'"></span>
+            <span class="oobe-up-tx"><b id="oobe-up-name">LING不道</b><em id="oobe-up-desc">本作品作者，关注后系统会自动激活，或点“验证并激活”。</em></span>
+            <span class="oobe-up-tag">作者</span>
+          </div>
+        </div>
+        <div class="oobe-act-status" id="oobe-act-status">尚未激活</div>
+        <div class="oobe-act-btns">
+          <button class="oobe-primary" id="oobe-act-run">验证并激活</button>
+          <button class="oobe-link" id="oobe-act-open" hidden>打开作者主页</button>
+          <button class="oobe-link" id="oobe-act-skip">暂时不激活</button>
+        </div>
+        <p class="oobe-note" id="oobe-act-note">未激活时：云存档与个性化设置均不可用，桌面右下角显示激活提示。关注作者后系统会自动激活，也可稍后在“设置 → 激活”中手动验证。</p>
+      </section>
+
+      <section class="oobe-step" data-step="8" hidden>
+        <h1>让小娜帮你处理各种事务</h1>
+        <p class="oobe-sub">小娜可以帮助你查找文件、了解天气和安排日程</p>
+        <div class="ob-cortana-content">
+          <img class="ob-assistant" src="assets/setup/assistant.png" width="512" height="256" alt="">
+          <p>选择“接受”后，你可以在虚拟桌面中使用小娜的本地建议。小娜会根据你选择的项目显示相关内容。此步骤不启用麦克风，也不会向 Microsoft 发送个人数据。以后可以在应用中更改你的选择。</p>
+        </div>
+      </section>
+      
+
+      <!-- 9 隐私设置 -->
+      <section class="oobe-step" data-step="9" hidden>
+        <svg aria-hidden="true" class="oobe-glyph" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="round"><path d="M50 12c10 7 19 10 30 10v24c0 18-12 31-30 42-18-11-30-24-30-42V22c11 0 20-3 30-10z"/><path d="M36 47l10 10 19-22"/></svg>
+        <h1>为你的设备选择隐私设置</h1>
+        <p class="oobe-sub">选择你的设置，然后选择“接受”以保存设置。你随时可以更改这些设置。除云存档外，下面的开关仅影响此虚拟系统。</p>
+        <div class="oobe-list oobe-privacy" id="oobe-privacy">
+          <label class="oobe-row"><span>位置服务<em class="oobe-row-sub">允许应用使用你的位置</em></span><input type="checkbox" class="oobe-switch" id="oobe-loc" data-k="location" checked></label>
+          <label class="oobe-row"><span>查找我的设备<em class="oobe-row-sub">定期发送设备位置以帮助找回</em></span><input type="checkbox" class="oobe-switch" id="oobe-findmy" data-k="findmy" checked></label>
+          <label class="oobe-row"><span>诊断数据<em class="oobe-row-sub">发送诊断信息以改进产品</em></span><input type="checkbox" class="oobe-switch" id="oobe-diag" data-k="diagnostic" checked></label>
+          <label class="oobe-row"><span>改进墨迹和键入<em class="oobe-row-sub">发送输入样本以提升识别准确率</em></span><input type="checkbox" class="oobe-switch" id="oobe-ink" data-k="ink" checked></label>
+          <label class="oobe-row"><span>定制体验<em class="oobe-row-sub">使用诊断数据提供个性化提示</em></span><input type="checkbox" class="oobe-switch" id="oobe-cloud" data-k="customize" checked></label>
+          <label class="oobe-row"><span>广告 ID<em class="oobe-row-sub">允许应用使用你的广告 ID</em></span><input type="checkbox" class="oobe-switch" id="oobe-ads" data-k="ads" checked></label>
+          <label class="oobe-row"><span>OneDrive 云存档<em class="oobe-row-sub">专业版功能 · 自动备份到云端，需先激活</em></span><input type="checkbox" class="oobe-switch" id="oobe-backup" data-k="cloudBackup" checked></label>
+        </div>
+      </section>
+
+      <!-- 10 准备 -->
+      <section class="oobe-step" data-step="10" hidden>
+        <div class="oobe-spinner win-ring" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <h1>你好</h1>
+        <p class="oobe-sub">我们正在为你准备一切。</p>
+        <div class="oobe-progress"><i id="oobe-bar"></i></div>
+        <p class="oobe-note" id="oobe-status" role="status">正在应用你的设置…</p>
+      </section>
+    </div>
+    <div class="ob-commands">
+      <button class="oobe-link" id="oobe-skip-net" hidden>我没有 Internet 连接</button>
+      <button class="ob-secondary ob-info" id="ob-learn" hidden>了解详细信息</button>
+      <button class="ob-secondary" id="ob-add" hidden>添加布局</button>
+      <button class="ob-secondary" id="oobe-cortana-later" hidden>暂时不用</button>
+      <button class="oobe-next" id="oobe-next">是</button>
+    </div>
+    <div class="ob-system">
+      <button id="ob-ease" aria-label="轻松访问" title="轻松访问" aria-expanded="false"></button>
+      <button id="ob-sound" aria-label="音量" title="音量" aria-expanded="false"></button>
+    </div>
+    <div id="ob-popup" hidden></div>
+    <div class="ob-busy" hidden role="status" aria-live="polite">
+      <div class="win-ring ob-ring" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <img src="assets/setup/welcome.png" alt="海内存知己，天涯若比邻。请稍等…" width="320" height="64">
+      <span></span>
+    </div>
+  </div>
+
+  <!-- ========== 锁屏 ========== -->
+  <div id="lock" class="layer hide" role="button" tabindex="0" aria-label="点击或向上滑动解锁">
+    <div class="lock-clock">
+      <div class="lock-time" id="lock-time">08:30</div>
+      <div class="lock-date" id="lock-date">10月17日 星期六</div>
+      <div class="lock-hint">向上滑动或点击解锁</div>
+    </div>
+    <div class="lock-tray">
+      <span class="lock-ic" id="lock-net"></span>
+      <span class="lock-ic" id="lock-bat"></span>
+    </div>
+  </div>
+
+  <!-- ========== 登录界面 ========== -->
+  <div id="login" class="layer hide">
+    <div class="login-center">
+      <div class="login-avatar" id="login-avatar"></div>
+      <div class="login-name">Student</div>
+      <div class="login-field">
+        <button id="login-go" type="button">登录</button>
+        <div class="login-welcome" role="status"><span class="win-ring" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>欢迎</div>
+      </div>
+      <div class="login-tip">模拟账户 · 按 Enter 键登录</div>
+    </div>
+    <div class="login-actions">
+      <button class="round-ic" id="login-network" title="网络" aria-label="网络"></button>
+      <button class="round-ic" id="login-ease" title="轻松访问" aria-label="轻松访问"></button>
+      <button class="round-ic" id="login-power" title="电源" aria-label="电源"></button>
+    </div>
+    <div class="login-backdrop"></div>
+  </div>
+
+  <!-- ========== 桌面 ========== -->
+  <div id="desktop" class="layer hide">
+    <div id="wallpaper"></div>
+    <div id="act-wm" class="hide">
+      <div class="wm-l1">激活 Windows</div>
+      <div class="wm-l2">转到“设置”以激活 Windows。</div>
+      <div class="wm-l3">界面复刻演示 · 非真实系统</div>
+    </div>
+    <div id="desktop-icons"></div>
+    <div id="windows"></div>
+    <div id="snap-preview"></div>
+  </div>
+
+  <!-- ========== 任务栏 ========== -->
+  <div id="taskbar" class="hide">
+    <div class="tb-left">
+      <button class="tb-btn tb-start" data-act="start" title="开始">
+        <span class="tb-ico" id="ico-start"></span>
+      </button>
+      <div class="tb-search" role="button" tabindex="0" id="tb-search" data-act="search">
+        <span class="tb-search-ic" id="tb-search-ic"></span>
+        <span class="tb-search-ph">在此处键入搜索</span>
+      </div>
+      <button class="tb-btn" data-act="taskview" title="任务视图">
+        <span class="tb-ico" id="ico-taskview"></span>
+      </button>
+    </div>
+    <div class="tb-tasks" id="tb-tasks"></div>
+    <div class="tb-right">
+      <div class="tray-chevron" id="tray-chevron" title="显示隐藏的图标"></div>
+      <div class="tray-icons" id="tray-hidden"></div>
+      <div class="tray-main" id="tray-main">
+        <span class="tray-ic" id="tray-net" title="网络"></span>
+        <span class="tray-ic" id="tray-vol" title="音量"></span>
+        <span class="tray-ic" id="tray-bat" title="电源"></span>
+      </div>
+      <button class="tray-language" id="tray-language" title="输入法">中</button>
+      <div class="tray-clock" id="tray-clock">
+        <div id="clock-time">08:30</div>
+        <div id="clock-date">2026/10/17</div>
+      </div>
+      <div class="tray-bell" id="tray-bell" title="通知"></div>
+      <div class="show-desktop" id="show-desktop" title="显示桌面"></div>
+    </div>
+  </div>
+
+  <!-- ========== 浮层容器 ========== -->
+  <div id="startmenu" class="flyout"></div>
+  <div id="actioncenter" class="flyout"></div>
+  <div id="flyout-host"></div>
+  <div id="ctxmenu"></div>
+  <div id="taskview" class="layer"></div>
+  <div id="toasts"></div>
+  <div id="start-search" class="flyout"></div>
+</div>
+
+<script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<script src="js/input-safety.js?v=20261227"></script>
+<script src="js/toy-richtext.js?v=20261227"></script>
+<script src="js/mdl2.js?v=win10r3"></script>
+<script src="js/uicons.js?v=20261117l"></script>
+<script src="js/cloud.js?v=20261117l"></script>
+<script src="js/icons.js?v=win10r3"></script>
+<script src="js/activation.js?v=20261227r6"></script>
+<script src="js/motion.js?v=win10r3"></script>
+<script src="js/wm.js?v=win10r5"></script>
+<script src="js/apps.js?v=win10r5"></script>
+<script defer src="js/city-atlas.js?v=win10r3"></script>
+<script src="js/forecast.js?v=win10r3"></script>
+<script src="js/weather.js?v=win10r3"></script>
+<script src="js/maps.js?v=win10r3"></script>
+<script src="js/apps2.js?v=win10r3"></script>
+<script src="js/apps3.js?v=win10r3"></script>
+<script src="js/bonus-apps.js?v=win10r3"></script>
+<script src="js/desktop-services.js?v=win10r3"></script>
+<script src="js/surfaces.js?v=win10r3"></script>
+<script src="js/setup.js?v=win10r4"></script>
+<script src="js/first-login.js?v=win10r4"></script>
+<script src="js/packages.js?v=r6"></script>
+<script src="js/code-app.js?v=r6"></script>
+<script src="js/vlc.js?v=r6"></script>
+<script src="js/ziptool.js?v=r6"></script>
+<script src="js/notepadplus.js?v=r6"></script>
+<script src="js/store.js?v=r6"></script>
+<script src="js/shell.js?v=win10r5"></script>
+<script src="js/orientation.js?v=20261117l"></script>
+</body>
