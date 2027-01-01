@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/ironfront-rts/68187014041600-v173262/"><script>window.__TOY_META__={"toy_id":68187014041600,"author_mid":0,"room":false};window.__TOY_SLUG__="ironfront-rts";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=68187014041600;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/ironfront-rts/68187014041600-v173262/index.html");}</script>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#070a0d" />
+<title>B站警戒 BILIBILI ALERT</title>
+<link rel="icon" type="image/svg+xml" href="icon.svg" />
+<link rel="manifest" href="manifest.json" />
+<meta name="application-name" content="B站警戒" />
+<meta name="apple-mobile-web-app-title" content="B站警戒" />
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/ra-theme.css" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app">
+
+    <!-- 标题界面 -->
+    <div id="screen-title" class="screen">
+      <div class="title-hero">
+        <div class="title-emblem">
+          <canvas id="title-emblem-canvas" width="160" height="160"></canvas>
+        </div>
+        <div class="title-text">
+          <p class="title-kicker">原创即时战略 · 海陆空三军</p>
+          <h1>B站警戒<span>BILIBILI ALERT</span></h1>
+          <p class="title-desc">建立基地 · 采集资源 · 组建军团 · 摧毁敌方指挥中心</p>
+        </div>
+      </div>
+
+      <div class="section-label"><span>选择战役</span></div>
+      <div id="mission-select" class="mission-select"></div>
+
+      <div id="chapter-row" class="difficulty-row">
+        <span class="diff-label">战役章节</span>
+        <button class="diff-chip chapter-chip active" data-ch="1">第一章 · 霜焰战线</button>
+        <button class="diff-chip chapter-chip" data-ch="2">第二章 · 熔渊反攻</button>
+      </div>
+
+      <div id="difficulty-row" class="difficulty-row">
+        <span class="diff-label">战役 AI 难度</span>
+        <button class="diff-chip" data-diff="easy">简单</button>
+        <button class="diff-chip active" data-diff="normal">普通</button>
+        <button class="diff-chip" data-diff="hard">困难</button>
+      </div>
+
+      <div id="doctrine-row" class="difficulty-row">
+        <span class="diff-label">指挥官学说（单机）</span>
+        <button class="diff-chip doc-chip active" data-doc="none">无</button>
+        <button class="diff-chip doc-chip" data-doc="armor">装甲洪流</button>
+        <button class="diff-chip doc-chip" data-doc="airsea">空海协同</button>
+        <button class="diff-chip doc-chip" data-doc="engineer">工程抢点</button>
+        <button class="diff-chip doc-chip" data-doc="fortress">要塞防御</button>
+      </div>
+
+      <div id="paint-row" class="difficulty-row">
+        <span class="diff-label">阵营涂装</span>
+        <button class="diff-chip paint-chip active" data-paint="blue">蓝钢</button>
+        <button class="diff-chip paint-chip" data-paint="gold">金焰</button>
+        <button class="diff-chip paint-chip" data-paint="green">苍绿</button>
+        <button class="diff-chip paint-chip" data-paint="violet">紫电</button>
+      </div>
+
+      <div class="menu-buttons">
+        <button id="btn-daily" class="btn btn-primary">每日挑战</button>
+        <button id="btn-weekly" class="btn btn-primary">每周突变</button>
+        <button id="btn-skirmish" class="btn btn-primary">遭遇战 · 人机对战</button>
+        <button id="btn-mp" class="btn btn-primary">联机对战 · 好友房</button>
+        <button id="btn-platform-board" class="btn btn-ghost hidden">平台排行榜</button>
+        <button id="btn-howto" class="btn btn-ghost">操作说明</button>
+        <button id="btn-codex" class="btn btn-ghost">成就与图鉴</button>
+        <button id="btn-replay" class="btn btn-ghost">战报回放</button>
+        <button id="btn-export-save" class="btn btn-ghost" title="把当前进度导出成存档码（复制保存）">导出存档</button>
+        <button id="btn-import-save" class="btn btn-ghost" title="粘贴存档码恢复进度">导入存档</button>
+        <button id="btn-reset-progress" class="btn btn-ghost">重置进度</button>
+      </div>
+      <p class="footer-note">完全原创作品：原创世界观 / 原创单位与建筑设定 / 程序化美术与 WebAudio 合成音效。</p>
+      <p id="platform-user" class="platform-user hidden"></p>
+    </div>
+
+    <!-- 操作说明 -->
+    <div id="screen-howto" class="screen hidden">
+      <div class="modal-panel">
+        <h2>操作说明</h2>
+        <div class="howto-grid">
+          <div class="howto-item"><b>鼠标 · 选择</b><span>左键拖拽框选单位，单击选中单个单位或建筑</span></div>
+          <div class="howto-item"><b>鼠标 · 指令</b><span>选中单位后右键点地面移动，右键点敌方单位/建筑攻击</span></div>
+          <div class="howto-item"><b>鼠标 · 镜头</b><span>方向键 / WASD 或鼠标移到屏幕边缘；滚轮缩放</span></div>
+          <div class="howto-item"><b>触屏 · 选择</b><span>单指点选单位/建筑；打开"框选"后可拖动框选</span></div>
+          <div class="howto-item"><b>触屏 · 指令</b><span>选中单位后轻点地面=移动，轻点敌人=攻击</span></div>
+          <div class="howto-item"><b>触屏 · 镜头</b><span>单指拖动平移镜头；双指捏合缩放</span></div>
+          <div class="howto-item"><b>快捷键 · 编队</b><span>选中单位后 Shift+1~9 编队；按 1~9 选中该队，连按两次镜头跟到队伍位置</span></div>
+          <div class="howto-item"><b>快捷键 · 攻击移动</b><span>选中作战单位后按 F（或情报面板「攻击移动」按钮），再点地图：队伍向目标点前进，沿途遇敌自动开火。X = 停止当前指令</span></div>
+          <div class="howto-item"><b>快捷键 · 姿态与巡逻</b><span>选中作战单位：P = 巡逻（再点地图设终点，在当前位置与终点间往返）；G = 坚守（只打射程内，不追出射程）；T = 停火（不主动开火）；再按一次恢复进攻姿态。选中面板也有对应按钮</span></div>
+          <div class="howto-item"><b>快捷键 · 其它</b><span>H = 镜头回指挥中心；Q = 全选作战单位；I = 跳到下一辆闲置矿车；空格 = 暂停/继续（联机不可暂停）；Tab = 切换建造分类；Esc = 取消放置 / 取消选中</span></div>
+          <div class="howto-item"><b>集结点 · 小地图</b><span>选中兵营 / 战车工厂 / 船坞 / 机场后右键地面 = 设定集结点（新单位出生后自动前往）；小地图左键跳转镜头，右键 = 让选中单位前往 / 为选中的生产建筑设集结点</span></div>
+          <div class="howto-item"><b>雷达 · 石油井</b><span>雷达站建成后小地图才显示敌方动向（未建雷达时只显示己方 / 中立 / 矿点）；地图中央有中立石油井：工程师右键占领后每秒 +14 资源，可被摧毁</span></div>
+          <div class="howto-item"><b>遭遇战 · 难度</b><span>标题页可选 AI 难度（简单 / 普通 / 困难）并进入「遭遇战」：任选 4 张大地图之一对抗 1–3 个敌方基地。困难 AI 会用空军 / 海军 / 超武 / 工程师</span></div>
+          <div class="howto-item"><b>联机 · 重赛与信号</b><span>联机结算后双方都点「再来一局」即可同图重开；对局中底部可发快捷信号（进攻 / 防守 / 需要资源 / 干得好），对手会收到提示</span></div>
+          <div class="howto-item"><b>建造 · 连续放置</b><span>选中建造项后点击地面放置；按住 Shift 可连续放置同类建筑，松开 Shift 结束（资源不足时自动退出）</span></div>
+          <div class="howto-item"><b>建造</b><span>点击右侧建造栏图标，再点击地面放置（需靠近己方建筑）；电力不足时电力栏会变红提示</span></div>
+          <div class="howto-item"><b>生产</b><span>选中兵营 / 战车工厂后，在生产面板点图标排队生产；点生产队列里的名字可取消该项（全额返还）</span></div>
+          <div class="howto-item"><b>维修 · 出售</b><span>选中己方建筑后，「情报」面板底部有【维修】【出售】按钮：维修 20 HP/s、每点生命 0.5 资源（可随时点「停止维修」，满血时按钮置灰显示「维修（满血）」）；出售非指挥中心建筑立即拆除并返还造价 50%，同时腾出占地。联机客机同样可用（由房主执行）。</span></div>
+          <div class="howto-item"><b>经济</b><span>矿车默认自主找矿；选中矿车后右键矿点=指定采矿，右键空地=先去该处再就近采矿；指定矿点采完自动恢复自主采矿</span></div>
+          <div class="howto-item"><b>矿区</b><span>金矿（黄色）与钻石矿（蓝色，更值钱）；矿点有耐久度，采完消失，过一段时间会刷新</span></div>
+          <div class="howto-item"><b>中立建筑</b><span>地图上的补给货栈 / 燃料罐可被任意一方击毁，为击毁它的单位提供经验；燃料罐会殉爆</span></div>
+          <div class="howto-item"><b>海军</b><span>在有海域的地图上，把「船坞」建在水面上（任意水格，需己方指挥中心在），可生产炮艇、导弹舰；舰船只能在水面航行，炮艇射程 170、导弹舰 230 可对空</span></div>
+          <div class="howto-item"><b>空军</b><span>「机场」可生产武装直升机与轰炸机：空军无视地形直飞；普通地面单位打不到空中目标，需要防空炮塔 / 电弧塔 / 防空阵地，或导弹舰对空</span></div>
+          <div class="howto-item"><b>联机地图</b><span>联机大厅可自选 4 张对战地图（双河对峙 / 群岛争锋 / 荒原角逐 / 海峡前线，最大 96×64），房主选择后公开房间列表会显示地图名；本地图无海域时船坞不可用</span></div>
+          <div class="howto-item"><b>快捷键 · 进阶</b><span>Home = 镜头回指挥中心；Ctrl+A = 全选作战单位；Ctrl+数字 = 把当前选中单位并入编队（Shift+数字仍是覆盖编队）；Delete = 出售选中的己方建筑；PageUp / PageDown = 缩放；按住鼠标中键拖动 = 平移镜头；小地图按住拖动 = 连续移动镜头</span></div>
+          <div class="howto-item"><b>路径点 · 加选 · 快捷生产</b><span>选中单位后右键地面/敌人下令；按住 Shift 再右键 = 排队路径点（依次移动/攻击/攻击移动，到达后再执行下一个）；Shift+左键点选或 Shift+框选 = 加选（点已选单位取消）；双击己方单位 = 选中屏幕内同类；Shift+点击生产图标 = 一次排队最多 5 个；攻击移动/超武待选时右键 = 取消</span></div>
+          <div class="howto-item"><b>触屏 · 进阶</b><span>长按地面 / 敌人 / 矿点约半秒 = 右键指令（移动、攻击、指定采矿、设集结点）；双击己方单位 = 选中屏幕内同类；侧栏「基地」「全选」按钮一键回防/集结；小地图按住拖动连续移动镜头；生产队列「−1」与维修/出售按钮已加大触控热区</span></div>
+          <div class="howto-item"><b>胜利</b><span>摧毁敌方全部指挥中心；己方指挥中心全灭则失败</span></div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-howto-back" class="btn">返回</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 成就与图鉴（v25） -->
+    <div id="screen-codex" class="screen hidden">
+      <div class="modal-panel codex-panel">
+        <div class="codex-head">
+          <h2>成就与图鉴</h2>
+          <div class="codex-tabs">
+            <button id="codex-tab-ach" class="btn btn-small">成就</button>
+            <button id="codex-tab-dex" class="btn btn-small btn-ghost">图鉴</button>
+          </div>
+        </div>
+        <div id="codex-body"></div>
+        <div class="modal-actions"><button id="btn-codex-back" class="btn">返回</button></div>
+      </div>
+    </div>
+
+    <!-- 战报回放（v26 简版：每秒一帧的俯视示意回放） -->
+    <div id="screen-replay" class="screen hidden">
+      <div class="modal-panel replay-panel">
+        <div class="codex-head"><h2>战报回放</h2><span id="rp-label" class="rp-label">暂无回放</span></div>
+        <canvas id="replay-canvas" width="840" height="500"></canvas>
+        <div class="rp-controls">
+          <button id="rp-play" class="btn btn-small">▶ 播放</button>
+          <button id="rp-speed" class="btn btn-small btn-ghost">速度 1×</button>
+          <input id="rp-range" type="range" min="0" max="0" value="0">
+          <span id="rp-frame" class="rp-frame">0 / 0</span>
+        </div>
+        <div class="modal-actions"><button id="btn-replay-back" class="btn">返回</button></div>
+      </div>
+    </div>
+
+    <!-- 游戏主界面：左侧战场 + 右侧经典 RTS 侧边栏 -->
+    <div id="screen-game" class="screen hidden">
+      <div id="game-layout">
+        <div id="main-col">
+          <div id="topbar">
+            <div class="topbar-left">
+              <div class="faction-chip"><i class="faction-dot"></i>北境自由同盟</div>
+              <div id="objective-text">目标：摧毁敌方指挥中心</div>
+              <button id="idle-harvester" class="idle-chip hidden" title="有矿车闲置：点击或按 I 跳到下一辆">矿车闲置 ×0</button>
+              <span id="mp-ping" class="hidden" title="与房主/客机的往返延迟">延迟 --ms</span>
+            </div>
+            <div id="game-controls">
+              <button id="btn-music" class="btn btn-small btn-ghost" title="开关背景音乐">♪ 音乐</button>
+              <button id="btn-settings" class="btn btn-small btn-ghost" title="快捷键与音量（F1 / ?）">设置</button>
+              <button id="btn-help" class="btn btn-small btn-ghost">操作</button>
+              <button id="btn-pause" class="btn btn-small">暂停</button>
+              <button id="btn-exit" class="btn btn-small btn-ghost">返回标题</button>
+            </div>
+          </div>
+
+          <div id="main-area">
+            <canvas id="game-canvas"></canvas>
+            <canvas id="fx-canvas"></canvas>
+            <div id="toast"></div>
+            <!-- 新手引导清单（v24：仅战役第一关、单机、可跳过） -->
+            <div id="guide-panel" class="hidden">
+              <div class="guide-head"><span>新手指引</span><button id="guide-skip" title="不再显示引导">跳过</button></div>
+              <ol id="guide-steps"></ol>
+            </div>
+            <div id="signal-bar" class="hidden">
+              <button class="sig-btn" data-sig="attack">进攻!</button>
+              <button class="sig-btn" data-sig="defend">防守!</button>
+              <button class="sig-btn" data-sig="need">需要资源</button>
+              <button class="sig-btn" data-sig="nice">干得好</button>
+              <button class="sig-btn" data-sig="mark">标记位置</button>
+            </div>
+            <div id="touch-hint">单指点选 / 轻点下令 · 单指拖动平移 · 双指缩放</div>
+            <div id="mp-leave-banner" class="hidden">
+              <div class="mp-leave-card">
+                <h3 id="mp-leave-text">对手已退出对战</h3>
+                <p id="mp-leave-sub">对方已断开连接，本局已暂停。</p>
+                <div class="mp-leave-actions">
+                  <button id="btn-mp-leave-title" class="btn btn-primary">返回标题</button>
+                  <button id="btn-mp-leave-continue" class="btn btn-ghost">留在战场</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside id="sidebar">
+          <div id="minimap-wrap">
+            <div class="panel-head">战术地图</div>
+            <canvas id="minimap-canvas" width="164" height="164"></canvas>
+          </div>
+
+          <div id="sidebar-tabs">
+            <button class="side-tab active" data-cat="all">全部</button>
+            <button class="side-tab" data-cat="building">建筑</button>
+            <button class="side-tab" data-cat="defense">防御</button>
+            <button class="side-tab" data-cat="navy">海军</button>
+            <button class="side-tab" data-cat="air">空军</button>
+            <button class="side-tab" data-cat="super">超武</button>
+          </div>
+
+          <div id="sidebar-res">
+            <div class="side-res credits"><span class="res-label">资金</span><span id="credits-text">0</span></div>
+            <div class="side-res power"><span class="res-label">电力</span><span id="power-text">0/0</span></div>
+            <div class="side-res time"><span class="res-label">用时</span><span id="time-text">0:00</span></div>
+          </div>
+
+          <div id="build-menu" class="panel">
+            <div class="panel-head"><span class="head-mark"></span>建造</div>
+            <div id="build-menu-items" class="icon-row"></div>
+          </div>
+          <div id="production-panel" class="panel">
+            <div class="panel-head"><span class="head-mark"></span><span id="production-title">生产</span></div>
+            <div id="production-items" class="icon-row"></div>
+            <div id="production-queue" class="queue-row"></div>
+          </div>
+          <div id="selection-panel" class="panel">
+            <div class="panel-head"><span class="head-mark"></span>情报</div>
+            <div id="selection-info" class="selection-info">未选中任何目标</div>
+          </div>
+
+          <div id="touch-controls">
+            <button id="btn-home-base" class="touch-btn" title="镜头回到指挥中心">基地</button>
+            <button id="btn-select-army" class="touch-btn" title="全选作战单位">全选</button>
+            <button id="btn-boxmode" class="touch-btn" title="拖动框选模式">框选</button>
+            <button id="btn-zoom-out" class="touch-btn" title="缩小">－</button>
+            <button id="btn-zoom-in" class="touch-btn" title="放大">＋</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- 快捷键与音量浮层（F1 / ? / 顶栏「设置」；不离开当前对局，联机可用） -->
+    <div id="quick-panel" class="hidden" role="dialog" aria-label="快捷键与设置">
+      <div class="qp-card">
+        <div class="qp-head">
+          <h3>快捷键 &amp; 设置</h3>
+          <button id="qp-close" class="btn btn-small btn-ghost">关闭（Esc）</button>
+        </div>
+        <div class="qp-cols">
+          <div class="qp-col">
+            <p class="qp-title">快捷键速查</p>
+            <ul class="qp-keys">
+              <li><b>左键拖拽 / 单击</b><span>框选 / 选中单位或建筑</span></li>
+              <li><b>右键</b><span>移动 · 攻击目标 · 矿车指定矿点 · 生产建筑设集结点</span></li>
+              <li><b>WASD / 方向键 / 鼠标贴边</b><span>移动镜头 · 滚轮缩放</span></li>
+              <li><b>F</b><span>攻击移动（再点地图）</span></li>
+              <li><b>P</b><span>巡逻：再点地图设终点，在当前位置与终点间往返</span></li>
+              <li><b>G</b><span>坚守：原地防守，不追出射程（再按恢复）</span></li>
+              <li><b>T</b><span>停火：不主动开火（再按恢复）</span></li>
+              <li><b>X</b><span>停止当前指令</span></li>
+              <li><b>Q</b><span>全选作战单位</span></li>
+              <li><b>H / Home</b><span>镜头回指挥中心</span></li>
+              <li><b>Shift + 1~9</b><span>把选中单位编为第 N 队 · 1~9 选队（连按两次镜头跟过去）</span></li>
+              <li><b>I</b><span>跳到下一辆闲置矿车</span></li>
+              <li><b>Tab</b><span>切换建造分类</span></li>
+              <li><b>Delete</b><span>出售选中建筑</span></li>
+              <li><b>空格</b><span>暂停 / 继续（仅单机）</span></li>
+              <li><b>Esc</b><span>取消放置 / 取消选中 / 关闭本面板</span></li>
+              <li><b>Shift + 放置</b><span>连续放置同类建筑</span></li>
+              <li><b>F1 / ?</b><span>打开 / 关闭本面板</span></li>
+            </ul>
+          </div>
+          <div class="qp-col">
+            <p class="qp-title">声音</p>
+            <label class="qp-row"><span>音效音量</span><input id="qp-sfx-vol" type="range" min="0" max="100" step="5" value="100"><b id="qp-sfx-val">100%</b></label>
+            <label class="qp-row"><span>音乐音量</span><input id="qp-music-vol" type="range" min="0" max="100" step="5" value="80"><b id="qp-music-val">80%</b></label>
+            <div class="qp-row"><span>背景音乐</span><button id="qp-bgm-toggle" class="btn btn-small btn-ghost">开</button></div>
+            <div class="qp-row"><span>镜头震动</span><button id="qp-shake-toggle" class="btn btn-small btn-ghost">开</button></div>
+            <div class="qp-row"><span>特效密度</span><button id="qp-fx-toggle" class="btn btn-small btn-ghost">高</button></div>
+            <div class="qp-row"><span>战争迷雾</span><button id="qp-fog-toggle" class="btn btn-small btn-ghost">开</button></div>
+            <p class="qp-note">设置即时生效并保存在本地；打开本面板不会暂停对局，联机时也能用。</p>
+            <p class="qp-note">触屏：单指点选 / 轻点下令，单指拖动平移镜头，双指捏合缩放。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 结算界面 -->
+    <div id="screen-result" class="screen hidden">
+      <div class="result-panel">
+        <div id="result-badge"></div>
+        <h2 id="result-title">胜利</h2>
+        <p id="result-stats"></p>
+        <div id="result-detail" class="result-detail"></div>
+        <div id="leaderboard-box">
+          <h3 id="leaderboard-heading">本地排行榜（最快通关用时）</h3>
+          <ol id="leaderboard-list"></ol>
+        </div>
+        <div class="menu-buttons">
+          <button id="btn-share" class="btn btn-primary">生成战报分享图</button>
+          <button id="btn-retry" class="btn btn-ghost">再来一局</button>
+          <button id="btn-next-mission" class="btn btn-primary hidden">下一关</button>
+          <button id="btn-to-title" class="btn btn-ghost">返回标题</button>
+        </div>
+      </div>
+      <canvas id="share-canvas" width="720" height="460" class="hidden"></canvas>
+    </div>
+
+    <!-- 联机对战 · 好友房 -->
+    <div id="screen-lobby" class="screen hidden">
+      <div class="lobby-panel">
+        <h2>联机对战 · 好友房</h2>
+        <p class="lobby-sub">P2P 直连（WebRTC · PeerJS 公共信令）。一人建房、好友输入 4 位房间码加入。<b>1v1 单挑</b>：1 位对手；<b>2v2 团队战</b>：需 3 位好友（同队共享指挥与资金、各 2 座基地）；房间已开局后输入房间码加入将进入<b>观战</b>。</p>
+        <div id="lobby-mode-row">
+          <span class="lobby-map-label" style="margin:0">房间模式（房主决定）</span>
+          <button class="mp-mode-btn active" data-mode="1v1">1v1 单挑</button>
+          <button class="mp-mode-btn" data-mode="2v2">2v2 团队战 · 3 位好友</button>
+        </div>
+        <div class="lobby-map-pick">
+          <span class="lobby-map-label">对战地图（房主决定）</span>
+          <div id="mp-map-list" class="mp-map-list"></div>
+        </div>
+        <div class="lobby-cols">
+          <div class="lobby-card">
+            <h3>创建房间</h3>
+            <button id="btn-mp-create" class="btn btn-primary">创建房间</button>
+            <div id="mp-host-info" class="hidden">
+              <div class="room-code" id="mp-room-code">----</div>
+              <button id="btn-mp-copy" class="btn btn-small btn-ghost">复制房间码</button>
+              <div class="lobby-status" id="mp-host-status">正在创建房间…</div>
+            </div>
+          </div>
+          <div class="lobby-card">
+            <h3>加入房间 / 匿名匹配</h3>
+            <input id="mp-join-code" class="lobby-input" maxlength="8" placeholder="输入 4 位房间码" autocomplete="off" spellcheck="false" />
+            <button id="btn-mp-join" class="btn">加入房间</button>
+            <button id="btn-mp-quick" class="btn btn-primary">快速匹配（匿名）</button>
+            <div class="lobby-status" id="mp-join-status"></div>
+            <div class="lobby-status" style="font-size:11px;opacity:.8;min-height:0">对局开局后用同一房间码加入 → 观战模式（可看全图、发信号，不能下指令）</div>
+          </div>
+        </div>
+        <div class="lobby-rooms">
+          <div class="lobby-rooms-head"><span>公开房间 · 匿名匹配</span><span id="mp-lobby-status" class="lobby-status">连接中…</span></div>
+          <div id="mp-rooms" class="room-list"></div>
+        </div>
+        <div class="lobby-actions"><button id="btn-mp-back" class="btn btn-ghost">返回</button></div>
+      </div>
+    </div>
+
+    <!-- 遭遇战 · 人机对战 -->
+    <div id="screen-skirmish" class="screen hidden">
+      <div class="lobby-panel skirmish-panel">
+        <h2>遭遇战 · 人机对战</h2>
+        <p class="lobby-sub">任选战场地图与 AI 难度，对抗 1–3 个敌方基地（由同一 AI 指挥）。摧毁全部敌方指挥中心即获胜。</p>
+        <div class="lobby-map-pick">
+          <span class="lobby-map-label">战场地图</span>
+          <div id="sk-map-list" class="mp-map-list"></div>
+        </div>
+        <div class="sk-opts">
+          <div class="sk-opt">
+            <span class="lobby-map-label">AI 难度</span>
+            <div id="sk-diff-list" class="sk-chip-list">
+              <button class="sk-chip" data-diff="easy">简单</button>
+              <button class="sk-chip active" data-diff="normal">普通</button>
+              <button class="sk-chip" data-diff="hard">困难</button>
+            </div>
+          </div>
+          <div class="sk-opt">
+            <span class="lobby-map-label">敌方基地数量</span>
+            <div id="sk-base-list" class="sk-chip-list">
+              <button class="sk-chip active" data-bases="1">1 个基地</button>
+              <button class="sk-chip" data-bases="2">2 个基地</button>
+              <button class="sk-chip" data-bases="3">3 个基地 · 硬核</button>
+            </div>
+          </div>
+        </div>
+        <div id="sk-desc" class="sk-desc"></div>
+        <div class="lobby-actions">
+          <button id="btn-sk-back" class="btn btn-ghost">返回</button>
+          <button id="btn-sk-start" class="btn btn-primary">开始战斗</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 强制横屏遮罩（竖屏 + 触屏时显示；容器内会自动请求容器切横屏，也可点按钮再次请求） -->
+    <div id="rotate-overlay">
+      <div class="rotate-card">
+        <div class="rotate-phone"></div>
+        <h2>请将设备旋转为横屏</h2>
+        <p>《B站警戒》为横屏即时战略游戏，旋转后可继续游玩。</p>
+        <div class="rotate-actions">
+          <button id="btn-force-landscape" class="btn btn-primary" type="button">⟳ 切换到横屏</button>
+          <p class="rotate-tip">若点击后未旋转，请打开系统「自动旋转」并保持手机横向。</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>window.__PLATFORM_CONFIG__ = {"id":"toy","brand":{"title":"B站警戒","subtitle":"BILIBILI ALERT","docTitle":"B站警戒 BILIBILI ALERT","kicker":"原创即时战略 · 海陆空三军","desc":"建立基地 · 采集资源 · 组建军团 · 摧毁敌方指挥中心","rotateText":"《B站警戒》为横屏即时战略游戏，旋转后可继续游玩。","footerNote":"完全原创作品：原创世界观 / 原创单位与建筑设定 / 程序化美术与 WebAudio 合成音效。","shareFooter":"B站 Toy 免费开玩 · 搜索「B站警戒」","shareCta":"B站 Toy 搜索「B站警戒」","shareSlug":"bilibili-alert-result","userLabel":"B站 Toy 玩家 · ","platformName":"B站 Toy","sharePath":"index.html"},"storagePrefix":"ironrust","capabilities":{"profile":true,"cloudSave":true,"shareImage":true,"shareGame":false,"leaderboard":false,"analytics":true,"haptics":false,"container":true},"runtime":{}};</script>
+  <script src="platform.js"></script>
+  <script src="js/vendor/three.min.js"></script>
+  <script src="js/vendor/peerjs.min.js"></script>
+  <script src="js/vendor/mqtt.min.js"></script>
+  <script src="js/net/mp.js"></script>
+  <script src="js/net/lobby.js"></script>
+  <script src="js/audio/sfx.js"></script>
+  <script src="js/engine/grid.js"></script>
+  <script src="js/engine/camera.js"></script>
+  <script src="js/entities/entities.js"></script>
+  <script src="js/render/models.js"></script>
+  <script src="js/render/renderer3d.js"></script>
+  <script src="js/game/ai.js"></script>
+  <script src="js/game/mission1.js"></script>
+  <script src="js/game/mission2.js"></script>
+  <script src="js/game/mission3.js"></script>
+  <script src="js/game/maps-mp.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
