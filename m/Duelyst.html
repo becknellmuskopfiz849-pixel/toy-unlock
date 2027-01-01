@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/Duelyst/37402085165056-v165029/"><script>window.__TOY_META__={"toy_id":37402085165056,"author_mid":0,"room":false};window.__TOY_SLUG__="Duelyst";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=37402085165056;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/Duelyst/37402085165056-v165029/index.html");}</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Duelyst 迷你版 — 回合制卡牌战棋</title>
+<link rel="icon" type="image/png" href="favicon.png?v=20261229h">
+<link rel="stylesheet" href="css/style.css?v=20261229h">
+<script>
+/* 主题先行：避免亮色用户加载时闪一下暗色；?theme=light/dark 可强制指定 */
+(function () {
+  try {
+    var q = /[?&]theme=(light|dark)/.exec(location.search);
+    var t = q ? q[1] : JSON.parse(localStorage.getItem('duelyst.mini.theme'));
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+})();
+</script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+
+<!-- ============================== 封面首页 ============================== -->
+<div id="cover">
+  <!-- 封面顶栏：和游戏内顶栏同一套按钮，保证「上面那一排」任何时候都在 -->
+  <div class="cover-top">
+    <span class="cover-points">积分 <b id="cover-points">0</b></span>
+    <div class="cover-top-actions">
+      <button id="btn-cover-rank" class="btn ghost">排行榜</button>
+      <button id="btn-cover-achv" class="btn ghost">成就</button>
+      <button id="btn-cover-help" class="btn ghost">规则</button>
+      <button id="btn-cover-cards" class="btn ghost">卡牌</button>
+      <button id="btn-cover-theme" class="btn ghost icon" title="切换明暗主题">☀</button>
+      <button id="btn-cover-sound" class="btn ghost icon" title="音效开关">♪</button>
+      <button id="btn-cover-music" class="btn ghost icon" title="背景音乐">♫</button>
+      <button id="btn-cover-settings" class="btn ghost icon" title="设置">⚙</button>
+    </div>
+  </div>
+
+  <div class="cover-panel">
+    <img class="cover-logo" src="logo.png" alt="Duelyst 迷你版 Logo">
+
+    <div class="cover-head">
+      <h1 class="cover-title">DUELYST</h1>
+      <p class="cover-sub">迷你版 · 回合制卡牌战棋</p>
+      <p class="cover-tagline">召唤 · 走位 · 斩杀，击败对面将军</p>
+    </div>
+
+    <div class="cover-stats" id="cover-stats">
+      <div class="cs-item"><b>0</b><span>对局数</span></div>
+      <div class="cs-item"><b>0</b><span>胜场</span></div>
+      <div class="cs-item"><b>0%</b><span>胜率</span></div>
+      <div class="cs-item"><b>0</b><span>最长连胜</span></div>
+    </div>
+
+    <div class="cover-menu">
+      <button id="btn-cover-start" class="btn primary">开 始 游 戏</button>
+      <button id="btn-cover-pvp" class="btn">双 人 对 战</button>
+    </div>
+    <p class="cover-mode-note">单人挑战电脑，或两人同屏轮流对战</p>
+    <div id="cover-weekly" class="cover-weekly">
+      <button id="btn-cover-weekly" class="btn ghost">本 周 挑 战</button>
+      <span id="weekly-best"></span>
+    </div>
+
+    <div id="cover-achv-line" class="cover-achv-line">已解锁成就 0 / 10</div>
+    <div id="cover-deck-line" class="cover-achv-line expand hidden">扩展牌库：未解锁</div>
+  </div>
+</div>
+
+<div id="app">
+
+  <header id="topbar">
+    <div class="topbar-left">
+      <h1>DUELYST <span>迷你版</span></h1>
+      <div id="score-chip">积分 <b>0</b></div>
+      <div id="pvp-chip">双人 <b>对战</b></div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-home" class="btn ghost icon" title="返回主菜单">⌂</button>
+      <button id="btn-rank" class="btn ghost">排行榜</button>
+      <button id="btn-achv" class="btn ghost">成就</button>
+      <button id="btn-surrender" class="btn ghost">投降</button>
+      <button id="btn-menu" class="btn ghost icon" title="帮助与图鉴">?</button>
+      <button id="btn-theme" class="btn ghost icon" title="切换明暗主题">☀</button>
+      <button id="btn-sound" class="btn ghost icon" title="音效开关">♪</button>
+      <button id="btn-music" class="btn ghost icon" title="背景音乐">♫</button>
+      <button id="btn-settings" class="btn ghost icon" title="设置">⚙</button>
+      <button id="btn-restart" class="btn ghost">重新开始</button>
+    </div>
+  </header>
+
+  <!-- AI 信息栏 -->
+  <section class="player-bar ai" id="bar-1">
+    <div class="avatar" id="avatar-1">AI</div>
+    <div class="bar-main">
+      <div class="bar-name">
+        <span id="name-1">AI</span>
+        <span id="opp-mul" class="opp-mul"></span>
+        <span class="gen-hp" id="hp-1">25</span>
+      </div>
+      <div class="mana" id="mana-1"></div>
+    </div>
+    <div class="bar-stats">
+      <div><span id="deck-1">0</span><small>牌库</small></div>
+      <div><span id="handcount-1">0</span><small>手牌</small></div>
+    </div>
+  </section>
+
+  <main id="stage">
+    <div id="board-wrap">
+      <div id="board"></div>
+      <div id="banner" class="hidden"></div>
+    </div>
+    <aside id="log-panel">
+      <h3>对战日志</h3>
+      <div id="log"></div>
+    </aside>
+  </main>
+
+  <!-- 玩家信息栏 -->
+  <section class="player-bar me" id="bar-0">
+    <div class="avatar" id="avatar-0">你</div>
+    <div class="bar-main">
+      <div class="bar-name">
+        <span id="name-0">你</span>
+        <span class="gen-hp" id="hp-0">25</span>
+      </div>
+      <div class="mana" id="mana-0"></div>
+    </div>
+    <div class="bar-stats">
+      <div><span id="deck-0">0</span><small>牌库</small></div>
+      <div><span id="handcount-0">0</span><small>手牌</small></div>
+    </div>
+  </section>
+
+  <div id="hand-bar">
+    <div id="hand"></div>
+
+    <!-- 双人同屏：轮到某人时先盖住手牌，横向滑动才揭晓，防止对方偷看 -->
+    <div id="hand-veil" class="hidden">
+      <div class="veil-who">轮到 <b id="veil-name">玩家 2</b></div>
+      <div class="veil-swipe">
+        <span class="arrow">←</span>
+        <span>横向滑动屏幕</span>
+        <span class="arrow">→</span>
+      </div>
+      <button id="btn-veil-reveal" class="btn primary">滑 动 查 看 我 的 手 牌</button>
+    </div>
+
+    <div id="hand-actions">
+      <button id="btn-hand-veil" class="btn ghost hidden" title="先挡住手牌，再把设备交给对方">遮挡手牌</button>
+      <button id="btn-replace" class="btn warn">替换卡牌</button>
+      <button id="btn-end" class="btn primary">结束回合</button>
+    </div>
+  </div>
+
+  <div id="hint">点手牌出牌，点己方单位移动或攻击 · 长按卡牌放大查看</div>
+</div>
+
+<div id="tooltip" class="hidden"></div>
+
+<!-- 匹配对手：老虎机 -->
+<div id="overlay-match" class="overlay hidden">
+  <div class="dialog wide match-dialog">
+    <h2 id="match-title">正在匹配对手…</h2>
+    <p class="sub" id="match-sub">命运正在为你挑选一位对手</p>
+
+    <div class="reel">
+      <div class="reel-strip" id="reel-strip"></div>
+      <div class="reel-marker"></div>
+    </div>
+
+    <div id="match-result" class="match-result hidden"></div>
+    <div id="match-swap" class="match-swap hidden">
+      <label for="match-opp-select">更换对手</label>
+      <select id="match-opp-select"></select>
+    </div>
+    <div class="match-actions">
+      <button id="btn-match-back" class="btn ghost">返回主菜单</button>
+      <button id="btn-match-start" class="btn primary hidden">开 战</button>
+    </div>
+  </div>
+</div>
+
+<!-- 命运的馈赠：每次自己回合结束时三选一 -->
+<div id="overlay-bless" class="overlay hidden">
+  <div class="dialog wide bless-dialog">
+    <h2 id="bless-title">命运的馈赠</h2>
+    <p class="sub" id="bless-sub">选择 1 张，效果立即生效。</p>
+    <div id="bless-row" class="bless-row"></div>
+    <p class="bless-foot" id="bless-foot">选择后结束回合，由对手行动。</p>
+  </div>
+</div>
+
+<!-- 起手换牌 -->
+<div id="overlay-mulligan" class="overlay hidden">
+  <div class="dialog">
+    <h2 id="mulligan-title">起手换牌</h2>
+    <p class="sub">最多选择 <b>2</b> 张手牌替换，再次点击可取消。</p>
+    <div id="mulligan-hand" class="card-row"></div>
+    <button id="btn-mulligan-ok" class="btn primary">确认起手</button>
+  </div>
+</div>
+
+<!-- 规则说明 -->
+<div id="overlay-help" class="overlay hidden">
+  <div class="dialog wide">
+    <h2>规则速览</h2>
+    <div class="help-grid">
+      <ul>
+        <li><b>目标</b>：将对方将军的生命降至 0。将军拥有 2 点攻击、25 点生命。</li>
+        <li><b>棋盘</b>：9 × 5。单人模式下，你先手在左，对手后手在右。</li>
+        <li><b>双人对战</b>：两人同屏轮流操作，换边时会遮挡手牌并翻转视角；不计积分。</li>
+        <li><b>法力</b>：每回合最大法力 +1 并回满，上限 9；先手首回合 2 点，后手 3 点。</li>
+        <li><b>抽牌</b>：起手 5 张，最多替换 2 张；每回合抽 1 张，手牌上限 6。牌库抽空后，抽牌会受到递增伤害。</li>
+        <li><b>法力井</b>：棋盘中央上下的蓝色法球。单位走到或召唤到井格即可占领，本局最大法力 +1；两口可叠加。</li>
+      </ul>
+      <ul>
+        <li><b>召唤</b>：随从只能放在友方单位相邻的空格；新召唤的随从当回合不能行动，冲锋除外。</li>
+        <li><b>移动与攻击</b>：每回合将军可移动 1 次，另可选 1 个随从移动 1 次；每个单位可攻击 1 次。单位可向 8 个方向移动，最多 2 格，只能先移动后攻击。</li>
+        <li><b>替换</b>：每回合可弃 1 张手牌并抽 1 张新牌。</li>
+        <li><b>关键词</b>：嘲讽（相邻敌人只能攻击它且不能离开）、冲锋（召唤当回合即可行动）、远程（全图攻击且不受反击）、飞行（移动无视阻挡）、狂热（同时伤害目标周围的敌人）、热忱（与己方将军相邻时增加攻击）、亡语、开局效果。</li>
+        <li><b>命运的馈赠</b>：单人模式结束回合前，从 3 项馈赠中选 1 项。</li>
+        <li><b>扩展牌收集</b>：单人胜利后开启宝箱，从 3 张扩展卡中选 2 张；支持激励视频的平台可完整观看后多拿 1 张。可在图鉴将已收集的扩展卡加入牌库，下一局生效。</li>
+      </ul>
+    </div>
+    <button id="btn-help-close" class="btn primary close-overlay">知道了</button>
+  </div>
+</div>
+
+<!-- 卡牌图鉴 -->
+<div id="overlay-cards" class="overlay hidden">
+  <div class="dialog wide">
+    <h2>卡牌图鉴</h2>
+    <p class="sub" id="cards-sub">正在整理卡牌…</p>
+
+    <!-- 扩展牌库：赢过一局才解锁，由玩家自己决定是否加入牌库 -->
+    <div id="cards-expand-bar" class="expand-bar hidden">
+      <div class="eb-text">
+        <b>扩展牌库 <span class="eb-tag">NEW</span></b>
+        <span id="eb-desc"></span>
+        <div id="eb-progress" class="eb-progress hidden"><i id="eb-progress-fill"></i></div>
+        <div id="eb-rarity" class="eb-rarity hidden"></div>
+      </div>
+      <button id="btn-expand-toggle" class="btn">启 用</button>
+    </div>
+
+    <div id="cards-gallery"></div>
+    <button id="btn-cards-close" class="btn primary close-overlay">知道了</button>
+  </div>
+</div>
+
+<!-- 排行榜 -->
+<div id="overlay-rank" class="overlay hidden">
+  <div class="dialog">
+    <h2>排行榜</h2>
+    <div id="rank-summary" class="rank-summary"></div>
+    <div id="rank-tabs" class="rank-tabs"></div>
+    <p id="rank-note" class="rank-note"></p>
+    <div id="rank-mine" class="rank-mine hidden"></div>
+    <div id="rank-body"></div>
+    <button id="btn-rank-refresh" class="btn rank-refresh hidden">刷新榜单</button>
+    <button id="btn-rank-close" class="btn primary close-overlay">知道了</button>
+  </div>
+</div>
+
+<!-- 成就 -->
+<div id="overlay-achv" class="overlay hidden">
+  <div class="dialog">
+    <h2>成就</h2>
+    <div id="achv-count" class="achv-progress"></div>
+    <div id="achv-grid" class="achv-grid"></div>
+    <button id="btn-achv-close" class="btn primary close-overlay">知道了</button>
+  </div>
+</div>
+
+<!-- 帮助菜单 -->
+<div id="overlay-menu" class="overlay hidden">
+  <div class="dialog">
+    <h2>帮助</h2>
+    <p class="sub">卡牌、规则与对局记录</p>
+    <div class="menu-list">
+      <button id="btn-menu-cards" class="btn menu-item">卡牌图鉴</button>
+      <button id="btn-menu-help" class="btn menu-item">规则说明</button>
+      <button id="btn-menu-replay" class="btn menu-item">回放上一局</button>
+      <button id="btn-menu-export" class="btn menu-item">导出对局记录</button>
+    </div>
+    <button id="btn-menu-close" class="btn primary close-overlay">关闭</button>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div id="overlay-settings" class="overlay hidden">
+  <div class="dialog">
+    <h2>设置</h2>
+    <p class="sub">调整背景音乐与音效</p>
+
+    <div class="setting-block">
+      <div class="setting-row">
+        <span class="setting-label">背景音乐音量</span>
+        <b id="music-vol-label" class="setting-val">25%</b>
+      </div>
+      <input type="range" id="music-vol" min="0" max="100" step="5" value="25" class="vol-slider">
+    </div>
+
+    <div class="setting-block">
+      <div class="setting-row">
+        <span class="setting-label">背景音乐</span>
+        <button id="btn-settings-music" class="btn">♫ 已关闭</button>
+      </div>
+      <div class="setting-row">
+        <span class="setting-label">音效</span>
+        <button id="btn-settings-sound" class="btn">开</button>
+      </div>
+    </div>
+
+    <div class="setting-block source-note">
+      <div class="setting-label">来源与许可 <span class="ver-badge">v1.0.0</span></div>
+      <p>本作基于开源项目 <b>open-duelyst/duelyst</b>（CC0 1.0 公共领域）独立重写，沿用其规则与部分卡牌设计；界面、代码与中文文本为重新创作，卡面与音乐由 AI 辅助生成，与原游戏及其权利方无关联。</p>
+    </div>
+
+    <button id="btn-settings-close" class="btn primary close-overlay">知道了</button>
+  </div>
+</div>
+
+<!-- 卡牌放大 -->
+<div id="overlay-zoom" class="overlay hidden">
+  <div id="zoom-card-wrap"></div>
+  <p class="zoom-hint">点击任意处或下方按钮关闭</p>
+  <button id="btn-zoom-close" class="btn primary">关 闭</button>
+</div>
+
+<!-- 投降确认 -->
+<div id="overlay-surrender" class="overlay hidden">
+  <div class="dialog">
+    <h2>投降</h2>
+    <p class="sub" id="surrender-sub">确定要投降吗？本局直接判负并扣除积分。</p>
+    <div class="confirm-row">
+      <button id="btn-surrender-yes" class="btn warn">确认投降</button>
+      <button id="btn-surrender-no" class="btn primary">继续战斗</button>
+    </div>
+  </div>
+</div>
+
+<!-- 结算 -->
+<div id="overlay-over" class="overlay hidden">
+  <div class="dialog">
+    <h2 id="over-title">胜利</h2>
+    <p class="sub" id="over-sub"></p>
+    <div id="over-score" class="hidden"></div>
+    <div id="over-bless" class="hidden"></div>
+    <div id="over-expand" class="hidden"></div>
+    <div id="over-loot" class="over-loot hidden"></div>
+    <div id="over-achv" class="hidden"></div>
+    <div id="over-weekly" class="over-weekly hidden"></div>
+    <div id="over-challenge" class="over-challenge hidden"></div>
+    <button id="btn-again" class="btn primary">再来一局</button>
+  </div>
+</div>
+
+<script src="js/cards.js?v=20261229h"></script>
+<script src="js/cards-expansion.js?v=20261229h"></script>
+<script src="js/game.js?v=20261229h"></script>
+<script src="js/opponents.js?v=20261229h"></script>
+<script src="js/ai.js?v=20261229h"></script>
+<script src="js/meta.js?v=20261229h"></script>
+<script src="js/collection.js?v=20261229h"></script>
+<script src="js/track.js?v=20261229h"></script>
+<script src="js/unlock.js?v=20261229h"></script>
+<script src="js/weekly.js?v=20261229h"></script>
+<script src="js/blessings.js?v=20261229h"></script>
+<script src="js/sound.js?v=20261229h"></script>
+<script src="js/fx.js?v=20261229h"></script>
+<script src="js/ui.js?v=20261229h"></script>
+<script src="js/tutorial.js?v=20261229h"></script>
+<script src="js/replay.js?v=20261229h"></script>
+<script src="js/main.js?v=20261229h"></script>
+</body>
+</html>
