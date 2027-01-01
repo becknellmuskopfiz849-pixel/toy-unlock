@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/BbcWbLuWHWJFbqzS/59478821305344-v151709/"><script>window.__TOY_META__={"toy_id":59478821305344,"author_mid":0,"room":false};window.__TOY_SLUG__="BbcWbLuWHWJFbqzS";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=59478821305344;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/BbcWbLuWHWJFbqzS/59478821305344-v151709/index.html");}</script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="screen-orientation" content="landscape" />
+    <title>Phaser3 格斗（角色台词版）</title>
+    <link rel="stylesheet" href="style.css" />
+    <!-- B站 Toy 官方 SDK：排行榜 / 云存档能力由宿主提供；端外浏览器加载失败也不影响游戏 -->
+    <script src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+
+    <!-- 竖屏提示条 + 游戏画面居中 -->
+    <style>
+        /* 竖屏提示条 */
+        #rotate-hint {
+            display: none;
+            position: fixed;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.72);
+            color: #fff;
+            padding: 8px 22px;
+            border-radius: 24px;
+            font-size: 15px;
+            z-index: 9999999;
+            white-space: nowrap;
+            pointer-events: none;
+            backdrop-filter: blur(6px);
+            border: 1px solid rgba(255,255,255,0.15);
+            font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.4);
+            opacity: 0;
+            transition: opacity 0.45s ease;
+        }
+        #rotate-hint.show { opacity: 1; }
+
+        /* 竖屏：画面交给 Phaser 的 FIT + CENTER_BOTH 自动缩放并居中。
+           之前用 position:absolute + top:50% + translate 强行居中，会和
+           Phaser autoCenter 写入 canvas 的 margin 叠加，把画面推到下方并与按键重叠。
+           按键区高度分配见 style.css 竖屏规则。 */
+        @media (orientation: portrait) {
+            /* 提示条挪到按键区上方，避免压住虚拟按键 */
+            #rotate-hint { bottom: calc(var(--touch-pad-h, 190px) + 8px) !important; }
+        }
+    </style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+
+    <!-- 右上角全屏 / 横屏按钮（所有界面可见） -->
+    <button id="fullscreen-btn" type="button" title="全屏 / 横屏" aria-label="切换全屏或横屏">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path>
+        </svg>
+        <span class="fs-label">全屏</span>
+    </button>
+
+    <!-- 竖屏提示条（横屏自动消失，不遮挡操作） -->
+    <div id="rotate-hint">💡 横屏体验更佳，点右上角「全屏」自动横屏</div>
+
+    <!-- UI 界面 -->
+    <div id="intro-ui">
+        <img class="intro-cover" src="assets/ui/frontcover_.png" alt="">
+        <div class="intro-shade"></div>
+        <div class="intro-logo">PIXEL FIGHT</div>
+        <div class="intro-sub">- ROAD TO THE TOP -</div>
+        <div class="intro-press">按任意键或点击屏幕开始</div>
+    </div>
+
+    <div id="menu-ui">
+        <div class="bg-grid"></div><div class="scanlines"></div>
+        <div class="menu-title">MAIN MENU</div>
+        <div class="menu-list" id="menu-list">
+            <div class="menu-item active" data-action="battle">战 斗 (BATTLE)</div>
+            <div class="menu-item" data-action="leaderboard">排行榜 (RANKING)</div>
+            <div class="menu-item" data-action="settings">设 置 (SETTINGS)</div>
+            <div class="menu-item" data-action="about">关 于 (ABOUT)</div>
+        </div>
+    </div>
+
+    <!-- 设置界面：显示 / 音效 -->
+    <div id="settings-ui">
+        <div class="bg-grid"></div><div class="scanlines"></div>
+        <div class="settings-box">
+            <div class="settings-title">SETTINGS</div>
+            <div class="settings-subtitle">设 置</div>
+
+            <div class="settings-section">显示 / DISPLAY</div>
+            <div class="settings-row" data-row="display">
+                <div class="settings-label">画面效果</div>
+                <div class="settings-options">
+                    <div class="settings-option active" data-value="off">标准</div>
+                    <div class="settings-option" data-value="on">复古扫描线</div>
+                </div>
+            </div>
+
+            <div class="settings-section">音效 / AUDIO</div>
+            <div class="settings-row" data-row="bgm">
+                <div class="settings-label">背景音乐</div>
+                <input type="range" class="settings-slider" id="set-bgm" min="0" max="100" value="60">
+                <div class="settings-value" id="set-bgm-val">60%</div>
+            </div>
+            <div class="settings-row" data-row="sfx">
+                <div class="settings-label">动作音效</div>
+                <input type="range" class="settings-slider" id="set-sfx" min="0" max="100" value="80">
+                <div class="settings-value" id="set-sfx-val">80%</div>
+            </div>
+
+            <button class="settings-back" id="settings-back">返 回 / BACK</button>
+            <div class="settings-tip">键盘：W/S 选择 · A/D 调整 · J 确认 · ESC 返回</div>
+        </div>
+    </div>
+
+    <!-- 排行榜界面：B站 Toy SDK 提供榜单数据，端外浏览器显示降级提示 -->
+    <div id="leaderboard-ui">
+        <div class="bg-grid"></div><div class="scanlines"></div>
+        <div class="rank-box">
+            <div class="rank-title">RANKING</div>
+            <div class="rank-subtitle">排行榜 · 累计积分</div>
+            <div class="rank-tabs" id="rank-tabs">
+                <div class="rank-tab active" data-period="all">总榜</div>
+                <div class="rank-tab" data-period="week">周榜</div>
+                <div class="rank-tab" data-period="month">月榜</div>
+                <div class="rank-tab" data-period="day">日榜</div>
+            </div>
+            <div class="rank-meta" id="rank-meta">正在读取榜单…</div>
+            <div class="rank-list" id="rank-list"><div class="rank-empty">加载中…</div></div>
+            <div class="rank-my" id="rank-my"></div>
+            <div class="rank-status" id="rank-status"></div>
+            <div class="rank-actions">
+                <button class="rank-btn" id="rank-refresh" type="button">刷 新</button>
+                <button class="rank-btn" id="rank-back" type="button">返 回</button>
+            </div>
+            <div class="rank-tip">键盘：W/S 选择 · A/D 切换榜单 · J 刷新 · ESC 返回</div>
+        </div>
+    </div>
+
+    <div id="select-ui">
+        <div class="bg-grid"></div><div class="scanlines"></div>
+        <div class="title-header">SELECT YOUR FIGHTER</div>
+        <div class="main-content">
+            <div class="portrait-panel left-panel">
+                <div class="player-label">1P</div>
+                <div class="portrait-wrapper">
+                    <img id="p1-portrait" src=""><div id="p1-portrait-fb" class="portrait-placeholder">NO IMAGE</div>
+                </div>
+                <div class="portrait-name" id="p1-name">RYU</div>
+            </div>
+            <div class="center-panel">
+                <div class="char-list" id="char-list"></div>
+                <div class="instructions"><span>A / D</span> 移动光标 &nbsp;&nbsp;&nbsp; <span>J / K</span> 确认选择</div>
+            </div>
+            <div class="portrait-panel right-panel">
+                <div class="player-label">AI</div>
+                <div class="portrait-wrapper" id="ai-portrait-wrapper">
+                    <div class="question-mark" id="ai-question">?</div>
+                    <img id="ai-portrait" src="" style="display:none;"><div id="ai-portrait-fb" class="portrait-placeholder" style="display:none;">NO IMAGE</div>
+                </div>
+                <div class="portrait-name" id="ai-name">???</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="vs-ui">
+        <div class="bg-grid"></div><div class="scanlines"></div>
+        <div class="vs-side left" id="vs-left"><img id="vs-p1-img" src=""></div>
+        <div class="vs-side right" id="vs-right"><img id="vs-p2-img" src=""></div>
+        <div class="vs-center"><div class="vs-text">VS</div><div id="countdown-text"></div></div>
+    </div>
+
+    <div id="result-ui">
+        <div class="bg-grid"></div><div class="scanlines"></div>
+        <div class="result-side" id="result-side"><img id="result-img" src=""></div>
+        <div class="result-center"><div class="result-text" id="result-text">YOU WIN!</div><div class="result-score" id="result-score"></div><div class="rank-report" id="rank-report"></div><div class="result-restart">PRESS R TO RESTART</div></div>
+    </div>
+
+    <div id="super-cutin">
+        <div class="cutin-banner" id="cutin-banner"><img class="cutin-img" id="cutin-img" src=""></div>
+        <div class="super-text" id="super-text">SUPER ART!</div>
+    </div>
+
+    <div id="game">
+        <div class="scanlines" style="z-index: 9999;"></div>
+    </div>
+
+    <!-- 音频 -->
+    <audio id="sfx-menu" src="assets/audio/menu-selection-sound.mp3" preload="auto"></audio>
+    <audio id="bgm-vs" src="assets/audio/vs.mp3" loop></audio>
+    <audio id="bgm-fight" src="assets/audio/The Last Encounter (90s RPG Version).mp3" loop></audio>
+    <audio id="bgm-result" src="assets/audio/result.mp3" loop></audio>
+    <audio id="voice-select" src="assets/audio/select.mp3" preload="auto"></audio>
+    <audio id="voice-ryu" src="assets/audio/ryu_stage.mp3"></audio>
+    <audio id="voice-ken" src="assets/audio/ken_stage.mp3"></audio>
+    <audio id="voice-bailong" src="assets/audio/bailong_stage.mp3"></audio>
+    <audio id="voice-lilith" src="assets/audio/lilith_stage.mp3"></audio>
+    <audio id="voice-round1" src="assets/audio/round1.mp3"></audio>
+    <audio id="voice-round2" src="assets/audio/round2.mp3"></audio>
+    <audio id="voice-round3" src="assets/audio/round3.mp3"></audio>
+    <audio id="voice-fight" src="assets/audio/fight.mp3"></audio>
+    <audio id="voice-ko" src="assets/audio/ko.mp3" preload="auto"></audio>
+    <audio id="sfx-super" src="assets/audio/magic-skills.mp3" preload="auto"></audio>
+    <audio id="sfx-sword" src="assets/audio/the-knight39s-sword-hit-the-target.mp3" preload="auto"></audio>
+    <audio id="sfx-hit-light" src="assets/audio/hit-light.mp3" preload="auto"></audio>
+    <audio id="sfx-hit-heavy" src="assets/audio/one-of-the-most-powerful-blows.mp3" preload="auto"></audio>
+    <audio id="sfx-win" src="assets/audio/win.mp3" preload="auto"></audio>
+    <audio id="sfx-loss" src="assets/audio/loss.mp3" preload="auto"></audio>
+    <audio id="sfx-block" src="assets/audio/block.mp3" preload="auto"></audio>
+
+    <!-- 脚本 -->
+    <script src="vendor/phaser.min.js"></script>
+    <script src="fx.js"></script>
+    <script src="touch.js"></script>
+    <script src="game.js"></script>
+
+    <!-- 横屏提示 + Toy 安全区 -->
+    <script>
+    (function () {
+        'use strict';
+
+        // 1) Toy 安全区
+        try {
+            if (window.toy && typeof window.toy.getSafeArea === 'function') {
+                var sa = window.toy.getSafeArea();
+                var g = document.getElementById('game');
+                if (sa && (sa.top || sa.bottom || sa.left || sa.right)) {
+                    g.style.paddingTop = (sa.top || 0) + 'px';
+                    g.style.paddingBottom = (sa.bottom || 0) + 'px';
+                    g.style.paddingLeft = (sa.left || 0) + 'px';
+                    g.style.paddingRight = (sa.right || 0) + 'px';
+                    g.style.boxSizing = 'border-box';
+                }
+            }
+        } catch (e) {}
+
+        // 2) 竖屏显示提示 3 秒后自动淡出消失，横屏隐藏（不再常驻遮挡画面）
+        var hint = document.getElementById('rotate-hint');
+        var hintTimer = null;
+        var HINT_MS = 3000;
+
+        function hideHint() {
+            hint.classList.remove('show');                 // 触发 CSS 淡出
+            setTimeout(function () {
+                if (!hint.classList.contains('show')) hint.style.display = 'none';
+            }, 450);                                        // 等淡出动画结束再真正隐藏
+        }
+        function flashHint() {
+            clearTimeout(hintTimer);
+            hint.style.display = 'block';
+            void hint.offsetWidth;                          // 强制回流，保证淡入过渡生效
+            hint.classList.add('show');
+            hintTimer = setTimeout(hideHint, HINT_MS);
+        }
+
+        var lastPortrait = null;
+        function check() {
+            var portrait = window.innerHeight > window.innerWidth;
+            if (portrait === lastPortrait) return;           // 方向未变则不重复提示（避免 resize 反复触发）
+            lastPortrait = portrait;
+            if (portrait) flashHint();                       // 进入竖屏：提示 3 秒
+            else { clearTimeout(hintTimer); hint.style.display = 'none'; hint.classList.remove('show'); }
+        }
+        check();
+        window.addEventListener('resize', check);
+        window.addEventListener('orientationchange', function () {
+            setTimeout(check, 200);
+        });
+
+        // ===== 3) 右上角全屏 / 横屏切换 =====
+        // 移动端：只用一套机制 —— CSS 旋转 90°。
+        // 绝不再调用 screen.orientation.lock()：系统方向锁一旦生效，视口宽高会互换，
+        // 与 CSS 旋转叠加后画布会在"全屏/半屏"之间反复跳变（恶性闪烁的根因）。
+        // PC：使用真正的 Fullscreen API 隐藏地址栏。
+        var fsBtn = document.getElementById('fullscreen-btn');
+        var fsLabel = fsBtn.querySelector('.fs-label');
+        var fsState = { full: false, cssLandscape: false };
+        var root = document.documentElement;
+        var canvasVarsCaptured = false;
+        var canvasFixTimer = null;
+        var orientationTimer = null;
+
+        function isMobile() {
+            return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent)
+                || (navigator.maxTouchPoints > 0 && /Macintosh/.test(navigator.userAgent)); // iPadOS 桌面模式
+        }
+        function isFullscreen() {
+            return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
+        }
+
+        function requestFull() {
+            var el = document.documentElement;
+            try {
+                if (el.requestFullscreen) return el.requestFullscreen();
+                if (el.webkitRequestFullscreen) { el.webkitRequestFullscreen(); return Promise.resolve(); }
+                if (el.mozRequestFullScreen) { el.mozRequestFullScreen(); return Promise.resolve(); }
+                if (el.msRequestFullscreen) { el.msRequestFullscreen(); return Promise.resolve(); }
+            } catch (e) {}
+            return Promise.resolve();
+        }
+        function exitFull() {
+            try {
+                if (document.exitFullscreen) return document.exitFullscreen();
+                if (document.webkitExitFullscreen) return document.webkitExitFullscreen();
+                if (document.msExitFullscreen) return document.msExitFullscreen();
+            } catch (e) {}
+            return Promise.resolve();
+        }
+
+        function clearCanvasOverride() {
+            // 退出 CSS 横屏：清掉所有横屏变量与旧版可能写入的 canvas 内联样式，
+            // 显示尺寸完全交回 Phaser FIT + CENTER_BOTH。
+            ['--fl-w','--fl-h','--fl-cw','--fl-ch','--fl-ml','--fl-mt'].forEach(function (p) {
+                root.style.removeProperty(p);
+            });
+            try {
+                var cv = document.querySelector('#game canvas');
+                if (cv) ['width','height','margin-left','margin-top'].forEach(function (p) {
+                    cv.style.removeProperty(p);
+                });
+            } catch (e) {}
+            canvasVarsCaptured = false;
+        }
+
+        var lastCanvasFix = '';
+        function fixCanvasForLandscape() {
+            // 尺寸只由 CSS 变量驱动（style.css 的 force-landscape canvas 规则带 !important），
+            // 不再周期性改 canvas 内联样式，避免和 Phaser 的 resize 互相打架造成闪烁。
+            if (!fsState.cssLandscape) return;
+            var lw = parseFloat(root.style.getPropertyValue('--fl-w')) || window.innerHeight;
+            var lh = parseFloat(root.style.getPropertyValue('--fl-h')) || window.innerWidth;
+            if (!isFinite(lw) || !isFinite(lh) || lw < 100 || lh < 100) return;
+            var k = Math.min(lw / 960, lh / 540); // Phaser 游戏逻辑尺寸 960x540 的 FIT 比例
+            if (!isFinite(k) || k <= 0) return;
+            var w = Math.round(960 * k), h = Math.round(540 * k);
+            if (w < 100 || h < 100) return;
+            var mx = Math.round((lw - w) / 2) + 'px';
+            var my = Math.round((lh - h) / 2) + 'px';
+            var sig = w + '|' + h + '|' + mx + '|' + my;
+            if (sig === lastCanvasFix) return;
+            lastCanvasFix = sig;
+            root.style.setProperty('--fl-cw', w + 'px');
+            root.style.setProperty('--fl-ch', h + 'px');
+            root.style.setProperty('--fl-ml', mx);
+            root.style.setProperty('--fl-mt', my);
+        }
+
+        function refreshPhaser() {
+            // 只在退出 CSS 横屏/PC 全屏变化时同步 Phaser；
+            // 注意：不要再 dispatch 合成 resize —— 那会触发本文件的 resize 监听，形成 260ms 自激循环。
+            var g = window.__phaserGame || (window.__fightScene && window.__fightScene.sys && window.__fightScene.sys.game);
+            if (g && g.scale) { try { g.scale.refresh(); } catch (e) {} }
+            if (fsState.cssLandscape) fixCanvasForLandscape();
+        }
+
+        function setCssLandscape(on) {
+            if (fsState.cssLandscape === on) return;
+            fsState.cssLandscape = on;
+            if (on) {
+                if (!canvasVarsCaptured) {
+                    // 只在这里采样一次视口。之后地址栏收放导致的 resize 不再重算，
+                    // 否则画布会跟着 innerHeight 在两个值之间来回跳（用户看到的"变大变小"）。
+                    var vw = window.innerWidth || root.clientWidth;
+                    var vh = window.innerHeight || root.clientHeight;
+                    root.style.setProperty('--fl-w', vh + 'px');
+                    root.style.setProperty('--fl-h', vw + 'px');
+                    canvasVarsCaptured = true;
+                }
+                root.classList.add('force-landscape');
+                lastCanvasFix = '';
+                fixCanvasForLandscape();
+                // 一次延时兜底即可：等浏览器/Phaser 完成首帧布局，不设周期定时器。
+                clearTimeout(canvasFixTimer);
+                canvasFixTimer = setTimeout(function () {
+                    canvasFixTimer = null;
+                    fixCanvasForLandscape();
+                }, 150);
+            } else {
+                root.classList.remove('force-landscape');
+                clearTimeout(canvasFixTimer);
+                canvasFixTimer = null;
+                clearCanvasOverride();
+                setTimeout(refreshPhaser, 80);
+            }
+        }
+
+        function syncFsBtn() {
+            fsBtn.classList.toggle('on', fsState.full || fsState.cssLandscape);
+            fsLabel.textContent = (fsState.full || fsState.cssLandscape) ? '退出' : '全屏';
+            fsBtn.title = (fsState.full || fsState.cssLandscape) ? '退出全屏 / 恢复' : '全屏 / 横屏';
+        }
+
+        function enterFull() {
+            if (isMobile()) {
+                // 移动端不请求元素全屏（iOS 无效、Android 与 CSS 旋转叠加会黑屏），
+                // 也不请求方向锁，只用 CSS 旋转这一种可控方案。
+                fsState.full = false;
+                setCssLandscape(true);
+                syncFsBtn();
+                return;
+            }
+            // PC：真全屏，隐藏浏览器地址栏；不走 CSS 旋转
+            requestFull();
+            setTimeout(function () {
+                fsState.full = isFullscreen();
+                syncFsBtn();
+            }, 120);
+            syncFsBtn();
+        }
+        function leaveFull() {
+            setCssLandscape(false);
+            if (isFullscreen()) {
+                exitFull().then(function () { fsState.full = isFullscreen(); syncFsBtn(); });
+            } else {
+                fsState.full = false;
+            }
+            syncFsBtn();
+            setTimeout(refreshPhaser, 100);
+        }
+
+        fsBtn.addEventListener('click', function (e) {
+            e.stopPropagation(); // 避免触发片头"点击任意处开始"
+            if (fsState.full || fsState.cssLandscape) leaveFull(); else enterFull();
+        });
+
+        // 方向 / 全屏状态变化：防抖处理，避免地址栏收放引发连锁刷新
+        function onOrientationChange() {
+            clearTimeout(orientationTimer);
+            orientationTimer = setTimeout(function () {
+                if (!fsState.cssLandscape) {
+                    fsState.full = isFullscreen();
+                    syncFsBtn();
+                    return;
+                }
+                // 用户真的把手机转到物理横屏时，撤掉 CSS 旋转，交给系统横屏
+                var ang = (screen.orientation && typeof screen.orientation.angle === 'number')
+                    ? screen.orientation.angle
+                    : (window.orientation || 0);
+                if (Math.abs(ang) === 90 && window.innerWidth > window.innerHeight) {
+                    setCssLandscape(false);
+                } else {
+                    // 地址栏收放造成的 resize：保持进入横屏时锁定的尺寸，不重算、不改画布
+                    fixCanvasForLandscape();
+                }
+                fsState.full = isFullscreen();
+                syncFsBtn();
+            }, 220);
+        }
+        window.addEventListener('resize', onOrientationChange);
+        window.addEventListener('orientationchange', onOrientationChange);
+        document.addEventListener('fullscreenchange', onOrientationChange);
+        document.addEventListener('webkitfullscreenchange', onOrientationChange);
+        syncFsBtn();
+    })();
+    </script>
+</body>
+</html>
