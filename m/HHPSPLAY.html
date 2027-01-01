@@ -1,0 +1,1124 @@
+<!DOCTYPE html>
+<!-- HH牌 · 战区（哔哩哔哩 Toy 离线版 v1.7.8） · 多文件入口（index.html + 独立 css/js/media/audio/music），由 tools/build-toy.js 生成；已接入 Toy SDK safeArea 安全区适配 -->
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/HHPSPLAY/67825918028800-v174460/"><script>window.__TOY_META__={"toy_id":67825918028800,"author_mid":0,"room":false};window.__TOY_SLUG__="HHPSPLAY";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=67825918028800;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/HHPSPLAY/67825918028800-v174460/index.html");}</script>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b100e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="HH牌 · 使命召唤战区卡牌（哔哩哔哩 Toy 离线版）：3–5 人卡牌对战，一键离线 AI 对战，重生模式、核弹任务模式、新手教程、战区音效，适配 Toy 安全区。">
+<title>HH牌 · 战区（Toy 离线版 v1.7.8）</title>
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<!-- 哔哩哔哩 Toy JS SDK：用于读取容器 safeArea / 监听尺寸与方向变化（官方固定地址） -->
+<script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" defer onerror="window.__HH_TOY_SDK_LOAD_ERROR = true"></script>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/toy-safe.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="bg" aria-hidden="true">
+  <div class="bg-grid"></div>
+  <div class="bg-glow glow-a"></div>
+  <div class="bg-glow glow-b"></div>
+  <div class="bg-vignette"></div>
+</div>
+
+<div id="app">
+
+  <!-- ============================ 主页 ============================ -->
+  <section id="view-home" class="view active">
+    <div class="home-wrap">
+      <header class="home-nav">
+        <div class="mini-brand">
+          <span class="mb-mark">HH</span>
+          <span class="mb-text">牌 <i>/</i> 使命召唤战区卡牌</span>
+        </div>
+        <div class="home-nav-actions">
+          <span class="home-nav-note">CALL OF DUTY · WARZONE CARD GAME</span>
+        </div>
+      </header>
+
+      <div class="home-main">
+        <div class="hero">
+          <div class="hero-copy">
+            <div class="hero-kicker"><span class="k-line"></span>HH CARD GAME <i>/</i> CALL OF DUTY WARZONE</div>
+            <h1 class="hero-title" aria-label="HH牌">
+              <span class="title-hh">HH</span><span class="title-seal">牌</span>
+            </h1>
+            <div class="hero-subtitle">使命召唤战区卡牌</div>
+            <p class="hero-lead">10 点生命起步，3–5 人自由混战。Battle Royale 战区基础模式、重生模式与核弹任务模式——用火力、护甲、段位与一点运气，活到最后。</p>
+            <div class="hero-tags">
+              <span>3–5 人混战</span>
+              <span>AI 对手</span>
+              <span>局域网 / 服务器联机</span>
+              <span>Minecraft 血量</span>
+              <span>低配置优化</span>
+            </div>
+            <div class="offline-only-row">
+              <span class="offline-badge">手机离线版 · 无需网络 / 服务器 / 安装</span>
+            </div>
+          </div>
+          <div class="hero-cards" id="hero-cards" aria-hidden="true"></div>
+        </div>
+
+        <aside class="menu-panel tactical-panel">
+          <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+
+          <!-- 主菜单：单人游戏 / 多人游戏 / 选项... -->
+          <div id="home-menu-main" class="home-menu-main">
+            <div class="menu-head">
+              <div class="menu-kicker">MAIN MENU</div>
+              <h2>使命召唤战区卡牌</h2>
+            </div>
+            <div class="menu-divider"><span>选择游戏</span></div>
+
+            <button class="mode-btn mode-primary main-entry-btn" id="btn-solo" type="button">
+              <span class="mode-icon" id="ico-solo"></span>
+              <span class="mode-text"><b>单人游戏</b><small>单机对战 AI · 可选 3–5 人</small></span>
+              <span class="mode-arrow">›</span>
+            </button>
+
+            <button class="mode-btn mode-primary main-entry-btn main-entry-multi" id="btn-multiplayer" type="button">
+              <span class="mode-icon" id="ico-multi"></span>
+              <span class="mode-text"><b>多人游戏</b><small>创建 / 加入房间 · 局域网与服务器联机</small></span>
+              <span class="mode-arrow">›</span>
+            </button>
+
+            <button class="mode-btn mode-secondary main-entry-btn main-entry-options" id="btn-options" type="button">
+              <span class="mode-icon" id="ico-options"></span>
+              <span class="mode-text"><b>选项...</b><small>卡牌说明 · 皮肤 · AI 难度 · 大厅主题曲</small></span>
+              <span class="mode-arrow">›</span>
+            </button>
+
+            <button class="mode-btn mode-secondary main-entry-btn main-entry-profile" id="btn-profile" type="button">
+              <span class="mode-icon" id="ico-profile"></span>
+              <span class="mode-text"><b>个人信息</b><small id="home-profile-sub">段位 · 战绩 · 排行榜</small></span>
+              <span class="mode-arrow">›</span>
+            </button>
+
+            <button class="mode-btn mode-secondary main-entry-btn main-entry-leaderboard" id="btn-leaderboard" type="button">
+              <span class="mode-icon" id="ico-leaderboard"></span>
+              <span class="mode-text"><b>排行榜</b><small>段位榜 · 哔哩哔哩 Toy 排行榜入口</small></span>
+              <span class="mode-arrow">›</span>
+            </button>
+
+            <div class="main-menu-tip">首次进入可选择“跳过教程 / 进入教程”；之后可在【选项...】中重新进入新手教程或调整全部设置，或在【个人信息】查看段位与排行榜。</div>
+          </div>
+
+          <!-- 单人 / 多人子界面（上方带“选择模式”按钮） -->
+          <div id="home-menu-sub" class="home-menu-sub hidden">
+            <div class="submenu-top">
+              <button class="sub-back-btn" id="btn-sub-back" type="button">‹ 返回</button>
+              <button class="mode-select-btn" id="btn-select-mode" type="button" title="选择游戏模式">
+                <span class="ms-label">选择模式</span><b id="mode-select-label">Battle Royale</b><i class="ms-arrow">▾</i>
+              </button>
+            </div>
+            <div class="mode-desc-line" id="mode-desc-line"></div>
+
+            <div id="home-sub-solo" class="home-sub-panel hidden">
+              <div class="sub-title">单人游戏 · 对战 AI</div>
+              <p class="sub-lead">选择本局总人数（你 + AI 玩家）。无需网络，直接在你的电脑上运行。</p>
+              <div class="seg big" id="solo-size">
+                <button type="button" data-size="3">3 人</button>
+                <button type="button" data-size="4">4 人</button>
+                <button type="button" data-size="5">5 人</button>
+              </div>
+              <div class="field-label">AI 难度 <span>简单得分 ×0.5 · 普通 ×1.0 · 困难 ×2.0（最优决策 75%）</span></div>
+              <div class="seg solo-diff-seg" id="solo-difficulty">
+                <button type="button" data-diff="easy">简单</button>
+                <button type="button" data-diff="normal">普通</button>
+                <button type="button" data-diff="hard">困难</button>
+              </div>
+              <div class="lineup-preview" id="solo-lineup"></div>
+              <div class="form-error" id="solo-error"></div>
+              <button class="btn btn-amber btn-big wide" id="solo-start" type="button">开始对局</button>
+            </div>
+
+            <div id="home-sub-multi" class="home-sub-panel hidden">
+              <div class="sub-title">多人游戏</div>
+              <p class="sub-lead">创建房间邀请朋友，或输入房间码 / 服务器地址加入。所选模式对新建房间生效；加入他人房间时以房主选择的模式为准。</p>
+              <div class="lan-grid">
+                <button class="mode-btn mode-secondary" id="btn-create-room" type="button">
+                  <span class="mode-icon" id="ico-room"></span>
+                  <span class="mode-text"><b>创建局域网房间</b><small>成为房主 · 可添加 AI 补位</small></span>
+                </button>
+                <div class="join-inline">
+                  <input id="home-room-code" class="text-input code-input" type="text" maxlength="4" placeholder="房间码" autocomplete="off" spellcheck="false" aria-label="房间码">
+                  <button class="btn btn-amber" id="btn-join-room" type="button">加入</button>
+                </div>
+                <button class="mode-btn mode-secondary server-join-btn" id="btn-join-server" type="button">
+                  <span class="mode-icon" id="ico-server"></span>
+                  <span class="mode-text"><b>进入服务器</b><small>输入局域网 / 公网 IP 与端口 · 加入别人的服务器</small></span>
+                  <span class="mode-arrow">›</span>
+                </button>
+              </div>
+              <div class="server-status" id="server-status">
+                <span class="status-dot"></span><span id="server-status-text">正在检测联机服务…</span>
+                <button type="button" class="server-local-btn hidden" id="btn-server-local" title="断开当前远程服务器并切回本机服务">切回本机</button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="home-foot">
+        <span>HH牌 · 使命召唤战区卡牌 v1.7.8</span>
+        <span class="foot-sep">/</span>
+        <span>Battle Royale · 重生模式 · 核弹任务模式</span>
+        <span class="foot-sep">/</span>
+        <span>纯 HTML / CSS / JS · 为老电脑优化</span>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ============================ 大厅 ============================ -->
+  <section id="view-lobby" class="view">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">HH</span><span class="brand-name">牌</span><span class="brand-sub">使命召唤战区卡牌</span></div>
+      <div class="top-actions">
+        <span class="room-chip" id="lobby-room-chip">房间 ----</span>
+        <button class="ghost-btn" id="lobby-btn-rules" type="button">规则</button>
+        <button class="ghost-btn" id="lobby-btn-rename" type="button">修改昵称</button>
+        <button class="ghost-btn danger" id="lobby-btn-leave" type="button">离开房间</button>
+      </div>
+    </header>
+
+    <div class="lobby-wrap">
+      <section class="lobby-left tactical-panel">
+        <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+        <div class="menu-kicker">LAN BRIEFING</div>
+        <h2 class="lobby-title">集结简报</h2>
+        <div class="room-code-label">房间码</div>
+        <div class="room-code" id="lobby-code">----</div>
+        <div class="lobby-mode-line">模式：<b id="lobby-mode-label">Battle Royale · 战区基础模式</b></div>
+        <button class="btn btn-outline" id="lobby-copy" type="button">复制邀请链接</button>
+
+        <div class="lan-block">
+          <div class="lan-block-title" id="lobby-url-title">同一 Wi-Fi / 局域网的朋友，用浏览器打开：</div>
+          <div class="url-list" id="lobby-urls"></div>
+        </div>
+
+        <ol class="lobby-steps" id="lobby-steps">
+          <li id="lobby-step-net"><b>连接同一局域网</b><span>手机热点、家用 Wi-Fi 或有线局域网都可以。</span></li>
+          <li><b>打开上方地址</b><span>没有 Node.js 也能作为客户端加入，只需要浏览器。</span></li>
+          <li><b>输入房间码，修改昵称后加入</b><span>房主可以移除 AI 腾出座位，或添加 AI 补位。</span></li>
+        </ol>
+        <div class="lobby-note">首次启动时若 Windows 防火墙询问，请允许 Node.js 访问“专用网络”。本页面由房主电脑上的服务提供，请保持房主的命令行窗口开启。</div>
+      </section>
+
+      <section class="lobby-right tactical-panel">
+        <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+        <div class="lobby-head">
+          <div>
+            <div class="menu-kicker">SQUAD</div>
+            <h2 class="lobby-title">作战小队</h2>
+          </div>
+          <span class="lobby-count" id="lobby-count">1 / 4</span>
+        </div>
+        <div class="seats" id="lobby-seats"></div>
+
+        <div class="lobby-controls" id="lobby-host-controls">
+          <div class="control-row">
+            <span class="seg-label">对局人数</span>
+            <div class="seg" id="lobby-size"></div>
+          </div>
+          <button class="btn btn-outline wide" id="lobby-add-ai" type="button">+ 添加 AI 玩家</button>
+          <button class="btn btn-amber btn-big wide" id="lobby-start" type="button">开始对局</button>
+          <div class="lobby-hint" id="lobby-hint"></div>
+        </div>
+
+        <div class="lobby-wait" id="lobby-guest-wait">
+          <div class="wait-spinner"></div>
+          <div><b>等待房主开始对局…</b><span id="lobby-guest-text">房主正在集结队伍。</span></div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <!-- ============================ 对局 ============================ -->
+  <section id="view-game" class="view">
+    <header class="topbar game-top">
+      <div class="brand"><span class="brand-mark">HH</span><span class="brand-name">牌</span><span class="brand-sub">使命召唤战区卡牌</span></div>
+      <div class="game-turn" id="game-turn"><span class="turn-dot"></span><span id="game-turn-text">等待开局</span></div>
+      <div class="top-actions">
+        <span class="room-chip hidden" id="game-room-chip">房间 ----</span>
+        <button class="ghost-btn" id="game-btn-rules" type="button">规则</button>
+        <button class="ghost-btn" id="game-btn-rename" type="button">修改昵称</button>
+        <button class="ghost-btn icon-btn sound-btn" id="game-btn-sound" type="button" title="音效开关" aria-label="音效开关"></button>
+        <button class="ghost-btn danger" id="game-btn-leave" type="button">退出</button>
+      </div>
+    </header>
+
+    <!-- v1.7：核弹任务 HUD（仿参考图：WZ 徽标 / 组装核弹 / 倒计时 / Be、Pu、T 元素 / 辐射图标） -->
+    <div id="nuke-hud" class="nuke-hud hidden" aria-live="polite"></div>
+    <!-- v1.7.2：核弹爆炸前最终警告（占半屏，配防空警报） -->
+    <div id="nuke-warning" class="nuke-warning hidden" aria-live="assertive"></div>
+
+    <main class="game-main">
+      <section class="opponents" id="opponents" aria-label="对手"></section>
+
+      <section class="battle-row">
+        <aside class="log-panel tactical-panel">
+          <div class="panel-title"><span>战场日志</span><span class="log-meta" id="log-meta">0 条</span></div>
+          <div class="log-list" id="battle-log" aria-live="polite"></div>
+        </aside>
+
+        <div class="arena" id="arena">
+          <div class="arena-grid" aria-hidden="true"></div>
+          <span class="arena-tick t1" aria-hidden="true"></span><span class="arena-tick t2" aria-hidden="true"></span>
+          <span class="arena-tick t3" aria-hidden="true"></span><span class="arena-tick t4" aria-hidden="true"></span>
+          <div class="arena-top">
+            <span class="arena-round" id="arena-round">第 1 回合</span>
+            <span class="arena-phase" id="arena-phase">准备中</span>
+          </div>
+          <div class="arena-showcase" id="arena-showcase" aria-label="角色三维展示"></div>
+          <div class="arena-center">
+            <div class="arena-prompt" id="arena-prompt">等待开局</div>
+            <div class="arena-sub" id="arena-sub"></div>
+            <div class="arena-last" id="arena-last"></div>
+          </div>
+          <div class="arena-bottom">
+            <div class="turn-order" id="turn-order"></div>
+          </div>
+          <div id="tutorial-coach" class="tutorial-coach hidden" role="dialog" aria-label="新手教程引导"></div>
+        </div>
+
+        <aside class="intel-panel tactical-panel">
+          <div class="panel-title"><span>目标情报</span><span class="intel-tag">INTEL</span></div>
+          <div class="intel-body" id="intel-body"></div>
+        </aside>
+      </section>
+
+      <section class="hand-dock" id="hand-dock">
+        <div class="self-panel" id="self-panel"></div>
+        <div class="hand-area">
+          <div class="hand-head">
+            <div class="hand-title">你的手牌 <span id="hand-count"></span></div>
+            <div class="action-bar" id="action-bar"></div>
+          </div>
+          <div class="hand-scroll"><div class="hand" id="player-hand"></div></div>
+        </div>
+        <div class="dock-actions">
+          <div class="ap-box" id="ap-display">
+            <span class="ap-label">行动点</span>
+            <span class="ap-pips" id="ap-pips"></span>
+            <b id="ap-num">—</b>
+          </div>
+          <button class="armor-btn" id="btn-use-armor" type="button" title="常驻护甲（原“铁”）：免费补满至 4 点，不占行动点、不受回合限制"><span>护甲 +4</span><small>免费 · 不限回合</small></button>
+          <button class="end-turn" id="btn-end-turn" type="button"><span>结束回合</span><small>END TURN</small></button>
+          <div class="dock-hint" id="dock-hint">等待行动</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- v1.5.2：玩家击倒其他玩家 / AI（且对方仍可复活）时右上角高亮提示 -->
+    <div id="knockdown-badge" class="knockdown-badge hidden" role="status" aria-live="polite"></div>
+
+    <div class="overlay hidden" id="overlay-revive" role="dialog" aria-modal="true" aria-label="选择复活方式">
+      <div class="overlay-card revive-card" id="revive-card"></div>
+    </div>
+    <div class="overlay hidden" id="overlay-tm" role="dialog" aria-modal="true" aria-label="是否使用TM的声音">
+      <div class="overlay-card tm-card" id="tm-card"></div>
+    </div>
+    <div class="overlay hidden" id="overlay-slide" role="dialog" aria-modal="true" aria-label="是否使用战术滑铲">
+      <div class="overlay-card tm-card slide-card" id="slide-card"></div>
+    </div>
+    <div class="overlay hidden" id="overlay-gulag" role="dialog" aria-modal="true" aria-label="古拉格复活赛">
+      <div class="overlay-card gulag-card" id="gulag-card"></div>
+    </div>
+    <div class="overlay hidden" id="overlay-nuke-rps" role="dialog" aria-modal="true" aria-label="核弹元素石头剪刀布挑战">
+      <div class="overlay-card nuke-rps-card" id="nuke-rps-card"></div>
+    </div>
+    <div class="overlay hidden" id="overlay-gameover" role="dialog" aria-modal="true" aria-label="对局结算">
+      <div class="overlay-card gameover-card" id="gameover-card"></div>
+    </div>
+    <!-- v1.7：核弹局胜利画面（完整内嵌 MP4，仅把画面中的冠军玩家 ID 替换为本局实际玩家） -->
+    <div class="overlay hidden" id="overlay-nuke-win" role="dialog" aria-modal="true" aria-label="核弹胜利画面">
+      <div class="nuke-win-stage" id="nuke-win-stage">
+        <video id="nuke-win-video" playsinline preload="auto" title="核弹胜利画面"></video>
+        <div class="nuke-win-title-wrap" id="nuke-win-title"></div>
+        <div class="nuke-win-names" id="nuke-win-names"></div>
+        <button type="button" class="nuke-win-skip" id="nuke-win-skip">跳过视频</button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<!-- ============================ 弹窗 ============================ -->
+<div id="modal-root">
+  <div class="modal-mask hidden" id="modal-rules" role="dialog" aria-modal="true" aria-labelledby="rules-title">
+    <div class="modal rules-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">FIELD MANUAL</div><h2 id="rules-title">规则与卡牌图鉴</h2></div>
+        <button class="modal-close" data-close-modal="rules" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="rules-tabs" id="rules-tabs">
+        <button class="rule-tab active" data-rule-tab="rules" type="button">基础规则</button>
+        <button class="rule-tab" data-rule-tab="cards" type="button">卡牌图鉴 <span>32</span></button>
+        <button class="rule-tab" data-rule-tab="items" type="button">道具 · 古拉格</button>
+      </div>
+      <div class="rules-body" id="rules-body"></div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-tutorial" role="dialog" aria-modal="true" aria-labelledby="tutorial-title">
+    <div class="modal small-modal tutorial-intro-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">ROOKIE TRAINING</div><h2 id="tutorial-title">新手教程</h2></div>
+        <button class="modal-close" data-close-modal="tutorial" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">第一次玩 HH牌？可以用约 1 分钟进入<b>实战式新手教程</b>：系统会在对局中一步步提示你选牌、出牌、使用 0 AP 特殊牌、护甲补给、结束回合和恢复生命。</p>
+        <ul class="tutorial-intro-list">
+          <li><b>进入教程：</b>立即开始一局 3 人教学对局，按提示亲手操作；对局中随时可以跳过。</li>
+          <li><b>跳过教程：</b>直接进入主页正常游戏，之后可随时点击主页的“新手教程”重新进入。</li>
+        </ul>
+      </div>
+      <div class="modal-foot tutorial-intro-foot">
+        <button class="btn btn-ghost" id="tutorial-skip-btn" data-tutorial="skip" type="button">跳过教程</button>
+        <button class="btn btn-amber btn-big" id="tutorial-start-btn" data-tutorial="start" type="button">进入教程</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-mode" role="dialog" aria-modal="true" aria-labelledby="mode-title">
+    <div class="modal small-modal mode-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">SELECT MODE</div><h2 id="mode-title">选择模式</h2></div>
+        <button class="modal-close" data-close-modal="mode" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">单人游戏与新建多人房间将使用所选模式；加入他人房间时以房主选择的模式为准。</p>
+        <div class="mode-list" id="mode-list">
+          <button class="mode-option" data-mode="basic" type="button">
+            <span class="mo-icon" id="mo-ico-basic"></span>
+            <span class="mo-main"><b>Battle Royale <span class="mo-tag">默认</span></b><small>战区基础模式 · 经典 3–5 人自由混战：初始 10 血 / 上限 20，护甲每 7 回合补给</small></span>
+            <span class="mo-check">✓</span>
+          </button>
+          <button class="mode-option" data-mode="rebirth" type="button">
+            <span class="mo-icon" id="mo-ico-rebirth"></span>
+            <span class="mo-main"><b>重生模式 <span class="mo-tag open">已开放</span></b><small>Rebirth Mode · 初始 10 血 / 上限 15；免费重生进入冷却，重生后立即行动并重抽 15 张牌组</small></span>
+            <span class="mo-check">✓</span>
+          </button>
+          <button class="mode-option" data-mode="nuke" type="button">
+            <span class="mo-icon" id="mo-ico-nuke"></span>
+            <span class="mo-main"><b>核弹任务模式 <span class="mo-tag open">NEW</span></b><small>开启核弹任务 · 随机核弹门票、Be⁴ / Pu⁹⁴ / T³H 元素、停 3 回合组装、6 轮拆弹与核爆胜利画面</small></span>
+            <span class="mo-check">✓</span>
+          </button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="mode" type="button">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-options" role="dialog" aria-modal="true" aria-labelledby="options-title">
+    <div class="modal options-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">OPTIONS</div><h2 id="options-title">选项</h2></div>
+        <button class="modal-close" data-close-modal="options" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body options-body">
+        <section class="opt-section">
+          <h3 class="opt-title">玩家资料</h3>
+          <div class="profile-row">
+            <div class="avatar avatar-lg skin-avatar" id="home-avatar"></div>
+            <div class="profile-fields">
+              <label for="home-name-input">用户名 <span>修改后自动保存</span></label>
+              <input id="home-name-input" class="text-input" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="输入 1–12 个字符">
+            </div>
+          </div>
+          <div class="skin-summary">
+            <div class="skin-summary-text"><b id="home-skin-label">Steve · 经典模型</b><small>Minecraft 皮肤头像 · 可识别正版玩家或导入 PNG</small></div>
+            <button type="button" class="btn btn-outline skin-open-btn" id="btn-open-skin">更换皮肤</button>
+          </div>
+        </section>
+        <section class="opt-section">
+          <h3 class="opt-title">卡牌说明</h3>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>规则 / 卡牌图鉴</b><small>查看全部卡牌、Battle Royale / 重生模式 / 核弹任务规则与道具说明</small></div>
+            <button class="btn btn-outline" id="btn-home-rules" type="button">打开</button>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>新手教程</b><small>3 人教学对局，对局中一步步引导选牌、出牌、护甲与恢复</small></div>
+            <button class="btn btn-outline" id="btn-tutorial" type="button">进入教程</button>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>个人信息与排行榜</b><small>查看段位分、战绩、段位规则与 B 站 / 本机排行榜（每个加分项 +20、第一名 +99、淘汰 +5/人）</small></div>
+            <button class="btn btn-outline" id="btn-open-profile" type="button">查看</button>
+          </div>
+        </section>
+        <section class="opt-section">
+          <h3 class="opt-title">大厅与游戏设置</h3>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>AI 难度</b><small>简单：再降低难度，段位分获得 ×0.5；普通：当前难度 ×1.0；困难：最优决策 75%，获得 ×2.0</small></div>
+            <div class="opt-actions"><div class="seg" id="opt-ai-diff"><button type="button" data-diff="easy">简单</button><button type="button" data-diff="normal">普通</button><button type="button" data-diff="hard">困难</button></div></div>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>大厅主题曲</b><small>默认 Rising Tide（3:21 完整原版）；另有使命召唤16 / 现代战争4 / 下一站 / Unstoppable（均可选为大厅音乐）；也可选择关闭大厅音乐（音效总开关仍可关闭全部音效）</small></div>
+            <div class="opt-actions"><select id="opt-lobby-music" class="text-input music-select" aria-label="大厅主题曲">
+              <option value="rising_tide">Rising Tide · 3:21 完整原版（默认）</option>
+              <option value="cod_mw">使命召唤16 · 第六赛季主菜单（完整原版）</option>
+              <option value="cod_mw4">使命召唤现代战争4 · 多人大厅 BGM（完整原版）</option>
+              <option value="next_station">下一站 · Beyond This Station（完整原版）</option>
+              <option value="unstoppable">Unstoppable（完整原版 · 3:37）</option>
+              <option value="off">关闭大厅音乐</option>
+            </select></div>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>对局内继续播放主题曲</b><small>默认关闭；开启后进入对局时大厅主题曲不停止、继续循环播放，响度降低 15 dB（较 v1.7.6 的 9 dB 再降 6 dB）；关闭：进入对局时停止，返回大厅后恢复</small></div>
+            <div class="opt-actions"><span class="opt-state" id="opt-bgmingame-label">已关闭</span><button class="btn btn-amber" id="btn-opt-bgmingame" type="button">开启</button></div>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>核弹引爆音乐</b><small>核弹引爆时播放 Unstoppable 的 00:38–01:06 片段（28 秒，随核弹胜利视频开始播放；关闭则使用胜利视频原声）</small></div>
+            <div class="opt-actions"><select id="opt-nuke-music" class="text-input music-select" aria-label="核弹引爆音乐">
+              <option value="unstoppable">Unstoppable · 00:38–01:06（默认）</option>
+              <option value="off">关闭（使用胜利视频原声）</option>
+            </select></div>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>大厅背景</b><small>上传图片替换开始菜单（大厅）背景，仅保存在本机浏览器</small></div>
+            <div class="opt-actions">
+              <button class="btn btn-outline" id="btn-home-bg" type="button">更换大厅图片</button>
+              <button class="btn btn-ghost hidden" id="btn-home-bg-reset" type="button">恢复默认</button>
+            </div>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>音效</b><small>游戏内音效与 7 段战区音效总开关</small></div>
+            <div class="opt-actions"><span class="opt-state" id="opt-sound-label">已开启</span><button class="ghost-btn icon-btn sound-btn" id="btn-home-sound" type="button" title="音效开关" aria-label="音效开关"></button></div>
+          </div>
+          <div class="opt-row">
+            <div class="opt-row-text"><b>对局内 3D 角色展示</b><small>竞技场左侧显示你自己的 Minecraft 角色，低配置电脑可关闭</small></div>
+            <div class="opt-actions"><span class="opt-state" id="opt-show3d-label">已开启</span><button class="btn btn-outline" id="btn-opt-show3d" type="button">关闭</button></div>
+          </div>
+        </section>
+        <input type="file" id="lobby-bg-file" class="skin-file-input" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="选择大厅背景图片">
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-amber" data-close-modal="options" type="button">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-profile" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+    <div class="modal profile-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">SERVICE RECORD</div><h2 id="profile-title">个人信息</h2></div>
+        <button class="modal-close" data-close-modal="profile" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body profile-body" id="profile-body"></div>
+      <div class="modal-foot profile-foot">
+        <button class="btn btn-outline" id="btn-profile-edit" type="button">修改昵称与皮肤</button>
+        <button class="btn btn-outline" id="btn-rank-refresh" type="button">刷新排行榜</button>
+        <button class="btn btn-amber" data-close-modal="profile" type="button">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-name" role="dialog" aria-modal="true" aria-labelledby="name-title">
+    <div class="modal small-modal skin-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">CALLSIGN</div><h2 id="name-title">修改用户名</h2></div>
+        <button class="modal-close" data-close-modal="name" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="profile-row">
+          <div class="avatar avatar-lg" id="name-modal-avatar">狼</div>
+          <div class="profile-fields">
+            <label for="name-modal-input">用户名 <span>1–12 个字符</span></label>
+            <input id="name-modal-input" class="text-input" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="输入新用户名">
+          </div>
+        </div>
+        <div class="skin-editor-wrap" id="name-skin-editor"></div>
+        <div class="form-error" id="name-modal-error"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="name" type="button">取消</button>
+        <button class="btn btn-amber" id="name-modal-save" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-create" role="dialog" aria-modal="true" aria-labelledby="create-title">
+    <div class="modal small-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">CREATE ROOM</div><h2 id="create-title">创建局域网房间</h2></div>
+        <button class="modal-close" data-close-modal="create" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">你将成为房主。创建后会进入集结大厅，可以把房间码或邀请链接发给同一局域网 / 公网的朋友，也可以添加 AI 补位。</p>
+        <div class="create-mode-note" id="create-mode-note">当前模式：Battle Royale（战区基础模式）</div>
+        <div class="field-label">对局总人数</div>
+        <div class="seg big" id="create-size">
+          <button type="button" data-size="3">3 人</button>
+          <button type="button" data-size="4">4 人</button>
+          <button type="button" data-size="5">5 人</button>
+        </div>
+        <div class="lineup-preview" id="create-lineup"></div>
+        <div class="form-error" id="create-error"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="create" type="button">取消</button>
+        <button class="btn btn-amber btn-big" id="create-start" type="button">创建房间</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-server" role="dialog" aria-modal="true" aria-labelledby="server-title">
+    <div class="modal small-modal skin-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">JOIN SERVER</div><h2 id="server-title">进入服务器</h2></div>
+        <button class="modal-close" data-close-modal="server" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead">朋友已经开设了服务器？在这里填写对方的服务器地址（局域网 IP 或公网 IP），即可从你当前的页面直接连接并加入对方的服务器。房主电脑需要已启动 HH 牌服务，且防火墙允许访问。</p>
+        <div class="field-label">服务器地址 <span>默认端口 3000；也支持 https 域名</span></div>
+        <input id="server-addr-input" class="text-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="例如 192.168.1.59:3000 或 http://公网IP:3000">
+        <div class="field-label">房间码 <span>填了会直接加入；留空则只连接服务器</span></div>
+        <input id="server-code-input" class="text-input code-input code-input-lg" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="4 位房间码（可留空）">
+        <div class="field-label">你的用户名 <span>重名时可以在这里改一个</span></div>
+        <input id="server-name-input" class="text-input" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="输入 1–12 个字符">
+        <div class="field-label">角色头像与皮肤 <span>Steve / Alex / 正版识别 / 导入 PNG</span></div>
+        <div class="skin-editor-wrap" id="server-skin-editor"></div>
+        <div class="form-error" id="server-error"></div>
+      </div>
+      <div class="modal-foot server-modal-foot">
+        <button class="btn btn-ghost server-local-foot-btn" id="server-use-local" type="button">切回本机服务器</button>
+        <span class="foot-spacer"></span>
+        <button class="btn btn-ghost" data-close-modal="server" type="button">取消</button>
+        <button class="btn btn-amber btn-big" id="server-confirm" type="button">连接并进入</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask hidden" id="modal-join" role="dialog" aria-modal="true" aria-labelledby="join-title">
+    <div class="modal small-modal skin-modal">
+      <div class="modal-head">
+        <div><div class="modal-kicker">JOIN ROOM</div><h2 id="join-title">加入局域网房间</h2></div>
+        <button class="modal-close" data-close-modal="join" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-label">房间码</div>
+        <input id="join-code-input" class="text-input code-input code-input-lg" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="4 位房间码">
+        <div class="field-label">你的用户名 <span>重名时可以在这里改一个</span></div>
+        <input id="join-name-input" class="text-input" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="输入 1–12 个字符">
+        <div class="field-label">角色头像与皮肤 <span>Steve / Alex / 正版识别 / 导入 PNG</span></div>
+        <div class="skin-editor-wrap" id="join-skin-editor"></div>
+        <div class="form-error" id="join-error"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="join" type="button">取消</button>
+        <button class="btn btn-amber btn-big" id="join-confirm" type="button">加入房间</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast-layer" aria-live="polite"></div>
+<div id="float-layer" aria-hidden="true"></div>
+
+<noscript>
+  <div class="noscript">HH牌需要启用 JavaScript 才能运行。请使用 Chrome、Edge 或 Firefox 打开本页面。</div>
+</noscript>
+
+<script>window.HH_OFFLINE_BUILD = true; window.HH_TOY_BUILD = true; window.HH_TOY_VERSION = "1.7.8"; window.HH_NUKE_VICTORY_VIDEO = "media/nuke-victory-toy.mp4"; window.HH_LOBBY_MUSIC = {"cod_mw":"music/cod-mw-season6.m4a","cod_mw4":"music/cod-mw4-lobby.m4a","next_station":"music/next-station.m4a","rising_tide":"music/rising-tide.mp3","unstoppable":"music/unstoppable.mp3"}; window.HH_NUKE_SIREN = "audio/nuke-siren-toy.m4a"; window.HH_NUKE_EXPLOSION_MUSIC = "music/unstoppable-nuke.m4a";</script>
+<script src="js/toy-adapter.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/skins.js"></script>
+<script src="js/sounds.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
