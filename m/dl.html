@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/dl/29616781885440-v155916/"><script>window.__TOY_META__={"toy_id":29616781885440,"author_mid":0,"room":false};window.__TOY_SLUG__="dl";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=29616781885440;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/dl/29616781885440-v155916/index.html");}</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1017">
+  <title>末日词条模拟器</title>
+  <link rel="stylesheet" href="style.css?v=20261219a">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="ach-toast" class="ach-toast" hidden></div>
+  <!-- 全屏特效层（突破/觉醒/强行进化/成就超生命体） -->
+  <div id="fx-layer" class="fx-layer" hidden></div>
+  <div id="app">
+
+    <!-- ============ 顶栏 ============ -->
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <span class="brand-mark">末</span>
+        <span class="b1">末日</span><span class="b2">词条模拟器</span>
+      </div>
+      <div class="top-actions">
+        <button class="top-btn" id="btn-about"><i>书</i>说明</button>
+        <button class="top-btn" id="btn-settings"><i>设</i>设置</button>
+      </div>
+    </header>
+
+    <!-- ============ 首页 ============ -->
+    <section id="view-home" class="view">
+      <div class="home-hero">
+        <!-- 末日场景：夕阳 · 废墟天际线 · 灰烬 · 余烬 · 辐射警示牌 · 裂纹地面 -->
+        <div class="apoc-scene" aria-hidden="true">
+          <div class="apoc-sky"></div>
+          <div class="apoc-sun"></div>
+          <div class="apoc-ash"></div>
+          <div class="apoc-skyline">
+            <svg viewBox="0 0 800 260" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="currentColor" d="M0 260V190h40v-30h28v30h34V150h22v-45h30v45h36v60h30V120h26v-40h18v40h30v90h34V170h24v-25h30v25h28v90h40V140h24v-35h30v35h26v60h38V90h22v-25h18v25h30v100h42v-45h26v-30h24v30h28v75h40V160h30v-24h20v24h30v100Z"/></svg>
+          </div>
+          <div class="apoc-ground"></div>
+          <div class="apoc-sign">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v6M4.2 16.5l5.2-3M19.8 16.5l-5.2-3"/><circle cx="12" cy="12" r="2"/></svg>
+            <small>污染区</small>
+          </div>
+          <div class="apoc-kicker">WASTELAND · 废土纪元</div>
+          <i class="apoc-ember em1"></i><i class="apoc-ember em2"></i><i class="apoc-ember em3"></i><i class="apoc-ember em4"></i><i class="apoc-ember em5"></i>
+        </div>
+        <div class="apoc-stripe" aria-hidden="true"></div>
+        <button class="btn-share" id="btn-share" aria-label="分享">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"></path><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path></svg>
+        </button>
+        <div class="home-hero-copy">
+          <h1 class="home-title">末日词条模拟器</h1>
+          <div class="home-sub">—— 词条十选二，这次成就超生命体的会是你吗？ ——</div>
+          <div class="hero-stats">
+            <div class="hero-stat"><span>全站觉醒异能</span><div><b id="home-count">--</b><em>位</em></div></div>
+            <i class="hero-div"></i>
+            <div class="hero-stat"><span>当日成就超生命体</span><div><b id="home-ascend-count">--</b><em>位</em></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ops-panel">
+        <div class="ops-head">
+          <span class="ops-title"><i>级</i>玩家等级</span>
+          <span class="ops-tag">WASTELAND SURVIVAL</span>
+        </div>
+        <div class="home-lv">
+          <div class="lv-head">
+            <span class="lv-name">玩家等级</span>
+            <b class="lv-lv" id="home-lv">[Lv.0]</b>
+            <span class="lv-bonus" id="home-lv-bonus"></span>
+          </div>
+          <div class="lv-bar"><div class="lv-bar-fill" id="home-lv-fill"></div></div>
+          <div class="lv-exp-line" id="home-lv-exp">0/50</div>
+        </div>
+        <div class="home-bonus-grid">
+          <div class="home-bonus"><span>等级加成</span><b id="home-bonus-lv">+0%</b></div>
+          <div class="home-bonus"><span>三连关注</span><b id="home-bonus-fb">+0%</b></div>
+          <div class="home-bonus"><span>成就加成</span><b id="home-bonus-ach">+0%</b></div>
+        </div>
+      </div>
+
+      <div class="home-btns">
+        <button class="btn-deploy" id="btn-start">
+          <span class="deploy-stripe"></span>
+          <span class="deploy-main"><b>开始求生</b><em>WASTELAND SURVIVAL</em></span>
+          <span class="deploy-arrow">▶</span>
+        </button>
+      </div>
+
+      <div class="home-guard-row">
+        <button class="btn btn-big" id="btn-guard">
+          <span>🎲 保底</span>
+          <span class="ach-btn-tip" id="guard-tip">保底积分 0/100</span>
+        </button>
+      </div>
+
+      <button class="btn btn-big btn-follow" id="btn-follow-bonus">👍 三连+关注，享高阶异能增益 [当前：0%]</button>
+    </section>
+
+    <!-- ============ 游戏 ============ -->
+    <section id="view-game" class="view" hidden>
+      <div class="game-top">
+        <div class="game-head">
+          <div class="game-title" id="game-title">末日词条模拟器</div>
+          <div class="game-sub">末日废土 · 求生之路</div>
+        </div>
+        <button class="btn-pause" id="btn-pause">⏸</button>
+      </div>
+      <div class="stage-stamina">
+        <span class="stage-stamina-label">寿元</span>
+        <div class="stamina-bar"><div class="stamina-fill" id="life-fill"></div></div>
+        <b class="stamina-val" id="attr-life">--</b>
+      </div>
+      <div class="attr-grid">
+        <div class="attr-card">
+          <div class="attr-name">当前异能</div>
+          <div class="attr-val attr-wuhun-val" id="attr-wuhun">--</div>
+        </div>
+        <div class="attr-card">
+          <div class="attr-name">异能等级 · <b class="attr-rank" id="attr-title">觉醒者</b></div>
+          <div class="attr-val" id="attr-lvl">1</div>
+        </div>
+        <div class="attr-card">
+          <div class="attr-name">异能天赋</div>
+          <div class="attr-val" id="attr-apt">--</div>
+        </div>
+        <div class="attr-card">
+          <div class="attr-name">战力</div>
+          <div class="attr-val" id="attr-combat">--</div>
+        </div>
+      </div>
+      <div class="trait-line-wrap" id="trait-line-wrap" hidden>
+        <span class="trait-line-label">词条</span>
+        <div class="trait-line" id="trait-line"></div>
+      </div>
+      <div class="trait-line-wrap" id="skill-line-wrap" hidden>
+        <span class="trait-line-label">技能</span>
+        <div class="trait-line" id="skill-line"></div>
+      </div>
+      <div class="manual-tip" id="manual-tip" hidden>🖐 手动模式：点击下方日志区修炼一年</div>
+      <div class="log-box" id="log-box"></div>
+    </section>
+
+    <!-- ============ 结算 ============ -->
+    <section id="view-settle" class="view" hidden>
+      <div class="settle-box">
+        <div class="settle-kicker">FINAL REPORT · 本局报告</div>
+        <div class="settle-title" id="settle-title">--</div>
+        <div class="settle-wuhun" id="settle-wuhun">--</div>
+        <div class="settle-rows">
+          <div class="s-row"><span>等级</span><b id="settle-lvl">--</b></div>
+          <div class="s-row"><span>战力</span><b id="settle-combat">--</b></div>
+          <div class="s-row"><span id="settle-age-label">享年</span><b id="settle-age">--</b></div>
+          <div class="s-row"><span>获得经验</span><b id="settle-exp">--</b></div>
+          <div class="s-row" id="settle-guard-row"><span>获得积分</span><b id="settle-guard">--</b></div>
+        </div>
+        <div class="settle-skills" id="settle-skills" hidden></div>
+        <div class="settle-god" id="settle-god" hidden></div>
+        <div class="settle-xinwu" id="settle-xinwu" hidden></div>
+        <div class="settle-rank" id="settle-rank">--</div>
+        <div class="settle-btns">
+          <button class="btn btn-primary btn-big" id="btn-settle-again">再来一局</button>
+          <button class="btn btn-big" id="btn-settle-review">📜 回顾人生</button>
+          <button class="btn btn-big" id="btn-settle-follow">❤ 关注作者</button>
+          <button class="btn btn-big" id="btn-settle-home">返回首页</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 排行榜 ============ -->
+    <section id="view-rank" class="view page-view" hidden>
+      <header class="page-head">
+        <h2 class="page-title">🏆 排行榜</h2>
+        <span class="page-seal">榜</span>
+        <button class="btn-close" id="btn-close-rank">✕</button>
+      </header>
+      <div class="tabs" id="rank-src"></div>
+      <div class="tabs" id="rank-board"></div>
+      <div class="tabs tabs-small" id="rank-period" hidden></div>
+      <div class="lb-note" id="rank-note">加载中…</div>
+      <div class="lb-body" id="rank-body"><div class="lb-tip">加载中…</div></div>
+    </section>
+
+    <!-- ============ 成就 ============ -->
+    <section id="view-ach" class="view page-view" hidden>
+      <header class="page-head">
+        <h2 class="page-title">⭐ 成就</h2>
+        <span class="page-seal">勋</span>
+        <button class="btn-close" id="btn-close-ach">✕</button>
+      </header>
+      <div class="ach-total" id="ach-total">成就加成：0%</div>
+      <div class="ach-list" id="ach-list"></div>
+    </section>
+
+    <!-- ============ 高光时刻 ============ -->
+    <section id="view-highlight" class="view page-view" hidden>
+      <header class="page-head">
+        <h2 class="page-title">✨ 高光时刻</h2>
+        <span class="page-seal">影</span>
+        <button class="btn-close" id="btn-close-highlight">✕</button>
+      </header>
+      <div class="tabs" id="hl-tabs"></div>
+      <div class="hl-note">按总战力保留最高 5 局 · 超生命体局全部保留 · 点击任意条目回看 / 导出</div>
+      <div class="hl-list" id="hl-list"></div>
+    </section>
+
+    <!-- ============ 设置 ============ -->
+    <section id="view-settings" class="view page-view" hidden>
+      <header class="page-head">
+        <h2 class="page-title">⚙ 设置</h2>
+        <span class="page-seal">设</span>
+        <button class="btn-close" id="btn-close-settings">✕</button>
+      </header>
+      <div class="settings-body">
+        <div class="set-card">
+          <label class="set-row">
+            <span class="set-label">🔊 音效 / 音乐</span>
+            <span class="set-switch">
+              <input type="checkbox" id="home-sound" checked>
+              <span class="track"></span>
+            </span>
+          </label>
+          <div class="set-tip">关闭后同时静音音效与背景音乐</div>
+        </div>
+        <div class="set-card">
+          <label class="set-row">
+            <span class="set-label">🖐 手动模式</span>
+            <span class="set-switch">
+              <input type="checkbox" id="home-manual">
+              <span class="track"></span>
+            </span>
+          </label>
+          <div class="set-tip">开启后不再自动修炼，在游戏页点击日志区手动修炼一年</div>
+        </div>
+        <div class="set-card">
+          <div class="speed-label"><span>⏱ 每年速度</span><b id="speed-val">0.3s</b></div>
+          <input type="range" class="speed-range speed-range-fill" id="speed-range" min="0.1" max="1" step="0.1" value="0.3">
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 说明 ============ -->
+    <section id="view-about" class="view page-view" hidden>
+      <header class="page-head">
+        <h2 class="page-title">📜 说明</h2>
+        <span class="page-seal">书</span>
+        <button class="btn-close" id="btn-close-about">✕</button>
+      </header>
+      <div class="about-body">
+        <div class="about-text">
+          穿越异能废土，开始传奇一生！<br>
+          随机抽取<b>异能与先天资质</b>，并在<b>10个天赐词条中十选二</b>，提供高额的加成！<br>
+          之后，你会开始在异能废土的冒险，不断修行，遭遇各式各样的事件，不断提升实力，增进战力！<br>
+          资质更高，修炼速度越快，但资质也不要气馁，有各式各样的机缘，能够提升<b>资质</b>，甚至不乏特殊事件，让你立地成就超生命体~<br>
+          如果能有幸修炼到99级<b>极限异能</b>，更是可以尝试强行进化，<b>冲击超生命体</b>，战力越高，冲击成功的机会也就越大！<br>
+          而如果能侥幸获得 <b>基因源质</b>，可以尝试<b>炼化源质</b>，只要战力达标，即可无条件成就超生命体，大幅度增加晋升概率！<br>
+          每局结束时，将获得经验，提升<b>玩家等级</b>，玩家等级越高，觉醒强大异能几率越大；<br>
+          同时，还会附赠积分，积累一定的积分，后续触发<b>保底积分</b>，必出EX 天赋+金色词条<br>
+          快来试试看——你，会不会是那个 <b>成就超生命体</b> 的幸运儿？<br>
+          <span class="about-dim">提示：首页右上角可分享给好友；给视频三连并关注作者，可提升高阶异能抽取概率。</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 底部 4 tab ============ -->
+    <nav class="tabbar" id="tabbar">
+      <button class="tab on" id="tab-home" data-v="home"><span class="ti">生</span>求生</button>
+      <button class="tab" id="btn-rank" data-v="rank"><span class="ti">榜</span>榜单</button>
+      <button class="tab" id="btn-ach" data-v="ach"><span class="ti">勋</span>成就</button>
+      <button class="tab" id="btn-highlight" data-v="highlight"><span class="ti">影</span>高光</button>
+    </nav>
+
+  </div>
+
+  <!-- ============ 高光履历回看/导出 同一页面（预览 + 明显导出按钮 + 右上 ✕） ============ -->
+  <div id="hl-mask" class="mask" hidden>
+    <div class="mask-box hl-box">
+      <div class="mask-head">
+        <div class="mask-title">📜 这一生 · 高光回看</div>
+        <button class="btn-close" id="btn-hl-close">✕</button>
+      </div>
+      <div class="review-log" id="hl-review-log"></div>
+      <button class="btn btn-big" id="btn-hl-copy">📋 复制履历到剪贴板</button>
+      <button class="btn btn-big" id="btn-hl-img">🖼 存为图片</button>
+    </div>
+  </div>
+  <div id="hl-toast" hidden></div>
+
+  <!-- ============ 保底说明弹窗 ============ -->
+  <div id="guard-mask" class="mask" hidden>
+    <div class="mask-box">
+      <div class="mask-title">🎲 保底 · EX 天赋</div>
+      <div class="mask-info">每局<b>正常结算</b>（寿终/成就超生命体）获得保底积分（提前结算不算），低天赋保底 + 等级保底<b>可叠加</b>：</div>
+      <div class="guard-rows">
+        <div class="guard-row">异能天赋：F 档+5 / E 档+4 / D 档+3 / C 档+2 / B 档及以上+1</div>
+        <div class="guard-row">等级：81级+3 / 91级+5 / 95级+8 / 99级+10 / 成就超生命体+30</div>
+      </div>
+      <div class="mask-info">当前进度：<b class="gold" id="guard-mask-pts">0</b>/100</div>
+      <div class="mask-info">积分满 100 后，下一次开始游戏必定觉醒<b>EX 天赋</b>，且<b>开局候选必带金色词条</b>；随后积分清零重新累计。</div>
+      <button class="btn btn-primary" id="btn-guard-close">关闭</button>
+    </div>
+  </div>
+
+  <!-- ============ 履历海报全屏展示（长按/双击保存） ============ -->
+  <div id="hl-img-mask" class="mask" hidden>
+    <div class="hl-img-box">
+      <div class="hl-img-head">
+        <div class="hl-img-tip">👇 点击下方「下载图片」按钮下载 · 部分 App 版本无法下载，请自行截图</div>
+        <button class="btn-close" id="btn-hl-img-close">✕</button>
+      </div>
+      <div class="hl-img-scroll" id="hl-img-scroll"><img id="hl-img" alt="人生履历海报"></div>
+      <button class="btn btn-big" id="btn-hl-img-dl">⬇ 下载图片</button>
+    </div>
+  </div>
+
+  <!-- ============ 高阶异能增益弹窗 ============ -->
+  <div id="follow-mask" class="mask" hidden>
+    <div class="mask-box follow-box">
+      <div class="mask-title">👍 高阶异能增益</div>
+      <div class="mask-info">给两条视频点赞+收藏+投币，再关注作者，可提升高阶异能抽取概率（最高 +3.5%）：</div>
+      <div class="follow-rows">
+        <div class="follow-grp">视频① · 三连合计 +1.0%</div>
+        <button class="btn btn-big follow-action" data-act="a_like">点赞视频①（+0.2%）<span class="fb-state" id="fb-a_like">未完成</span></button>
+        <button class="btn btn-big follow-action" data-act="a_favorite">收藏视频①（+0.3%）<span class="fb-state" id="fb-a_favorite">未完成</span></button>
+        <button class="btn btn-big follow-action" data-act="a_coin">投币视频①（+0.5%）<span class="fb-state" id="fb-a_coin">未完成</span></button>
+        <div class="follow-grp">视频② · 三连合计 +1.0%</div>
+        <button class="btn btn-big follow-action" data-act="b_like">点赞视频②（+0.2%）<span class="fb-state" id="fb-b_like">未完成</span></button>
+        <button class="btn btn-big follow-action" data-act="b_favorite">收藏视频②（+0.3%）<span class="fb-state" id="fb-b_favorite">未完成</span></button>
+        <button class="btn btn-big follow-action" data-act="b_coin">投币视频②（+0.5%）<span class="fb-state" id="fb-b_coin">未完成</span></button>
+        <button class="btn btn-big follow-action" data-act="follow">关注UP（+1.5%）<span class="fb-state" id="fb-follow">未完成</span></button>
+      </div>
+      <div class="mask-info">两条视频三连全做最高 +2%，加关注 +1.5%，合计最多 +3.5%</div>
+      <div class="mask-info fb-total" id="fb-total">当前增益：0 / 3.5%</div>
+      <button class="btn btn-primary" id="btn-follow-close">关闭</button>
+    </div>
+  </div>
+
+  <!-- ============ 分享弹窗 ============ -->
+  <div id="share-mask" class="mask" hidden>
+    <div class="mask-box share-box">
+      <div class="mask-title">📤 分享末日词条模拟器</div>
+      <div class="share-tip">词条十选二，这次成就超生命体的会是你吗？</div>
+      <div class="share-link" id="share-link">https://www.bilibili.com/toy/mori/index.html</div>
+      <button class="btn btn-primary" id="btn-share-copy">📋 复制链接</button>
+      <button class="btn" id="btn-share-close">关闭</button>
+    </div>
+  </div>
+
+  <!-- ============ 回顾人生弹窗 ============ -->
+  <div id="review-mask" class="mask" hidden>
+    <div class="mask-box review-box">
+      <div class="mask-title">📜 这一生</div>
+      <div class="review-log" id="review-log"></div>
+      <button class="btn btn-primary" id="btn-review-close">关闭</button>
+    </div>
+  </div>
+
+  <!-- ============ 词条选择弹层（开局 10 选 2） ============ -->
+  <div id="trait-mask" class="mask" hidden>
+    <div class="mask-box trait-box">
+      <div class="mask-title trait-mask-title" id="trait-mask-title">🌈 天赐词条</div>
+      <div class="mask-info" id="trait-tip">异能未醒，先择词条 —— 从中选择 2 个，决定出身与求生之路</div>
+      <div class="trait-list" id="trait-list"></div>
+      <button class="btn btn-primary btn-big" id="trait-confirm" disabled>请先选择 2 个词条</button>
+    </div>
+  </div>
+
+  <!-- ============ 暂停遮罩 ============ -->
+  <div id="pause-mask" class="mask" hidden>
+    <div class="mask-box">
+      <div class="mask-title">游戏暂停</div>
+      <div class="mask-info" id="pause-info"></div>
+      <button class="btn btn-primary" id="btn-pause-resume">继续游戏</button>
+      <button class="btn" id="btn-pause-settings">⚙ 设置</button>
+      <button class="btn" id="btn-pause-settle">提前结算</button>
+      <button class="btn btn-danger" id="btn-pause-exit">退出游戏</button>
+    </div>
+  </div>
+
+  <audio id="bgm" src="bgm.mp3" loop preload="auto"></audio>
+
+  <script src="data.js?v=20261219a"></script>
+  <script src="wuhun.js?v=20261219a"></script>
+  <script src="events.js?v=20261219a"></script>
+  <script src="traits.js?v=20261219a"></script>
+  <script src="sim.js?v=20261219a"></script>
+  <script src="game.js?v=20261219a"></script>
+</body>
+</html>
