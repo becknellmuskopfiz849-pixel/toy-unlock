@@ -1,0 +1,1609 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/paw-auction/71629006727168-v169745/"><script>window.__TOY_META__={"toy_id":71629006727168,"author_mid":0,"room":false};window.__TOY_SLUG__="paw-auction";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=71629006727168;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/paw-auction/71629006727168-v169745/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>PAW AUCTION</title>
+  <style>
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --burgundy: #7e223d;
+      --burgundy-dark: #5c162b;
+      --royal-ink: #1e3aa8;
+      --seal-red: #9f2020;
+      --ivory: #faf8f3;
+      --cream-paper: #f7f4ec;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #2b2c32 0%, #16171b 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      color: #1c1b1d;
+    }
+
+    /* Centered 9:16 portrait stage on desktop, full viewport on mobile portrait */
+    #app-root {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #stage {
+      position: relative;
+      width: min(100vw, calc(100vh * 0.78));
+      height: min(100vh, calc(100vw / 0.54));
+      max-width: 100vw;
+      max-height: 100vh;
+      aspect-ratio: 540 / 700;
+      background: #d8d5cf;
+      overflow: hidden;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+      touch-action: none;
+    }
+
+    @media (max-aspect-ratio: 3/4) {
+      #stage {
+        width: 100vw;
+        height: 100vh;
+        aspect-ratio: auto;
+        box-shadow: none;
+      }
+    }
+
+    #gl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Top utility pills (safeTop-aware so mobile/TapTap/WeChat capsule never collides) */
+    #top-controls {
+      position: absolute;
+      top: calc(10px + var(--safe-top));
+      right: 10px;
+      z-index: 40;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .util-btn {
+      height: 28px;
+      min-width: 28px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      background: rgba(24, 24, 28, 0.42);
+      backdrop-filter: blur(6px);
+      color: #f6f6f4;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .util-btn:active { transform: scale(0.92); }
+    .util-btn:hover { background: rgba(24, 24, 28, 0.65); }
+
+    /* ---------- ACT 1: INTRO SPEECH BUBBLE ---------- */
+    #intro-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+    }
+    #intro-layer.hidden { opacity: 0; pointer-events: none; }
+
+    #intro-bubble {
+      position: absolute;
+      left: 53%;
+      top: 31%;
+      transform: translate(-10%, -50%);
+      background: #ffffff;
+      color: #19181b;
+      padding: 10px 16px 12px;
+      border-radius: 16px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18), 0 2px 4px rgba(0, 0, 0, 0.08);
+      font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+      font-size: 17px;
+      line-height: 1.18;
+      font-weight: 600;
+      white-space: nowrap;
+      animation: bubblePop 0.55s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+    }
+    #intro-bubble em {
+      font-style: italic;
+      font-weight: 800;
+      font-size: 21px;
+      display: inline-block;
+    }
+    #intro-bubble::after {
+      content: "";
+      position: absolute;
+      left: -8px;
+      bottom: 12px;
+      width: 16px;
+      height: 16px;
+      background: #ffffff;
+      border-bottom-left-radius: 12px;
+      transform: rotate(35deg) skewX(-20deg);
+      box-shadow: -3px 4px 8px rgba(0, 0, 0, 0.06);
+    }
+
+    #play-hint { pointer-events: none; z-index: 21; }
+    #intro-hint, #play-hint {
+      position: absolute;
+      left: 50%;
+      bottom: calc(26px + var(--safe-bottom));
+      transform: translateX(-50%);
+      background: rgba(20, 20, 24, 0.66);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+      backdrop-filter: blur(6px);
+      animation: pulseSoft 1.8s ease-in-out infinite;
+    }
+
+    @keyframes bubblePop {
+      0% { opacity: 0; transform: translate(-10%, -35%) scale(0.7); }
+      100% { opacity: 1; transform: translate(-10%, -50%) scale(1); }
+    }
+    @keyframes pulseSoft {
+      0%, 100% { opacity: 0.85; transform: translateX(-50%) scale(1); }
+      50% { opacity: 1; transform: translateX(-50%) scale(1.03); }
+    }
+
+    /* ---------- ACT 2: CLOSE CALL MICRO TOAST ---------- */
+    #close-call-toast {
+      position: absolute;
+      left: 50%;
+      top: 19%;
+      transform: translate(-50%, -10px) scale(0.88);
+      z-index: 25;
+      background: rgba(255, 250, 236, 0.94);
+      border: 1.5px solid #d7b254;
+      color: #7c1f35;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    #close-call-toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+
+    /* ---------- ACT 3: HANGING SOLD! SPLIT-FLAP OVERLAY ---------- */
+    #sold-banner {
+      position: absolute;
+      left: 50%;
+      top: 7.5%;
+      transform: translateX(-50%) scale(0.86);
+      z-index: 28;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease, transform 0.38s cubic-bezier(0.2, 1.35, 0.35, 1);
+    }
+    #sold-banner.show {
+      opacity: 1;
+      transform: translateX(-50%) scale(1);
+    }
+
+    .sold-rod {
+      width: 112%;
+      height: 3px;
+      background: linear-gradient(90deg, #b8923a, #f2d57c, #b8923a);
+      border-radius: 2px;
+      position: relative;
+      margin-bottom: 6px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    }
+    .sold-rod::before, .sold-rod::after {
+      content: "";
+      position: absolute;
+      top: -60px;
+      width: 1.5px;
+      height: 62px;
+      background: linear-gradient(180deg, rgba(220, 185, 92, 0.25), #d8b252);
+    }
+    .sold-rod::before { left: 12%; }
+    .sold-rod::after { right: 12%; }
+
+    .sold-tiles {
+      display: flex;
+      gap: 4px;
+      padding: 5px 6px;
+      background: #17171a;
+      border-radius: 5px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+    }
+    .sold-tile {
+      position: relative;
+      width: 36px;
+      height: 50px;
+      background: linear-gradient(180deg, #323338 0%, #242529 49%, #1e1f23 51%, #27282d 100%);
+      border: 1.5px solid #c9a753;
+      border-radius: 3px;
+      color: #fbfbf8;
+      font-family: "Arial Narrow", "Trebuchet MS", "Microsoft YaHei", sans-serif;
+      font-size: 30px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    }
+    .sold-tile::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 2px;
+      background: rgba(8, 8, 10, 0.85);
+    }
+
+    .sold-bulbs {
+      display: flex;
+      gap: 6px;
+      margin-top: 5px;
+    }
+    .sold-bulb {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #ff7684 0%, #ee182a 55%, #8f0812 100%);
+      box-shadow: 0 0 10px rgba(255, 32, 52, 0.85), inset 0 -2px 3px rgba(0, 0, 0, 0.35);
+    }
+
+    /* ---------- ACT 4: GALLERY WALL PLACARD + SIGN HERE ---------- */
+    #gallery-ui {
+      position: absolute;
+      inset: 0;
+      z-index: 30;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+    }
+    #gallery-ui.show {
+      opacity: 1;
+    }
+
+    /* Right-side Museum Placard Column — sleek & compact so it NEVER covers the framed painting! */
+    #placard-column {
+      position: absolute;
+      right: 2.2%;
+      top: 25.5%;
+      width: 41.8%;
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .placard-top-row {
+      display: flex;
+      align-items: stretch;
+      gap: 3px;
+    }
+
+    .mini-card {
+      flex: 1;
+      min-width: 0;
+      background: #fbfaf7;
+      border-radius: 3px;
+      padding: 4px 5px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+      position: relative;
+      cursor: pointer;
+    }
+    .mini-card-title {
+      font-size: 9px;
+      font-weight: 800;
+      color: #1f1e22;
+      line-height: 1.1;
+    }
+    .mini-card-sub {
+      font-size: 7.5px;
+      color: #6b6c72;
+      margin-top: 2px;
+      display: flex;
+      align-items: baseline;
+      gap: 2px;
+      white-space: nowrap;
+    }
+    #ui-top-today:empty { display: none; }
+    .mini-card-sub strong {
+      font-family: Georgia, serif;
+      font-style: italic;
+      color: var(--royal-ink);
+      font-size: 8.5px;
+    }
+    .new-pill {
+      position: absolute;
+      top: -6px;
+      right: -2px;
+      background: #d91c34;
+      color: #fff;
+      font-size: 7px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 3px;
+      transform: rotate(5deg);
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+    }
+    .palette-dots {
+      display: flex;
+      gap: 2px;
+      margin-top: 4px;
+    }
+    .palette-dot {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      box-shadow: inset 0 -1px 2px rgba(0, 0, 0, 0.22);
+    }
+
+    .brass-circle-btn {
+      width: 21px;
+      height: 21px;
+      align-self: center;
+      border-radius: 50%;
+      border: 1px solid #967730;
+      background: radial-gradient(circle at 32% 28%, #f8e49c 0%, #cfa545 55%, #8a6922 100%);
+      box-shadow: 0 3px 6px rgba(0, 0, 0, 0.24), inset 0 1px 2px rgba(255, 255, 255, 0.6);
+      color: #2d2007;
+      font-size: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    /* Main Ivory Exhibition Placard */
+    .placard-card {
+      position: relative;
+      background: linear-gradient(180deg, #fcfbf8 0%, #f6f3ea 100%);
+      border-radius: 3px;
+      padding: 10px 10px 0;
+      box-shadow:
+        0 10px 28px rgba(0, 0, 0, 0.17),
+        0 2px 5px rgba(0, 0, 0, 0.10),
+        inset 0 0 0 1px rgba(170, 158, 130, 0.28);
+      overflow: hidden;
+    }
+
+    /* Subtle holographic iridescent sheen strip along bottom edge (like f_10!) */
+    .placard-card::after {
+      content: "";
+      display: block;
+      height: 4px;
+      margin: 0 -10px;
+      background: linear-gradient(90deg, #f3a6d5, #a3e4ff, #ffe99c, #c6b6ff, #f3a6d5);
+      opacity: 0.78;
+    }
+
+    .paw-watermark {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 34px;
+      height: 34px;
+      opacity: 0.58;
+      pointer-events: none;
+    }
+
+    .placard-title {
+      font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+      font-size: 14px;
+      font-weight: 800;
+      line-height: 1.18;
+      color: #161518;
+      padding-right: 26px;
+      margin: 0 0 4px;
+    }
+    .placard-title span.year {
+      font-weight: 400;
+      font-size: 11px;
+      color: #555359;
+    }
+
+    .placard-medium {
+      font-size: 8.5px;
+      line-height: 1.32;
+      color: #5c5b60;
+      margin: 0 0 6px;
+      padding-right: 22px;
+    }
+
+    .placard-price-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+
+    .placard-price {
+      font-family: Georgia, "Times New Roman", serif;
+      font-style: italic;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--royal-ink);
+      letter-spacing: -0.02em;
+      line-height: 1;
+    }
+
+    /* Crimson Circular Wax/Ink Auction Seal */
+    .wax-seal {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 38% 35%, #b82929 0%, #8f1a1a 72%, #6d1010 100%);
+      border: 2px dashed rgba(255, 232, 214, 0.45);
+      box-shadow: 0 2px 6px rgba(125, 16, 16, 0.32), inset 0 0 6px rgba(0, 0, 0, 0.25);
+      color: #fff6e8;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transform: rotate(-7deg);
+      text-align: center;
+    }
+    .wax-seal .seal-top { font-size: 5.5px; font-weight: 800; letter-spacing: 0.08em; opacity: 0.9; }
+    .wax-seal .seal-num { font-family: Georgia, serif; font-size: 14px; font-weight: 800; line-height: 1; margin: 1px 0; }
+    .wax-seal .seal-bot { font-size: 5.2px; font-weight: 700; letter-spacing: 0.05em; opacity: 0.88; }
+
+    .placard-divider {
+      height: 1px;
+      background: rgba(90, 82, 68, 0.18);
+      margin: 5px 0;
+    }
+
+    .challenge-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3.5px;
+    }
+    .challenge-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 8.5px;
+      color: #313035;
+      gap: 4px;
+    }
+    .challenge-left {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .ch-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      border: 1px solid #9d9992;
+      background: transparent;
+      flex-shrink: 0;
+    }
+    .ch-dot.done {
+      border-color: #c71a2d;
+      background: #d91c34;
+      box-shadow: 0 0 4px rgba(217, 28, 52, 0.45);
+    }
+    .ch-best {
+      font-size: 7.5px;
+      color: #7d7b78;
+      white-space: nowrap;
+    }
+
+    .placard-status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 8.5px;
+      color: #6a6865;
+      margin: 5px 0 7px;
+    }
+    .status-signed {
+      font-family: Georgia, serif;
+      font-style: italic;
+      color: #a5343f;
+      font-weight: 700;
+    }
+    .status-dots {
+      display: flex;
+      gap: 4px;
+    }
+    .status-dots i {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      border: 1px solid #bbb5aa;
+      display: inline-block;
+    }
+    .status-dots i.on {
+      background: #d91c34;
+      border-color: #c71a2d;
+    }
+
+    /* Ticket-Perforated Bottom Button Strip */
+    .placard-actions {
+      display: flex;
+      margin: 0 -10px;
+      height: 31px;
+      border-top: 1px solid rgba(110, 98, 82, 0.22);
+    }
+    .btn-go-again {
+      flex: 1.55;
+      border: none;
+      background: linear-gradient(180deg, #8b2846 0%, #6d1b34 100%);
+      color: #fffaf7;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+    }
+    .btn-go-again:active { filter: brightness(0.9); }
+
+    .ticket-stub {
+      width: 17px;
+      background: #f0ece2;
+      border-left: 1px dashed rgba(90, 80, 68, 0.45);
+      border-right: 1px dashed rgba(90, 80, 68, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 7px;
+      color: #7c7770;
+      writing-mode: vertical-rl;
+      letter-spacing: 0.04em;
+    }
+
+    .btn-keep-it {
+      flex: 1;
+      border: none;
+      background: linear-gradient(135deg, #fbfaf5 0%, #efe9f8 55%, #e8f5fa 100%);
+      color: #201f24;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .btn-keep-it:active { filter: brightness(0.94); }
+
+    .museum-red-dot-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 12px 0;
+    }
+    .mini-plaque-lines {
+      width: 24px;
+      height: 10px;
+      background: rgba(255, 255, 255, 0.72);
+      border-radius: 1px;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+    }
+    .museum-red-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #ff5460, #cf1622);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+    }
+
+    /* Yellow 'Sign here' Sticky Tag anchored to painting bottom-right corner */
+    #sign-here-tag {
+      position: absolute;
+      z-index: 33;
+      pointer-events: auto;
+      background: #f3d243;
+      color: #1f1b10;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 4px 9px 4px 12px;
+      border-radius: 2px 4px 4px 2px;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+      cursor: pointer;
+      transform: translate(-15%, -50%);
+      white-space: nowrap;
+      border: none;
+    }
+    #sign-here-tag::before {
+      content: "";
+      position: absolute;
+      left: -8px;
+      top: 50%;
+      transform: translateY(-50%);
+      border-top: 9px solid transparent;
+      border-bottom: 9px solid transparent;
+      border-right: 9px solid #f3d243;
+    }
+    #sign-here-tag.hidden { display: none; }
+
+    /* Interactive Transparent Signature Pad right over the mounted painting */
+    #sign-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 36;
+      background: rgba(18, 18, 22, 0.26);
+      display: none;
+      pointer-events: auto;
+    }
+    #sign-overlay.show { display: block; }
+
+    #sign-pad-box {
+      position: absolute;
+      border: 2px dashed #f3d243;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    #sign-toolbar {
+      position: absolute;
+      left: 50%;
+      bottom: calc(20px + var(--safe-bottom));
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(22, 22, 26, 0.88);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      white-space: nowrap;
+    }
+    #sign-toolbar button {
+      border: none;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    #btn-sign-done { background: #f3d243; color: #1b170c; }
+    #btn-sign-clear { background: #44454c; color: #f4f4f2; }
+
+    /* Palette / Studio Info Drawer */
+    #palette-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 45;
+      background: rgba(14, 15, 19, 0.56);
+      backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+    #palette-modal.show { display: flex; }
+    .palette-sheet {
+      width: 92%;
+      max-width: 340px;
+      background: var(--ivory);
+      border-radius: 10px;
+      padding: 16px;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38);
+    }
+    .palette-sheet h3 {
+      margin: 0 0 10px;
+      font-family: Georgia, "Noto Serif SC", serif;
+      font-size: 16px;
+    }
+    .palette-dog-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 12px;
+    }
+    .palette-dog-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 8px;
+      background: #fff;
+      border-radius: 6px;
+      border: 1px solid rgba(0, 0, 0, 0.07);
+    }
+    .palette-swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.22);
+    }
+    .palette-dog-info strong { font-size: 12.5px; display: block; }
+    .palette-dog-info span { font-size: 10.5px; color: #66646b; }
+    .palette-close-btn {
+      width: 100%;
+      padding: 9px;
+      border: none;
+      border-radius: 6px;
+      background: var(--burgundy);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    /* ---------- ACT 5: COLLECTOR PHONE WALLPAPER POSTER MODAL (f_11.png) ---------- */
+    #poster-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      background: rgba(18, 19, 24, 0.62);
+      backdrop-filter: blur(8px);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 14px 12px calc(14px + var(--safe-bottom));
+    }
+    #poster-modal.show { display: flex; }
+
+    #poster-card {
+      width: min(74%, 320px);
+      aspect-ratio: 9 / 15.6;
+      background: radial-gradient(circle at 30% 20%, #fcfaf4 0%, #f4efe3 100%);
+      border-radius: 2px;
+      padding: 14px 16px 14px;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.22);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+
+    .poster-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      margin-bottom: 10px;
+    }
+    .poster-brand-text {
+      font-size: 8.5px;
+      letter-spacing: 0.22em;
+      font-weight: 700;
+      color: #46433e;
+    }
+
+    .poster-art-frame {
+      width: 72%;
+      flex: 1;
+      min-height: 0;
+      background: #ffffff;
+      padding: 3px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 12px;
+    }
+    #poster-art-canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .poster-footer {
+      width: 100%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .poster-meta { flex: 1; min-width: 0; }
+    .poster-title {
+      font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+      font-style: italic;
+      font-size: 14px;
+      font-weight: 800;
+      line-height: 1.15;
+      color: #161518;
+      margin-bottom: 3px;
+    }
+    .poster-title .year { font-style: normal; font-weight: 400; font-size: 11px; color: #5c5953; }
+    .poster-medium {
+      font-size: 8.2px;
+      line-height: 1.3;
+      color: #65625c;
+      margin-bottom: 5px;
+    }
+    .poster-price {
+      font-family: Georgia, serif;
+      font-style: italic;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--royal-ink);
+      line-height: 1;
+    }
+
+    .poster-caption {
+      color: rgba(255, 255, 255, 0.86);
+      font-size: 11px;
+      margin: 12px 0 9px;
+      text-align: center;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+    }
+
+    .poster-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .poster-btn {
+      height: 32px;
+      padding: 0 14px;
+      border: none;
+      border-radius: 3px;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+    }
+    .poster-btn:active { transform: scale(0.95); }
+    .poster-btn-save {
+      background: linear-gradient(180deg, #8b2846 0%, #681830 100%);
+      color: #fff;
+    }
+    .poster-btn-share {
+      background: #faf7ee;
+      color: #201f24;
+      border-left: 2px dotted rgba(90, 80, 70, 0.45);
+      border-right: 2px dotted rgba(90, 80, 70, 0.45);
+    }
+    .poster-btn-back {
+      background: #3d3b38;
+      color: #f3f1ed;
+    }
+
+    /* Toast Feedback Pill */
+    #app-toast {
+      position: absolute;
+      left: 50%;
+      bottom: calc(18px + var(--safe-bottom));
+      transform: translate(-50%, 16px);
+      z-index: 70;
+      background: rgba(20, 20, 24, 0.9);
+      color: #fff;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      white-space: nowrap;
+    }
+    #app-toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  </style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app-root">
+    <div id="stage">
+      <canvas id="gl-canvas"></canvas>
+
+      <!-- Top-Right Safe Utility Controls -->
+      <div id="top-controls">
+        <button id="btn-lang" class="util-btn" title="Switch Language">EN</button>
+        <button id="btn-mute" class="util-btn" title="Mute / Unmute">🔊</button>
+      </div>
+
+      <!-- Act 1: Intro Speech Bubble -->
+      <div id="intro-layer">
+        <div id="intro-bubble"></div>
+        <div id="intro-hint"></div>
+      </div>
+
+      <!-- Act 2: Close-Call Micro Feedback -->
+      <div id="play-hint" hidden></div>
+      <div id="close-call-toast"></div>
+
+      <!-- Act 3: Hanging Mechanical SOLD! Banner + 3 Red Bulbs -->
+      <div id="sold-banner">
+        <div class="sold-rod"></div>
+        <div class="sold-tiles" id="sold-tiles"></div>
+        <div class="sold-bulbs">
+          <span class="sold-bulb"></span>
+          <span class="sold-bulb"></span>
+          <span class="sold-bulb"></span>
+        </div>
+      </div>
+
+      <!-- Act 4: Gallery Exhibition Wall Museum Placard & Sign Tag -->
+      <div id="gallery-ui">
+        <button id="sign-here-tag"></button>
+
+        <div id="placard-column">
+          <div class="placard-top-row">
+            <div class="mini-card" id="card-results">
+              <div class="mini-card-title" id="ui-results-title"></div>
+              <div class="mini-card-sub">
+                <span id="ui-top-today"></span>
+                <strong id="ui-top-price">$1.6M</strong>
+              </div>
+            </div>
+            <div class="mini-card" id="card-palette">
+              <span class="new-pill" id="ui-new-badge"></span>
+              <div class="mini-card-title" id="ui-palette-title"></div>
+              <div class="palette-dots">
+                <span class="palette-dot" style="background:#f5dc1d"></span>
+                <span class="palette-dot" style="background:#f27bb2"></span>
+                <span class="palette-dot" style="background:#ee441e"></span>
+                <span class="palette-dot" style="background:#1542cc"></span>
+                <span class="palette-dot" style="background:#13c4dc"></span>
+                <span class="palette-dot" style="background:linear-gradient(135deg,#e2e7f4,#f5b9e0,#9ee9ff)"></span>
+              </div>
+            </div>
+            <button class="brass-circle-btn" id="btn-brass-palette" title="Artists">🐾</button>
+            <button class="brass-circle-btn" id="btn-brass-mute" title="Audio">🔊</button>
+          </div>
+
+          <div class="placard-card">
+            <!-- Pastel Pink Clay Paw Print SVG -->
+            <svg class="paw-watermark" viewBox="0 0 64 64" fill="#ef8ab7">
+              <ellipse cx="32" cy="42" rx="14" ry="11" />
+              <circle cx="15" cy="27" r="6" />
+              <circle cx="26" cy="18" r="6.5" />
+              <circle cx="39" cy="18" r="6.5" />
+              <circle cx="50" cy="27" r="6" />
+            </svg>
+
+            <h2 class="placard-title">
+              <span id="ui-art-title"></span><span class="year">, 2026</span>
+            </h2>
+            <p class="placard-medium" id="ui-art-medium"></p>
+
+            <div class="placard-price-row">
+              <div class="placard-price" id="ui-final-price">$1,650,000</div>
+              <div class="wax-seal">
+                <span class="seal-top" id="ui-seal-top"></span>
+                <span class="seal-num" id="ui-seal-secs">19.6</span>
+                <span class="seal-bot" id="ui-seal-bot"></span>
+              </div>
+            </div>
+
+            <div class="placard-divider"></div>
+
+            <ul class="challenge-list">
+              <li class="challenge-item">
+                <span class="challenge-left">
+                  <span class="ch-dot" id="ch-dot-clean"></span>
+                  <span id="ui-ch-clean"></span>
+                </span>
+              </li>
+              <li class="challenge-item">
+                <span class="challenge-left">
+                  <span class="ch-dot" id="ch-dot-close"></span>
+                  <span id="ui-ch-close"></span>
+                </span>
+                <span class="ch-best" id="ui-ch-close-best"></span>
+              </li>
+              <li class="challenge-item">
+                <span class="challenge-left">
+                  <span class="ch-dot" id="ch-dot-sign"></span>
+                  <span id="ui-ch-sign"></span>
+                </span>
+              </li>
+            </ul>
+
+            <div class="placard-divider"></div>
+
+            <div class="placard-status-row">
+              <span class="status-signed" id="ui-signed-status"></span>
+              <span class="status-dots" id="ui-status-dots">
+                <i></i><i></i><i></i><i></i><i></i><i></i>
+              </span>
+              <span id="ui-solo-show"></span>
+            </div>
+
+            <div class="placard-actions">
+              <button class="btn-go-again" id="btn-go-again"></button>
+              <div class="ticket-stub" id="ui-lot-stub">No. 1</div>
+              <button class="btn-keep-it" id="btn-keep-it"></button>
+            </div>
+          </div>
+
+          <div class="museum-red-dot-row">
+            <div class="mini-plaque-lines"></div>
+            <div class="museum-red-dot"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Corner Signature Overlay -->
+      <div id="sign-overlay">
+        <div id="sign-pad-box"></div>
+        <div id="sign-toolbar">
+          <span id="ui-sign-hint"></span>
+          <button id="btn-sign-clear"></button>
+          <button id="btn-sign-done"></button>
+        </div>
+      </div>
+
+      <!-- Palette / Artists Showcase Modal -->
+      <div id="palette-modal">
+        <div class="palette-sheet">
+          <h3 id="ui-palette-header"></h3>
+          <div class="palette-dog-list" id="palette-dog-list"></div>
+          <button class="palette-close-btn" id="btn-palette-close"></button>
+        </div>
+      </div>
+
+      <!-- Act 5: Keep It Collector Phone Wallpaper Poster Modal -->
+      <div id="poster-modal">
+        <div id="poster-card">
+          <div class="poster-brand">
+            <svg width="34" height="16" viewBox="0 0 68 32" fill="#cfa648">
+              <path d="M12 15 C12 9 20 8 22 13 L48 13 C53 13 56 10 60 6 L63 8 C59 13 57 16 55 18 L55 27 L50 27 L50 21 L24 21 L24 27 L19 27 L19 20 C14 19 8 18 5 16 C4 14 7 12 12 13 Z" />
+            </svg>
+            <div class="poster-brand-text" id="poster-brand-text"></div>
+          </div>
+
+          <div class="poster-art-frame">
+            <canvas id="poster-art-canvas"></canvas>
+          </div>
+
+          <div class="poster-footer">
+            <div class="poster-meta">
+              <div class="poster-title">
+                <span id="poster-title"></span><span class="year">, 2026</span>
+              </div>
+              <div class="poster-medium" id="poster-medium"></div>
+              <div class="poster-price" id="poster-price">$1,650,000</div>
+            </div>
+            <div class="wax-seal">
+              <span class="seal-top" id="poster-seal-top"></span>
+              <span class="seal-num" id="poster-seal-secs">19.6</span>
+              <span class="seal-bot" id="poster-seal-bot"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="poster-caption" id="poster-caption"></div>
+        <div class="poster-actions">
+          <button class="poster-btn poster-btn-save" id="btn-poster-save"></button>
+          <button class="poster-btn poster-btn-share" id="btn-poster-share"></button>
+          <button class="poster-btn poster-btn-back" id="btn-poster-back"></button>
+        </div>
+      </div>
+
+      <div id="app-toast"></div>
+    </div>
+  </div>
+
+  <script defer src="paw.js"></script>
+</body>
+</html>
