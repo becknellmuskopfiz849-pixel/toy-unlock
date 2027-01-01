@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/HC/58567168106496-v154108/"><script>window.__TOY_META__={"toy_id":58567168106496,"author_mid":0,"room":false};window.__TOY_SLUG__="HC";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=58567168106496;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/HC/58567168106496-v154108/index.html");}</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>植物大战僵尸 · 创意版 12.13.C · 无尽轮回 / 创意工坊</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:,">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="app">
+  <canvas id="scene"></canvas>
+  <canvas id="trans"></canvas>
+  <canvas id="fx"></canvas>
+  <!-- MOD 自定义渲染层：可塞入任意 canvas / WebGL / 3D 游戏 -->
+  <div id="pvzLayers"></div>
+
+  <div id="seedSlot">
+    <img id="seedBase" alt=""><img id="seedPlant" alt=""><img id="seedSel" alt="">
+    <div id="seedMask"></div>
+  </div>
+  <div id="dragGhost"><img id="dragGhostImg" alt=""></div>
+
+  <!-- 左下角：豌豆总升级次数（1.0.39 起可点击，弹出 PVZ1 风格升阶提示） -->
+  <div id="upCountBox" title="点击查看各植物升级所需金币、等级与下一级简介"><span class="lab">植物升级</span><span class="num" id="upCountNum">0/4</span></div>
+
+  <!-- 1.0.30 资源突击：金币槽位 + 绿色小闪电升级按钮 -->
+  <div id="coinSlot">
+    <div class="cap">金币</div>
+    <img id="coinIcon" alt="">
+    <div id="coinNum">0</div>
+  </div>
+  <button id="upgradeBtn" type="button" title="升级豌豆射手至 2 阶">
+    <img id="greenFlash" alt="">
+  </button>
+
+  <!-- 1.0.46：左下角三件套（自下而上）：豌豆升级 0/4 / ♪ 音乐 / ⇄ 切换场景。
+       ▦ 格显按钮已去掉，顶部 .topbar 清空移除。 -->
+  <button class="btn" id="infoBtn" type="button">⇄ 切换场景</button>
+  <button class="btn" id="musicBtn" type="button">♪ 音乐</button>
+  <!-- 1.0.50：检测到当前为六行泳池场景时才显示，白天 ↔ 黑夜平滑渐变 -->
+  <button class="btn" id="timeBtn" type="button" title="切换时间（白天 / 黑夜）">☾ 切到黑夜</button>
+  <!-- 1.0.60：时空秒表 · 点击播放快速滑动过渡后切换游戏倍速（0.5 秒冷却） -->
+  <button id="speedBtn" type="button" title="切换游戏倍速">
+    <span class="sw-crown"></span>
+    <span class="sw-face">
+      <span class="sw-ticks"></span>
+      <span class="sw-sweep"></span>
+      <span class="sw-glass"></span>
+      <span class="sw-hand"></span>
+      <span class="sw-pin"></span>
+    </span>
+    <span class="sw-label"><span id="speedNum">1.0×</span></span>
+    <span class="sw-cool"></span>
+  </button>
+  <!-- 1.0.66：左侧第 ⑥ 档公告按钮（与下方秒表等同一列） -->
+  <button class="btn notice-btn" id="noticeBtn" type="button" title="查看更新公告">✦ 公告</button>
+  <div id="speedWarp" aria-hidden="true"><span class="warp-grid"></span><span class="warp-band"></span><span class="warp-line"></span><span class="warp-flare"></span></div>
+  <div id="toast"></div>
+
+  <!-- 顶部中央空白区：暂停按钮（避开左上/右上弹窗，GUI 已整体缩小下移） -->
+  <button id="pauseBtn" type="button" title="暂停游戏" aria-label="暂停游戏"><span class="pause-bars"><i></i><i></i></span></button>
+
+  <div id="info">
+    <h3>场景 / 玩法参数</h3>
+    <dl id="infoList"></dl>
+    <button class="btn close" id="infoClose" type="button">关闭</button>
+  </div>
+
+  <div id="entry">
+    <!-- 1.0.56：封面标题用用户提供的透明版「创意版」Logo，不做任何抠图 -->
+  <img id="entryLogo" alt="植物大战僵尸 · 创意版" draggable="false">
+    <div class="pvzs_prow"><span></span><span></span><span></span></div>
+    <button id="start" type="button" disabled>点击开始</button>
+    <div id="loadnote">载入中…</div>
+    <!-- 1.0.66：启动页右上角的公告入口（绝对定位，不参与封面 flex 流，
+         不会把 Logo / 点击开始 / 载入提示挤出屏幕） -->
+    <button id="entryNoticeBtn" type="button">✦ 公告</button>
+    <!-- 未装载完整整合包时，主界面左侧的常驻警告按钮（点开同一提示弹窗） -->
+    <button id="entryWarnBtn" type="button" title="查看完整内容提示">⚠ 内容提示</button>
+    <!-- 1.0.69：启动页右下角两个创意工坊入口 -->
+    <div id="entryTools">
+      <button id="entryModsBtn" type="button"><span>◈</span> 模组管理</button>
+      <button id="entryLevelsBtn" type="button"><span>▤</span> 创意关卡</button>
+    </div>
+  </div>
+
+  <!-- 1.0.69 创意工坊：模组管理 / 创意关卡 共用一个精美弹窗 -->
+  <div id="managerModal" class="mgr-modal" role="dialog" aria-modal="true">
+    <div class="mgr-veil"></div>
+    <div class="mgr-card">
+      <span class="mgr-glow"></span>
+      <span class="mgr-corner tl"></span><span class="mgr-corner tr"></span>
+      <span class="mgr-corner bl"></span><span class="mgr-corner br"></span>
+      <div class="mgr-head">
+        <p class="mgr-eyebrow">C R E A T I V E   W O R K S H O P</p>
+        <h3 id="mgrTitle">模 组 管 理</h3>
+        <div class="mgr-rule"><i></i><span>✦</span><i></i></div>
+      </div>
+      <button id="mgrBundleBtn" class="mgr-bundle" type="button" title="导入 .zip 整合包：自动检索全部子目录里的 .pvzcmod / .pvzclevel 并覆盖导入">⇪ 导入整合包</button>
+      <button id="mgrImportBtn" class="mgr-import" type="button">＋ 导入模组</button>
+      <button id="mgrDeleteBtn" class="mgr-del-mode" type="button">✕ 删除</button>
+      <div id="mgrList" class="mgr-list"></div>
+      <p id="mgrHint" class="mgr-hint"></p>
+      <button id="mgrClose" class="mgr-close" type="button">关 闭</button>
+    </div>
+  </div>
+</div>
+
+  <div id="upgradeModal">
+    <div class="card">
+      <h3>豌豆射手 · 二阶升级</h3>
+      <p class="q">是否花费 2000 金币升级豌豆射手至2阶</p>
+      <div class="fx">
+        <div>增加10%的伤害</div>
+        <div>增加50点血量</div>
+        <div>有15%的概率发射一颗强化子弹，造成中额AOE伤害</div>
+      </div>
+      <div class="row">
+        <button id="upCancel" type="button">取消</button>
+        <button id="upOk" type="button">确认升级</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 植物升级：四种植物各自的等级、所需金币与下一级简介详情 -->
+  <div id="peaInfoModal">
+    <div class="pvz1-card">
+      <div class="pvz1-wood"><h3>植物升级</h3></div>
+      <p class="pvz1-sub">点击植物或等级，查看升级金币与下一级简介</p>
+      <div class="pvz1-list" id="peaInfoList"></div>
+      <div class="pvz1-detail" id="peaInfoDetail"></div>
+      <p class="pvz1-tip" id="peaInfoTip">当前金币 0</p>
+      <button class="btn pvz1-ok" id="peaInfoClose" type="button">知道了</button>
+    </div>
+  </div>
+
+  <!-- 每次进入主界面识别一次：未导入完整整合包时给出获取提示 -->
+  <div id="bundleTipModal" role="dialog" aria-modal="true">
+    <div class="bt-card">
+      <div class="bt-wood"><h3>完整内容提示</h3></div>
+      <p class="bt-text">由于包体大小限制，当前最多只玩得到不到一成的内容，请进群1129114850获取完整创意版全能拓展整合包并导入以获得完整体验。</p>
+      <button class="btn bt-ok" id="bundleTipClose" type="button">知道了</button>
+    </div>
+  </div>
+
+  <!-- 埃及入场动画：仅进入关卡时播放。视频本地预加载，末帧与场景对齐，
+       播完整体淡出露出后面提前显示好的埃及场景；泳池↔埃及切换不走这里。 -->
+  <div id="entryOverlay" aria-hidden="true">
+    <!-- 开场黑幕：只在 0.4s 淡入视频时退场；之后一直是透明的，
+         埃及场景始终显示在视频背后，视频靠自身淡出把场景露出来。 -->
+    <div id="entryCurtain"></div>
+    <video id="entryVideo" playsinline preload="auto" disablepictureinpicture
+           webkit-playsinline x5-playsinline x5-video-player-type="h5"
+           x5-video-player-fullscreen="false" controlsList="nofullscreen nodownload"
+           poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="></video>
+  </div>
+
+  <!-- 1.0.66：幽美公告弹窗（封面与游戏内两个入口共用一个弹窗） -->
+  <div id="noticeModal" role="dialog" aria-modal="true" aria-label="更新公告">
+    <div class="notice-veil"></div>
+    <div class="notice-card">
+      <span class="notice-glow"></span>
+      <span class="notice-corner tl"></span><span class="notice-corner tr"></span>
+      <span class="notice-corner bl"></span><span class="notice-corner br"></span>
+      <div class="notice-head">
+        <p class="notice-eyebrow">A N N O U N C E M E N T</p>
+        <h3>更 新 公 告</h3>
+        <div class="notice-rule"><i></i><span>✦</span><i></i></div>
+      </div>
+      <div class="notice-body" id="noticeBody">
+        <section class="notice-now">
+          <h4><span class="notice-badge new">最新</span>更新公告 12.26.B</h4>
+          <p>修复豌豆升级页面与升阶提示页被沙盒植物卡槽等自定义浮层挡住的问题：两个弹窗层级抬高，打开时自动收起浮层。</p>
+          <p>高坚果整体位置再向左移动 0.3 格，移动植物的落点过渡同步按新偏移校准。</p>
+          <p>豌豆僵尸在陆地行的本体与发射弹道整体下调 0.12 格，水路仍按原有下沉口径。</p>
+          <p>沙盒僵尸卡槽、坚果家族卡槽均支持再次点击取消选中；高坚果移动落点不再瞬移。</p>
+          <p>高坚果整体位置再向左移动 0.2 格；辣姬僵尸去掉多余的底层脑袋，并把下巴拆成独立元件随动画张合。</p>
+          <p>修复沙盒处于植物卡槽时切换场景、再切回僵尸卡槽不重绘图标的问题。</p>
+          <p>修复选中豌豆射手后拖动坚果，坚果种下或未种下都不会取消豌豆选中状态的问题。</p>
+          <p>蛇皮走位关卡的移动概率改为按存活僵尸数递减（1 只 100%、每多一只各降 10%、最低 50%），向下换行增加 0.3 秒平移过渡。</p>
+          <p>修复泳池场景移动植物时陆地行溅水花、以及水面行移到陆地行残留莲叶浮起状态的问题。</p>
+          <p>高坚果整体位置向右移动 0.15 格；辣姬僵尸整体缩小 10%、下移 0.1 格，并修复啃咬时下巴与脸之间露缝的问题。</p>
+          <p>新增豌豆射手五阶升级：每次攻击 30% 概率触发疾速连发，攻击动画播到 80% 时立即接下一次攻击。</p>
+          <p>重做豌豆射手五阶疾速连发：攻击动画 80% 处 30% 概率判定，尾段与重复攻击前段 1.5 倍速，每次重复攻击独立再判定；强化子弹不触发连发；普通子弹伤害 +10、强化子弹伤害 +20。</p>
+          <p>三种坚果新增两级升级：基础缩小 20%，Lv1 只缩小 8%、Lv2 放大 3%，逐级提升血量；原始坚果冷却先 +5 秒再逐级回落；高坚果 Lv2 单次受伤上限改为总血量的三分之一。</p>
+          <p>修复辣姬僵尸下巴上半截被暗色衬底盖出灰黑滤镜的问题，去掉全部覆盖层。</p>
+          <p>正常模式卡槽改为从左上角向右横排，金币等非卡槽数据统一移到屏幕左侧竖列；LV 等级显示改为原生能力，豌豆与各坚果卡槽一致。</p>
+          <p>升级入口改为每个可升级卡槽下方各一个缩小 10% 的绿色闪电按钮，点击弹出豌豆同款升级弹窗；移除等级角标点击弹窗与旧弹窗。</p>
+          <p>重做豌豆射手五阶疾速连发：普通攻击播完后 30% 判定，重播攻击动画到 10% 时直接跳到出膛前 15% 位置开火，全程不加速；强化子弹正常发射并结束本次连发。</p>
+          <p>蛇皮走位向下换行的过渡改为独立渲染偏移，不再被场景迁移与倍速打断，并按真实时间做缓入缓出。</p>
+          <p>坚果三种体型倍率调整为 0.91 / 1.02 / 1.13；放在无效位置时补上拒绝音效；辣姬僵尸下巴与上半脸之间加原图像素搭接，走路与啃咬不再露缝。</p>
+          <p>进入关卡新增埃及场景入场动画：黑屏后 0.4 秒淡入本地预加载的视频、淡入 0.2 秒起播放，视频末帧与埃及场景精确对齐，播完淡出露出场景；泳池切换到埃及仍走原有过渡。</p>
+          <p>金币显示移到屏幕右中偏上，卡槽下方四个升级按钮整体略微右移并留出空间。</p>
+          <p>高坚果改为在动画数据层逐帧归一化中心，取消场上代码偏移，任意等级放大都与其他植物同中心；坚果初始等级显示与豌豆一致从一级开始。</p>
+          <p>鹈鹕炸弹改为每 10 秒读取本行植物、排除位于其右边的后随机锁定一株，鱼只对该株造成伤害。</p>
+          <p>移动植物到泳池水面行补上落水音效；长按拖动坚果时不再让三张坚果卡同时处于选中状态。</p>
+          <p>埃及入场视频末段 2.6 秒内按视频时间缓慢轻微提升饱和度与亮度（saturate 1→1.14、brightness 1→1.05），修正末帧与埃及场景的色调差，淡出衔接更自然。</p>
+          <p>修复进入关卡时入场视频不播放、只显示默认灰色播放按钮并两秒后直接跳场景的问题：视频改为完整内置（base64→Blob，不依赖外部路径），点击开始的用户手势内预授权播放，播放被拦也不再跳过动画；删除多余的 entrance_poster.png 与独立 mp4 文件。</p>
+          <p>埃及入场动画换成高画质版本：保持 2520×1080 / 27fps / AAC 立体声，仅把 HEVC 转为高码率 H.264 以兼容浏览器解码，不降分辨率、帧率与音质；重新测定末帧与场景的对齐参数。</p>
+          <p>入场视频改为播出原声（不静音，音量 1），埃及背景音乐等视频播完才开始播放，不再一进入就响起。</p>
+          <p>重做入场收尾过渡：埃及场景始终显示在视频背后，视频自身缓慢淡出把场景逐步透出来，不再是黑场过渡；同时赶在源片尾部黑帧出现前定格并淡出。</p>
+          <p>埃及入场视频做 2 倍超分锐化增强（锐度 +37%），编码改为低解码复杂度 H.264（9.4Mbps / 单参考帧 / 无 B 帧 / 短 GOP），并加入真实时长保护，录屏同时播放不再停顿跳帧；分辨率、帧率与原声均不限制。</p>
+          <p>修复坚果等卡槽升级按钮只有空框没有闪电图标的问题；四个升级按钮精确锁定在各自卡槽正中间下方，不再越靠右越偏左；卡槽不可见时按钮一并隐藏，不再出现在屏幕左上角。</p>
+          <p>金币槽贴到屏幕最右侧（右距 4px），沙盒模式同样贴右并把右侧按钮列整体上移，三种屏幕比例下所有 UI 互不重合、避开最左上角与最右上角。</p>
+          <p>界面微调：金币槽再往上移一点、公告按钮上移稍多一点、变速按钮与其下方按钮组统一下移一点，三种屏幕比例下沙盒与普通页面均无重合。</p>
+          <p>新增统一放置守卫：无论单行还是精确模式，手动放置僵尸的落点必须落在有格子的场内区域（该格有没有植物都算有效），场外一律放不下并播放种植失败音效；正常模式与沙盒模式共用同一口径，自动出怪不受影响。</p>
+          <p>鹰头僵尸：最左三列改为小传送范围（原为两列），其余列的大传送距离再增加 0.8 格（1.8 → 2.6 格）。</p>
+          <p>豌豆射手五阶去掉全部复杂连发机制：改为发射普通子弹时 30% 概率等待 0.2 秒，再把当前攻击动画重置到第一帧完整重播；强化子弹不触发重播，全程不加速不跳帧。</p>
+          <p>鹰头僵尸修复掉头瞬间本体仍顶着普通僵尸脑袋的问题，原脑袋在掉头那一帧立即消失；传送前若已半血断手，传送后的普通僵尸同样半血断手。</p>
+          <p>左下角「豌豆升级」改为「植物升级」：豌豆射手与三种坚果的等级、每级所需金币一目了然，点击植物或等级可查看升级到该级的简介详情；左下角计数改为全部植物的升级进度。</p>
+          <p>蛇皮走位的换行平移改用独立时钟驱动，变速切到任意非 1 倍速后 0.3 秒缓入缓出平移动画都不再丢失。</p>
+          <p>整合包支持内置说明 txt，只读取第一行作为整合包名字；进入主界面时识别是否已导入完整整合包，未导入则给出获取提示，导入记录与模组关卡长期保存，重启浏览器仍有效。</p>
+          <p>「植物升级」弹窗单独做内容缩放层级，四种植物各自的等级、升级金币与简介详情一屏完整展示，其它弹窗不受影响。</p>
+          <p>高坚果三个等级统一向左偏移 0.1 格，偏移按格宽取绝对值，不随等级放大而变大；移动植物的过渡落点同步跟随。</p>
+          <p>未装载完整整合包时，主界面左侧常驻一个警告按钮，点击可再次打开完整内容提示弹窗；导入整合包后弹窗与按钮一起消失。</p>
+          <p>鹰头僵尸改为只有面对我方单位（我方植物、我方豆腐巨人）时才启用传送，面对敌方单位不再触发。</p>
+          <p>敌方豌豆僵尸的子弹伤害增加 10 点（50 → 60）。</p>
+          <p>主界面公告按钮下移到右上角禁区之外；内置全局 UI 架构引擎，统一接管所有界面控件的屏幕适配：左上与右上各屏宽 1/6 × 屏高 1/7 为禁区，不允许任何 UI 控件进入，各比例下控件互不重合，小屏自动缩小按钮。</p>
+          <p>游戏包内新增 creative 目录与 creative.zip 内置补丁包（1 个模组 + 2 个自定义关卡），每次进入主界面自动检测目录内压缩包并覆盖导入，同样支持说明 txt 第一行作为包名字；往目录里放新压缩包即可追加补丁。</p>
+          <p>主界面公告按钮下移出右上角悬浮按钮遮挡区。</p>
+          <p>新增全局 UI 架构引擎：所有界面控件统一登记、按视口统一缩放与避让，各屏幕比例下互不重合，小屏自动缩小按钮消化布局。</p>
+          <p>屏蔽屏幕左上角与右上角各「屏宽 1/6 × 屏高 1/7」的区域，任何 UI 控件都不得进入，避免被悬浮按钮挡住。</p>
+          <p>游戏包内新增 creative 目录与 creative.zip：每次进入主界面自动检测并覆盖导入包内模组与自定义关卡，同样读取说明 txt 第一行作为名称；内置自动导入与名称凭证只在本次运行期间有效，不写本地存储，重启后重新自动导入，只有手动导入的内容才长期生效。</p>
+          <p>界面缩放重做：取消旧版全局缩小与新引擎缩放的叠加，主界面与游戏内按钮整体放大；豌豆卡槽与三张坚果卡统一尺寸口径，普通模式和沙盒植物模式四张卡都整齐一致；等级改为右上角小角标，不再抢卡槽画面。</p>
+          <p>全局 UI 引擎加入统一位置口径与可见控件变化重排，切换卡槽模式后不会再出现某张卡掉到下方或与其它卡缩放不一致。</p>
+          <p>四张卡槽与各自下方的升级按钮改用统一坐标公式，豌豆与三种坚果的卡槽大小、位置、闪电按钮完全一致，不再受布局中间态影响。</p>
+          <p>修复铲子按钮第一次出现时位置偏上并压住卡槽的问题：与卡槽共用统一坐标口径，引擎重排后立即同步，点击或切换卡槽模式也不再错位。</p>
+          <p>examples 目录不再直接散放模组与关卡，改为只放 examples.zip（内含说明 txt 与示例模组/关卡），与 creative 目录一样每次进入主界面自动检测覆盖导入，且只在本次运行有效、不写入本地存储，重启后重新自动导入。</p>
+          <p>内置补丁包合并为唯一一个 creative.zip：原 examples 目录及其示例包删除，示例关卡并入 creative.zip，仍按说明 txt 第一行读取名称，每次进入主界面自动覆盖导入且只在本次运行有效。</p>
+          <p>内置补丁包后缀可互换：为避免部分网站不允许压缩包里套压缩包，creative.zip 可直接改名为 creative.txt（内容不变），也允许继续保留 .zip；清单写哪个后缀都能识别，只改文件名不改清单同样生效，.zip.txt 也兼容。</p>
+        </section>
+        <section>
+          <h4><span class="notice-badge">历史</span>历史公告 12.26.A</h4>
+          <p>创意工坊新增「导入整合包」：只能导入 .zip（兼容平台改名 .zip.txt），自动检索包内所有子目录的 .pvzcmod / .pvzclevel 并全部覆盖导入一遍。</p>
+          <p>修复暂停 / 管理等核心弹窗被自由沙盒等自定义关卡浮层挡住的问题，核心弹窗层级统一抬高，打开时自动收起自定义浮层。</p>
+          <p>本日首次大修复：鹰头僵尸触发距离提前 0.5 格、隐形后不再原位挨打、闪白正常褪去；辣姬僵尸卡槽补齐预览图与实体；自由沙盒卡槽列表滑动改合成层与增量补图。</p>
+          <p>普通无尽轮回的逐帧排序与临时数组全部线性化；删除多余的「兼容修复」模组，其功能并入坚果家族；皮肤分账与兼容修复各归所属模组，只保留确有联动的模组协作。</p>
+        </section>
+        <section>
+          <h4><span class="notice-badge">历史</span>历史公告 12.13.C</h4>
+          <p>新增创意工坊：启动页右下角「模组管理」「创意关卡」，可导入 / 删除 .pvzcmod 与 .pvzclevel，模组长按放大后拖动改顺序。</p>
+          <p>底层架构升级：单模组拥有原生级修改权限，多模组不互斥内容全部生效，互斥项按顺序覆盖，并支持跨模组联动与关卡协作。</p>
+          <p>新增暂停按钮：0.3 秒模糊、动态弹窗与可爱向日葵，可继续游戏或返回主界面。</p>
+          <p>内置成品示例：「移动植物」模组与「污染泳池」创意关卡，导入即可体验；无尽轮回仍为默认关卡，由「点击开始」进入。</p>
+          <p>GUI 整体缩小下移避开角落弹窗；资源与代码分别整理成两份文档，并附开发文档。</p>
+        </section>
+        <section>
+          <h4><span class="notice-badge">历史</span>历史公告 12.13.b</h4>
+          <p>优化鹈鹕炸弹与弹跳卷纸筒僵尸的路线分配机制，避免特殊单位集中于同一路线。</p>
+          <p>弹跳卷纸筒僵尸及黄金木乃伊「沙丘之主」形态生命值各下调 50 点。</p>
+          <p>鹈鹕炸弹移动速度下调 10%。</p>
+          <p>重构鹈鹕炸弹投弹结算：以投掷单位当前所处网格为基准，精确结算该格及左右相邻网格内的植物，修正伤害范围偏移。</p>
+          <p>修复鹈鹕炸弹于行进途中异常消失的问题。</p>
+        </section>
+        <section>
+          <h4><span class="notice-badge">历史</span>历史公告 12.13.a</h4>
+          <p>新增鹈鹕炸弹，血量500，移速较慢，持续向下投弹。</p>
+        </section>
+        <section>
+          <h4><span class="notice-badge">历史</span>历史公告 12.12</h4>
+          <p>黑夜泳池帧率大幅提高，新增倍数切换器：0.3x/1x/1.5x/2x</p>
+          <p>豌豆僵尸体积略缩，并下调弹道，血量减60点，攻击间隔缩0.15秒。</p>
+          <p>新增弹跳卷纸筒僵尸：500血，可踢飞植物，受火焰4倍伤害；随机出现600血黄金木乃伊「沙丘之主」形态，移速降10%。</p>
+        </section>
+      </div>
+      <button id="noticeClose" type="button">知 道 了</button>
+    </div>
+  </div>
+
+<!-- 通用确认框 -->
+<div id="confirmModal" class="confirm-modal" role="dialog" aria-modal="true">
+  <div class="confirm-veil"></div>
+  <div class="confirm-card">
+    <h4 id="confirmTitle">删除确认</h4>
+    <p id="confirmMsg"></p>
+    <div class="confirm-row">
+      <button id="confirmCancel" type="button">取消</button>
+      <button id="confirmOk" type="button" class="danger">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- 1.0.69 暂停弹窗：0.3s 模糊 + 动态入场 + 生图工具绘制的可爱向日葵 -->
+<div id="pauseOverlay" class="pause-overlay" role="dialog" aria-modal="true" aria-label="游戏已暂停">
+  <div class="pause-veil"></div>
+  <div class="pause-card">
+    <span class="pause-halo"></span>
+    <p class="pause-eyebrow">G A M E   P A U S E D</p>
+    <div class="pause-flower"><img id="pauseSunflower" alt="可爱的向日葵"></div>
+    <h3>游 戏 已 暂 停</h3>
+    <p class="pause-sub">阳光正好，歇一会儿再出发吧</p>
+    <div class="pause-row">
+      <button id="pauseHome" type="button">返回主界面</button>
+      <button id="pauseResume" type="button" class="primary">继续游戏</button>
+    </div>
+  </div>
+</div>
+
+<div id="rotate">
+  <svg viewBox="0 0 64 64" fill="none" stroke="#e9c887" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="20" y="8" width="24" height="42" rx="4"/><line x1="28" y1="13" x2="36" y2="13"/>
+    <circle cx="32" cy="45" r="1.6" fill="#e9c887" stroke="none"/>
+    <path d="M8 52a22 22 0 0 0 22-22" opacity=".65"/><path d="M8 52l0-7M8 52l7 0" opacity=".65"/>
+  </svg>
+  <h2>请翻转设备至横屏</h2>
+  <p>本场景为横屏设计<br>旋转手机后即可继续体验</p>
+</div>
+
+<!-- ============ 游戏本体：assets/ 资源 + js/ 代码（散文件，无重复副本） ============ -->
+<!-- 资源层：一个资源一个同名 js，base64 内嵌，离线可用 -->
+<script src="assets/BGM_B64.js"></script>
+<script src="assets/DROWN_ATLAS_B64.js"></script>
+<script src="assets/ENTRY_LOGO_B64.js"></script>
+<script src="assets/ENTRY_VIDEO_B64.js"></script>
+<script src="assets/FLYER_ANIM.js"></script>
+<script src="assets/FLYER_PARTS.0.js"></script>
+<script src="assets/FLYER_PARTS.1.js"></script>
+<script src="assets/FLYER_PARTS.2.js"></script>
+<script src="assets/FLYER_PARTS.3.js"></script>
+<script src="assets/FLYER_PARTS.4.js"></script>
+<script src="assets/FLYER_PARTS.5.js"></script>
+<script src="assets/FLYER_RES.js"></script>
+<script src="assets/GARG_ATLAS_B64.js"></script>
+<script src="assets/LILY_ATLAS_B64.js"></script>
+<script src="assets/MAP_B64.js"></script>
+<script src="assets/MUMMY_ANIM.js"></script>
+<script src="assets/MUMMY_GOLD_PARTS.0.js"></script>
+<script src="assets/MUMMY_GOLD_PARTS.1.js"></script>
+<script src="assets/MUMMY_GOLD_PARTS.2.js"></script>
+<script src="assets/MUMMY_GOLD_PARTS.3.js"></script>
+<script src="assets/MUMMY_GOLD_PARTS.4.js"></script>
+<script src="assets/MUMMY_PARTS.0.js"></script>
+<script src="assets/MUMMY_PARTS.1.js"></script>
+<script src="assets/MUMMY_PARTS.2.js"></script>
+<script src="assets/MUMMY_PARTS.3.js"></script>
+<script src="assets/MUMMY_PARTS.4.js"></script>
+<script src="assets/MUMMY_RES.js"></script>
+<script src="assets/PAUSE_SUNFLOWER.js"></script>
+<script src="assets/PEA_B64.js"></script>
+<script src="assets/POOL_BGM_B64.js"></script>
+<script src="assets/POOL_DAY_B64.js"></script>
+<script src="assets/POOL_MAP_B64.js"></script>
+<script src="assets/POOL_NIGHT_B64.js"></script>
+<script src="assets/POOL_NIGHT_STATS.js"></script>
+<script src="assets/PVZ_JSON.amBasic.js"></script>
+<script src="assets/PVZ_JSON.amFlag.js"></script>
+<script src="assets/PVZ_JSON.bulletCfg.js"></script>
+<script src="assets/PVZ_JSON.bulletRedCfg.js"></script>
+<script src="assets/PVZ_JSON.drownAm.js"></script>
+<script src="assets/PVZ_JSON.drownRes.js"></script>
+<script src="assets/PVZ_JSON.gargAm.js"></script>
+<script src="assets/PVZ_JSON.gargRes.js"></script>
+<script src="assets/PVZ_JSON.gridCfg.js"></script>
+<script src="assets/PVZ_JSON.lilyAm.js"></script>
+<script src="assets/PVZ_JSON.lilyRes.js"></script>
+<script src="assets/PVZ_JSON.mapDesc.js"></script>
+<script src="assets/PVZ_JSON.peaAm.js"></script>
+<script src="assets/PVZ_JSON.peaRes.js"></script>
+<script src="assets/PVZ_JSON.poolGridCfg.js"></script>
+<script src="assets/PVZ_JSON.splatAm.js"></script>
+<script src="assets/PVZ_JSON.splatRes.js"></script>
+<script src="assets/PVZ_JSON.tutorialAm.js"></script>
+<script src="assets/PVZ_JSON.tutorialFlagAm.js"></script>
+<script src="assets/PVZ_JSON.tutorialRes.js"></script>
+<script src="assets/PVZ_JSON.zRes.js"></script>
+<script src="assets/SEED_B64.base.js"></script>
+<script src="assets/SEED_B64.plant.js"></script>
+<script src="assets/SEED_B64.sel.js"></script>
+<script src="assets/SFX_B64.bucket.js"></script>
+<script src="assets/SFX_B64.eat.js"></script>
+<script src="assets/SFX_B64.hit.js"></script>
+<script src="assets/SFX_B64.seedFail.js"></script>
+<script src="assets/SFX_B64.seedPlace.js"></script>
+<script src="assets/SFX_B64.seedSelect.js"></script>
+<script src="assets/SFX_B64.shot.js"></script>
+<script src="assets/SFX_B64.splash.js"></script>
+<script src="assets/SPLAT_B64.js"></script>
+<script src="assets/TUTORIAL_ATLAS_B64.js"></script>
+<script src="assets/UI_COIN_B64.js"></script>
+<script src="assets/UI_GREEN_B64.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.0.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.1.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.2.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.3.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.4.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.5.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.6.js"></script>
+<script src="assets/WAVE_DAY_FRAMES_B64.7.js"></script>
+<script src="assets/WAVE_FRAMES_B64.0.js"></script>
+<script src="assets/WAVE_FRAMES_B64.1.js"></script>
+<script src="assets/WAVE_FRAMES_B64.2.js"></script>
+<script src="assets/WAVE_FRAMES_B64.3.js"></script>
+<script src="assets/WAVE_FRAMES_B64.4.js"></script>
+<script src="assets/WAVE_FRAMES_B64.5.js"></script>
+<script src="assets/WAVE_FRAMES_B64.6.js"></script>
+<script src="assets/WAVE_FRAMES_B64.7.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.0.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.1.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.2.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.3.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.4.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.5.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.6.js"></script>
+<script src="assets/WAVE_NIGHT_FRAMES_B64.7.js"></script>
+<script src="assets/ZATLAS_B64.js"></script>
+<!-- 代码层：核心架构 / 导入器 / 外部框架 / UI / 全部游戏代码 -->
+<script src="js/core/asset_runtime.js"></script>
+<script src="js/core/runtime.js"></script>
+<script src="js/vendor/tiny_inflate.js"></script>
+<script src="js/core/zip.js"></script>
+<script src="js/core/storage.js"></script>
+<script src="js/core/mod_loader.js"></script>
+<script src="js/core/level_loader.js"></script>
+<script src="js/core/bundle_loader.js"></script>
+<script src="creative/bundles.js"></script>
+<script src="js/core/creative_bundles.js"></script>
+<script src="js/ui/gui_layout.js"></script>
+<script src="js/ui/ui_engine.js"></script>
+<script src="js/ui/overlay_guard.js"></script>
+<script src="js/ui/bundle_tip.js"></script>
+<script src="js/ui/manager_ui.js"></script>
+<script src="js/ui/notice_manager.js"></script>
+<script src="js/ui/pause_ui.js"></script>
+<script src="js/game/pvz_animator.js"></script>
+<script src="js/game/saf_player.js"></script>
+<script src="js/game/saf_bundle.js"></script>
+<script src="js/game/flyer_bundle.js"></script>
+<script src="js/game/game.js"></script>
+<script src="js/boot.js"></script>
+</body>
+</html>
