@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/bvfGAHvGXpByobIn/70413715509248-v153858/"><script>window.__TOY_META__={"toy_id":70413715509248,"author_mid":0,"room":false};window.__TOY_SLUG__="bvfGAHvGXpByobIn";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70413715509248;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/bvfGAHvGXpByobIn/70413715509248-v153858/index.html");}</script>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>倒计时音频播放器</title>
+<link rel="icon" href="data:," />
+<script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<link rel="stylesheet" href="./app.css" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div class="splash-mask" id="splash-mask" role="dialog" aria-modal="true" aria-labelledby="splash-title" aria-describedby="splash-desc">
+  <div class="splash-card">
+    <h1 id="splash-title">请保持在前台运行</h1>
+    <p id="splash-desc">倒计时播放期间，请保持本页面在前台运行。切换到后台、锁屏或关闭页面可能导致音频中断或进度偏差。</p>
+    <button class="primary splash-ok" id="splash-ok" type="button">我知道了</button>
+  </div>
+</div>
+<header class="topbar">
+  <div class="brand">
+    <strong>倒计时音频播放器</strong>
+    <span class="ver">Toy 版</span>
+  </div>
+  <div class="top-right">
+    <div class="top-clock" id="top-clock">--:--:--.---</div>
+    <button class="theme-btn" id="theme-toggle" type="button" aria-label="切换到深色" title="切换到深色">
+      <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z"></path>
+      </svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4"></circle>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<main class="app">
+
+  <!-- ================= 存档 ================= -->
+  <section class="page" id="page-saves">
+    <div class="card">
+      <h2>存档</h2>
+      <p class="hint">
+        存档保存在本机浏览器里（IndexedDB），换设备或清理浏览器数据会丢失。
+        想长期保存或分享，请导出 ZIP（内含 save.json 与音频）。
+      </p>
+      <div class="actions">
+        <button class="primary" id="saves-new">新建存档</button>
+        <button class="secondary" id="saves-import">导入存档 ZIP</button>
+        <button class="ghost" id="saves-refresh">刷新列表</button>
+      </div>
+      <input type="file" id="saves-import-file" class="hidden-file" accept=".zip,application/zip" />
+    </div>
+    <div id="saves-list" class="save-list"></div>
+  </section>
+
+  <!-- ================= 工作台 ================= -->
+  <section class="page hidden" id="page-work">
+    <button class="back-btn" id="work-back" type="button" aria-label="回到存档页面" title="回到存档页面">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+        <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+    <div class="card">
+      <h2>1. 导入音频</h2>
+      <div class="actions">
+        <button class="secondary" id="work-pick">选择音频文件</button>
+      </div>
+      <input type="file" id="work-file" class="hidden-file"
+             accept=".mp3,.ogg,.wav,.m4a,.flac,.aac,.opus,audio/*" />
+      <div class="kv" style="margin-top:10px">
+        <div class="row"><span class="k">音频文件</span><span class="v" id="work-audio-name">未选择</span></div>
+        <div class="row"><span class="k">时长</span><span class="v" id="work-audio-dur">--</span></div>
+        <div class="row"><span class="k">大小</span><span class="v" id="work-audio-size">--</span></div>
+      </div>
+      <div id="work-preview" class="preview hidden">
+        <div class="wa-player">
+          <button class="mini wide" id="work-play" type="button" disabled aria-label="播放试听" title="播放试听">
+            <svg class="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">
+              <path d="M8 5.5v13l11-6.5z" />
+            </svg>
+            <svg class="icon-pause" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">
+              <path d="M7 5h3.2v14H7zM13.8 5H17v14h-3.2z" />
+            </svg>
+          </button>
+          <input type="range" id="work-progress" min="0" max="1000" step="1" value="0"
+                 aria-label="试听进度" disabled />
+        </div>
+        <div class="wa-time">
+          <span id="work-pos">00:00.000</span>
+          <span id="work-dur-label">00:00.000</span>
+        </div>
+        <p class="hint" id="work-preview-status"></p>
+        <div class="seek-nudge">
+          <div class="seek-nudge-head">
+            <span>微调进度（相对当前位置 ±10 秒）</span>
+            <b id="work-nudge-val">±0.00 s</b>
+          </div>
+          <div class="seek-nudge-line">
+            <span class="seek-edge">−10s</span>
+            <input type="range" id="work-nudge" min="-10" max="10" step="0.05" value="0" disabled />
+            <span class="seek-edge">+10s</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>2. 对齐点时间映射</h2>
+      <div class="form-row">
+        <span class="label">音频对齐点位置</span>
+        <div class="field-inline">
+          <input type="text" id="work-climax-audio" placeholder="mm:ss.mmm，例如 01:23.456" />
+          <button class="mini wide" id="work-take-pos">取试听位置</button>
+        </div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="work-pause-at-climax" />
+        <span class="switch-box"></span>
+        <span>试听到对齐点时立刻暂停</span>
+      </label>
+      <div class="form-row">
+        <span class="label">对应系统时间</span>
+        <div class="field-inline">
+          <div class="clock-field">
+            <input type="text" id="work-sys-date" placeholder="YYYY-MM-DD" />
+            <button class="clock-btn" id="work-sys-date-toggle" type="button" aria-controls="work-sys-date-dial"
+                    aria-expanded="false" aria-label="显示日期调节器" title="显示日期调节器">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <rect x="3" y="5" width="18" height="16" rx="2"></rect>
+                <path d="M3 10h18M8 3v4M16 3v4"></path>
+              </svg>
+            </button>
+          </div>
+          <div class="clock-field">
+            <input type="text" id="work-sys-clock" placeholder="HH:MM:SS.mmm" />
+            <button class="clock-btn" id="work-sys-toggle" type="button" aria-controls="work-sys-dial"
+                    aria-expanded="false" aria-label="显示时间调节器" title="显示时间调节器">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 7v5l3 2"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="time-dial hidden" id="work-sys-date-dial">
+        <div class="time-dial-head">
+          <span>上下拖动滚轮调整对应系统日期</span>
+          <b id="work-sys-date-preview">--</b>
+        </div>
+        <div class="time-wheel date-wheel">
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-year" data-min="1900" data-max="2100" data-width="4" tabindex="0"
+                   role="spinbutton" aria-label="年" aria-valuemin="1900" aria-valuemax="2100" aria-valuenow="1900"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <span class="wheel-label">年</span>
+          </div>
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-month" data-min="1" data-max="12" data-width="2" tabindex="0"
+                   role="spinbutton" aria-label="月" aria-valuemin="1" aria-valuemax="12" aria-valuenow="1"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <span class="wheel-label">月</span>
+          </div>
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-day" data-min="1" data-max="31" data-width="2" tabindex="0"
+                   role="spinbutton" aria-label="日" aria-valuemin="1" aria-valuemax="31" aria-valuenow="1"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <span class="wheel-label">日</span>
+          </div>
+        </div>
+      </div>
+      <div class="time-dial hidden" id="work-sys-dial">
+        <div class="time-dial-head">
+          <span>上下拖动滚轮调整对应系统时间</span>
+          <b id="work-sys-preview">--</b>
+        </div>
+        <div class="time-wheel">
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-hour" data-max="23" data-width="2" tabindex="0"
+                   role="spinbutton" aria-label="时" aria-valuemin="0" aria-valuemax="23" aria-valuenow="0"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <div class="wheel-foot">
+              <span class="wheel-label">时</span>
+              <button class="wheel-zero" id="work-sys-hour-zero" type="button" title="时归零">归零</button>
+            </div>
+          </div>
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-min" data-max="59" data-width="2" tabindex="0"
+                   role="spinbutton" aria-label="分" aria-valuemin="0" aria-valuemax="59" aria-valuenow="0"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <div class="wheel-foot">
+              <span class="wheel-label">分</span>
+              <button class="wheel-zero" id="work-sys-min-zero" type="button" title="分归零">归零</button>
+            </div>
+          </div>
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-sec" data-max="59" data-width="2" tabindex="0"
+                   role="spinbutton" aria-label="秒" aria-valuemin="0" aria-valuemax="59" aria-valuenow="0"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <div class="wheel-foot">
+              <span class="wheel-label">秒</span>
+              <button class="wheel-zero" id="work-sys-sec-zero" type="button" title="秒归零">归零</button>
+            </div>
+          </div>
+          <div class="wheel-col">
+            <div class="wheel-box">
+              <div class="wheel" id="work-sys-ms" data-max="999" data-width="3" tabindex="0"
+                   role="spinbutton" aria-label="毫秒" aria-valuemin="0" aria-valuemax="999" aria-valuenow="0"></div>
+              <div class="wheel-band" aria-hidden="true"></div>
+            </div>
+            <div class="wheel-foot">
+              <span class="wheel-label">毫秒</span>
+              <button class="wheel-zero" id="work-sys-ms-zero" type="button" title="毫秒归零">归零</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="actions left">
+        <button class="mini wide" id="work-take-now">填入当前系统时间</button>
+      </div>
+      <p class="hint" id="work-predict">
+        起播时刻 = 系统对齐点时间 − 音频对齐点位置；到点自动开播，让对齐点正好落在设定时间。
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>3. 存档信息</h2>
+      <div class="form-row">
+        <span class="label">存档名称</span>
+        <input type="text" id="work-name" maxlength="60" placeholder="例如：跨年倒计时" />
+      </div>
+      <div class="form-row">
+        <span class="label">播放音量</span>
+        <div class="field-inline">
+          <input type="range" id="work-volume" min="0" max="100" step="1" value="100" />
+          <b class="slider-val" id="work-volume-val">100%</b>
+        </div>
+      </div>
+      <div class="form-row">
+        <span class="label">起播补偿(ms)</span>
+        <div class="field-inline">
+          <input type="number" id="work-comp" min="0" max="5000" step="10" value="0" />
+          <span class="hint">一般留 0；输出延迟会自动补偿，仍有偏差再微调</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="primary" id="work-save">保存存档</button>
+        <button class="secondary" id="work-reset">新建 / 清空</button>
+      </div>
+      <p class="hint" id="work-mode">当前为「新建存档」模式</p>
+    </div>
+  </section>
+
+  <!-- ================= 播放器 ================= -->
+  <section class="page hidden" id="page-player">
+    <button class="back-btn" id="player-back" type="button" aria-label="回到存档页面" title="回到存档页面">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+        <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+    <div class="card clock-card">
+      <svg class="big-clock" id="player-clock" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+        <circle class="clock-rim" cx="100" cy="100" r="94"></circle>
+        <g id="player-clock-ticks"></g>
+        <line class="clock-hand hour" id="clock-hour" x1="100" y1="100" x2="100" y2="54"></line>
+        <line class="clock-hand minute" id="clock-min" x1="100" y1="100" x2="100" y2="34"></line>
+        <line class="clock-hand second" id="clock-sec" x1="100" y1="112" x2="100" y2="24"></line>
+        <circle class="clock-hub" cx="100" cy="100" r="5"></circle>
+      </svg>
+      <div class="big-time" id="player-bigtime">----</div>
+      <div class="big-time-label">当前系统时间</div>
+    </div>
+    <div class="card">
+      <h2>播放器</h2>
+      <div class="form-row">
+        <span class="label">选择存档</span>
+        <select id="player-save"></select>
+      </div>
+      <div class="form-row">
+        <span class="label">播放采样率</span>
+        <div class="field-inline">
+          <select id="player-samplerate">
+            <option value="0">跟随设备默认</option>
+            <option value="44100">44100 Hz</option>
+            <option value="48000">48000 Hz</option>
+            <option value="88200">88200 Hz</option>
+            <option value="96000">96000 Hz</option>
+            <option value="176400">176400 Hz</option>
+            <option value="192000">192000 Hz</option>
+          </select>
+          <span class="hint" id="player-samplerate-info">跟随设备默认</span>
+        </div>
+      </div>
+      <p class="hint" id="player-hint">点击存档卡片的「播放」会自动加载音频；也可在此选择存档或手动点「准备音频」，再「开始倒计时」。</p>
+
+      <div class="countdown" id="player-count">--:--.---</div>
+      <div class="countdown-label" id="player-count-label">等待准备</div>
+
+      <div class="bar">
+        <div class="fill" id="player-fill"></div>
+        <div class="mark" id="player-mark"></div>
+      </div>
+
+      <div class="kv" style="margin-top:10px">
+        <div class="row"><span class="k">当前系统时间</span><span class="v" id="player-now">--</span></div>
+        <div class="row"><span class="k">音频对齐点位置</span><span class="v" id="player-climax-audio">--</span></div>
+        <div class="row"><span class="k">对齐点系统时间</span><span class="v" id="player-climax-sys">--</span></div>
+        <div class="row"><span class="k">自动起播时刻</span><span class="v" id="player-start-at">--</span></div>
+        <div class="row"><span class="k">输出延迟补偿</span><span class="v" id="player-latency">--</span></div>
+        <div class="row"><span class="k">音频进度</span><span class="v" id="player-pos">--</span></div>
+        <div class="row"><span class="k">自动播放</span><span class="v" id="player-autoplay">未检测</span></div>
+        <div class="row"><span class="k">状态</span><span class="v" id="player-state">未准备</span></div>
+      </div>
+
+      <div class="actions">
+        <button class="secondary" id="player-prepare">准备音频</button>
+        <button class="primary" id="player-arm" disabled>开始倒计时</button>
+        <button class="secondary" id="player-stop" disabled>停止</button>
+      </div>
+      <button class="ghost warn hidden" id="player-retry">浏览器拦截了自动播放，点此继续播放</button>
+    </div>
+  </section>
+
+</main>
+
+<nav class="tabbar">
+  <button class="tab active" data-page="saves">存档</button>
+  <button class="tab hidden" data-page="work">工作台</button>
+  <button class="tab hidden" data-page="player">播放器</button>
+</nav>
+
+<div class="confirm-mask hidden" id="confirm-mask" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-desc">
+  <div class="confirm-card">
+    <h2 id="confirm-title">确认操作</h2>
+    <p id="confirm-desc"></p>
+    <div class="confirm-actions">
+      <button class="secondary" id="confirm-cancel" type="button">取消</button>
+      <button class="danger" id="confirm-ok" type="button">确定</button>
+    </div>
+  </div>
+</div>
+<div class="sync-banner" id="sync-banner" role="status" aria-live="polite"></div>
+<div class="toast" id="toast"></div>
+
+<script src="./zip.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
