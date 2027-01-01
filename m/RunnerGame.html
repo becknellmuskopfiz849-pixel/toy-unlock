@@ -1,0 +1,2719 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/RunnerGame/56805795302400-v150495/"><script>window.__TOY_META__={"toy_id":56805795302400,"author_mid":0,"room":false};window.__TOY_SLUG__="RunnerGame";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=56805795302400;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/RunnerGame/56805795302400-v150495/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>EpicRunner</title>
+  <link rel="stylesheet" href="./campaign-rewards.css?v=3.2.4">
+  <style>
+    html, body { margin: 0; height: 100%; background: #30271f; color: white; }
+    body { display: grid; place-items: center; overflow: hidden; font: 16px var(--ui-font); }
+    :root {
+      --game-width: 100vw;
+      --gutter: calc((100vw - var(--game-width)) / 2);
+      --content-left: var(--safe-left);
+      --content-right: var(--safe-right);
+    }
+    @supports (width: max(0px, 1px)) {
+      :root {
+        --content-left: max(0px, calc(var(--safe-left) - var(--gutter)));
+        --content-right: max(0px, calc(var(--safe-right) - var(--gutter)));
+      }
+    }
+    @media (orientation: landscape) {
+      :root { --game-width: 56.25vh; }
+      @supports (height: 100dvh) { :root { --game-width: 56.25dvh; } }
+    }
+    #game { position: fixed; top:0; right:0; bottom:0; left:0; margin:0 auto; width: var(--game-width); height: 100%; }
+    @supports (height: 100dvh) {
+      #game { height: 100dvh; }
+    }
+    #canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+    #quality-frame { position:absolute; top:0; left:0; z-index:3; width:100%; height:100%; pointer-events:none; }
+    :root {
+      --ink: #30271f;
+      --red: #ab381d;
+      --paper: #ffebc9;
+      --muted: #6e503b;
+      --hair: #c7aa83;
+      --ui-font: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+      --digits: Bahnschrift, "Arial Narrow", var(--ui-font);
+      --cut: polygon(0 0, calc(100% - 11px) 0, 100% 11px, 100% 100%, 11px 100%, 0 calc(100% - 11px));
+      --button-cut: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+      --safe-top: 0px;
+      --safe-right: 0px;
+      --safe-bottom: 0px;
+      --safe-left: 0px;
+    }
+    /* Toy safeArea.top already includes the host's floating capsule. */
+    #control-bounds { position:absolute; top:var(--safe-top); right:var(--content-right); bottom:var(--safe-bottom); left:var(--content-left); visibility:hidden; pointer-events:none; }
+    @media (max-width: 600px), (orientation: landscape) {
+      /* Leave a line for the version badge below the HUD and primary action. */
+      #control-bounds { bottom:calc(var(--safe-bottom) + 26px); }
+    }
+    /* Unity navigation ends above the independent web footer. */
+    #game[data-menu-layout] #control-bounds { bottom:calc(var(--safe-bottom) + 44px); }
+    #game[data-menu-layout]::after { content:""; position:absolute; z-index:1; pointer-events:none; left:0; right:0; bottom:0;
+      height:calc(var(--safe-bottom) + 44px); box-sizing:border-box; border-top:1px solid #715842; background:#30271f; }
+    #loading { position:absolute;top:0;right:0;bottom:0;left:0;z-index:4;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 38%,#ffe5b9 0,#e9c79a 45%,#cda877 96%);overflow:hidden; }
+    #loading[hidden] { display:none; }
+    #enable-menu-audio { position:absolute; z-index:2; left:50%; bottom:calc(var(--safe-bottom) + 3px);
+      transform:translateX(-50%); padding:6px 10px; min-height:36px; cursor:pointer; white-space:nowrap;
+      border:1px solid #a8855b; border-radius:5px; background:#443426; color:#ffebc9; font:600 12px var(--ui-font); }
+    #game:not([data-menu-layout]) #enable-menu-audio, #enable-menu-audio[hidden] { display:none; }
+    @media (hover:none) and (pointer:coarse) { #enable-menu-audio { display:none; } }
+    #loading { box-sizing:border-box; padding:var(--safe-top) var(--content-right) var(--safe-bottom) var(--content-left); }
+    .emblem { width:112px;height:112px;position:relative;margin-bottom:30px;filter:drop-shadow(0 6px 16px #633c274d); }
+    .emblem svg { width:100%;height:100%;animation:float 2.2s ease-in-out infinite; }
+    .loading-title { font-size:30px;letter-spacing:.04em;font-weight:800;margin:0 0 8px;padding-left:.04em;color:var(--ink); }
+    .subtitle { margin:0 0 42px;font-size:11px;letter-spacing:.24em;color:#715139; }
+    .track { width:70%;max-width:280px;height:5px;border-radius:4px;background:#aa8666;overflow:hidden; }
+    #fill { height:100%;width:0;background:linear-gradient(90deg,#155961,#2d8386);transition:width .15s linear; }
+    .progress-row { width:70%;max-width:280px;display:flex;justify-content:space-between;align-items:center;margin-top:13px;color:#634731;font-size:12px;gap:10px; }
+    #download-info { margin-top:7px;color:#15545c;font-weight:600;font-variant-numeric:tabular-nums; }
+    #download-info[hidden] { display:none; }
+    #percent { font-variant-numeric:tabular-nums;color:#4f311f; }
+    .road { position:absolute;bottom:-20px;left:15%;width:70%;height:160px;opacity:.16;pointer-events:none;clip-path:polygon(35% 0,65% 0,100% 100%,0 100%);border-inline:2px solid #78472a; }
+    .road i { position:absolute;left:49%;width:2%;height:28px;background:#693c22;animation:road 1.5s linear infinite; }
+    .road i:nth-child(2){animation-delay:-.5s}.road i:nth-child(3){animation-delay:-1s}
+    #retry { margin-top:24px;background:var(--red);border:0;color:#fff5e6;padding:12px 30px;clip-path:var(--button-cut);font:inherit;cursor:pointer; }
+    #version-entry { position:absolute; z-index:5; right:calc(var(--content-right) + 6px); bottom:calc(var(--safe-bottom) + 2px); pointer-events:none; }
+    #game[data-menu-layout] #version-entry { width:78px; height:44px; display:grid; align-items:end; justify-items:end; }
+    #save-status { position:absolute; z-index:5; left:calc(var(--content-left) + 7px); bottom:calc(var(--safe-bottom) + 2px);
+      display:flex; align-items:center; gap:6px; padding:1px 5px; border-radius:2px; pointer-events:none;
+      color:#f4e1c3; background:#302822ed; font:500 10px/1.25 var(--ui-font); font-variant-numeric:tabular-nums; }
+    #game[data-menu-layout] #save-status { left:calc(var(--content-left) + 10px); bottom:calc(var(--safe-bottom) + 15px); line-height:12px; background:transparent; }
+    #save-status[hidden] { display:none; }
+    #save-status::before { content:""; width:6px; height:6px; border-radius:50%; background:#c7b393; }
+    #save-status[data-state="saving"]::before, #save-status[data-state="reading"]::before { background:#f4c65b; }
+    #save-status[data-state="synced"]::before { background:#9acd90; }
+    #save-status[data-state="error"]::before { background:#ffac88; }
+    #game[data-menu-layout] #version-entry { bottom:var(--safe-bottom); }
+    #version { display:inline-block; color:#ffda84; background:#302822ed; padding:1px 3px; border-radius:3px; font-size:10px; line-height:1.15; font-variant-numeric:tabular-nums; }
+    #version-entry[data-menu] #version { visibility:hidden; }
+    #show-updates { position:absolute; right:0; bottom:0; display:none; align-items:center; gap:2px; height:44px; width:100%; justify-content:flex-end; border:0; padding:0; background:none; cursor:pointer; pointer-events:auto; }
+    #version-entry[data-menu] #show-updates { display:flex; }
+    #show-updates:disabled { pointer-events:none; }
+    #show-updates::after { content:"›"; color:#e9c894; font:16px/1 system-ui; margin:0 3px 0 1px; }
+    #show-updates:focus-visible { outline:2px solid #edb46c; border-radius:4px; }
+    #show-updates .version-number { color:#ffda84; background:#302822ed; padding:2px; border-radius:3px; font:600 10px/1.2 system-ui,sans-serif; transform:translateY(2px); }
+    #release-new { position:absolute; top:1px; right:0; pointer-events:none; color:#27160a; background:#ffc75a; padding:1px 3px; border-radius:3px; font:800 9px/1.2 system-ui,sans-serif; }
+    #version-entry:not([data-menu]) #release-new { display:none; }
+    @media (prefers-reduced-motion:no-preference) {
+      :root[data-ui-motion="on"] #release-new { animation: new-tag 2.8s ease-out infinite; transform-origin: right bottom; }
+    }
+    @keyframes new-tag {
+      0%, 24%, 100% { transform: none; }
+      7% { transform: translateY(-2px) scale(1.12) rotate(-4deg); }
+      14% { transform: scale(.97) rotate(2deg); }
+    }
+    @keyframes float{50%{transform:translateY(-6px)}}
+    @keyframes road{from{transform:translateY(-30px) scale(.4)}to{transform:translateY(190px) scale(1.3)}}
+    @media(prefers-reduced-motion:reduce){.emblem svg,.road i{animation:none}#fill{transition:none}}
+    dialog {
+      --dialog-width: 430px;
+      --dialog-gap: 16px;
+      --usable-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 16px);
+      position: fixed;
+      top: calc(var(--safe-top) + 8px);
+      right: calc(var(--gutter) + var(--content-right) + 8px);
+      bottom: calc(var(--safe-bottom) + 8px);
+      left: calc(var(--gutter) + var(--content-left) + 8px);
+      box-sizing: border-box;
+      width: var(--dialog-width);
+      max-width: calc(var(--game-width) - var(--content-left) - var(--content-right) - 2 * var(--dialog-gap));
+      max-height: var(--usable-height);
+      margin: auto;
+      padding: 0;
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: #b99870 var(--paper);
+      border: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 500 14px/1.45 var(--ui-font);
+    }
+    dialog:not(#reward-dialog) { clip-path: var(--cut); }
+    @supports (height: 100dvh) {
+      dialog { --usable-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px); }
+    }
+    dialog::backdrop { background: #1e1612ae; }
+    /* Before Safari 15.4 a dialog is an ordinary element, visible even before scripts run. */
+    dialog:not([open]) { display:none; }
+    dialog[data-fallback-modal] { display:block; height:fit-content; z-index:99; }
+    dialog[data-fallback-modal][aria-modal="true"] { z-index:101; }
+    .runner-backdrop { position:fixed; top:0; right:0; bottom:0; left:0; z-index:100; background:#1e1612ae; touch-action:none; }
+    /* The reward card casts its own shadow around the live Unity model. */
+    .runner-backdrop[data-for="reward-dialog"] { background:transparent; }
+    dialog [hidden] { display: none !important; }
+    dialog :is(button, a, input, [tabindex]):focus-visible { outline: 2px solid #784423; outline-offset: -3px; }
+    .rank-panel {
+      box-sizing: border-box;
+      position: relative;
+      display: grid;
+      min-width: 0;
+      gap: 10px;
+      border-top: 4px solid var(--red);
+      padding: 15px 17px 17px;
+    }
+    .rank-panel::before, .reward-heading::before {
+      content: ""; display: block; width: 56px; height: 4px;
+      background: repeating-linear-gradient(117deg, #ad4126 0 6px, transparent 6px 9px);
+    }
+    .rank-header h2, #save-title, .reward-heading h2 {
+      margin: 0; padding-right: 14px;
+      font-size: clamp(24px, 7.8vw, 30px); line-height: 1.16; font-weight: 800; letter-spacing: -.045em;
+    }
+    .rank-header p, #save-message, .rank-open-copy, .release-entry p {
+      margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.55;
+    }
+    .dialog-kicker { margin: 0; font-size: 12px; font-weight: 700; color: #7d5034; }
+    .dialog-kicker svg { width: 15px; height: 15px; vertical-align: -3px; }
+    .rank-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+    .rank-actions > * { flex: 1 1 6em; min-width: 0; }
+    .rank-panel button, .rank-open-link, #reward-dialog button, #reward-visit {
+      box-sizing: border-box; min-height: 38px; padding: 6px 10px;
+      border: 1px solid #ab8a64; border-radius: 3px; background: #ffe9c4; color: #4c3628;
+      font: 700 14px/1.3 var(--ui-font); text-align: center; cursor: pointer; overflow-wrap: anywhere;
+    }
+    .rank-panel button:disabled, #reward-dialog button:disabled { opacity: .62; cursor: default; }
+    .rank-panel .primary, #reward-dialog .primary {
+      position: relative; display: grid; align-content: center; justify-content: center;
+      border: 0; border-radius: 0; padding-inline: 25px; min-height: 47px;
+      background: var(--red); color: #fff6e7; clip-path: var(--button-cut); font-size: 18px;
+    }
+    .primary::before {
+      content: ""; position: absolute; top: calc(50% - 4px); left: 10px; width: 10px; height: 9px;
+      background: repeating-linear-gradient(115deg, transparent 0 2px, #ed9876 2px 4px);
+    }
+    .rank-panel .dialog-close, #reward-dialog .dialog-close {
+      position: absolute; z-index: 1; right: 4px; top: 3px; min-height: 44px; width: 44px; height: 44px;
+      padding: 0; border: 0; background: transparent; color: #56412f; font: 600 28px/1 var(--ui-font);
+    }
+    #rank-dialog .rank-header, #update-dialog .rank-header, #rank-open-notice .rank-header { padding-right: 36px; }
+    #save-dialog, #rank-open-notice { --dialog-width: 390px; }
+    #play-environment { --dialog-width: 350px; }
+    #play-environment a { display:grid; place-items:center; min-height:46px; padding:0 14px; text-decoration:none; color:#fff5e6; background:var(--red); clip-path:var(--button-cut); }
+    #play-environment .toy-header-arrow { display: none; }
+    #play-environment[data-entry-guide="app"] #play-open-app {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    #play-environment[data-entry-guide="app"] #play-open-app::before {
+      content: ""; flex: 0 0 15px; height: 12px; background: currentColor;
+      clip-path: polygon(0 35%, 54% 35%, 54% 0, 100% 50%, 54% 100%, 54% 65%, 0 65%);
+    }
+    #play-environment[data-entry-guide="header"][open] {
+      display: grid; place-items: center; place-items: safe center; top:0; right:0; bottom:0; left:0; width: 100%; height: 100%; max-height: none; max-width: none;
+      padding: max(64px, var(--safe-top)) 12px max(12px, var(--safe-bottom)); background: transparent; clip-path: none;
+    }
+    #play-environment[data-entry-guide="header"] .rank-panel {
+      width: min(var(--dialog-width), 100%); background: var(--paper); clip-path: var(--cut);
+    }
+    /* The official shell puts its 82px App button 12px from the right edge, above this iframe. */
+    #play-environment[data-entry-guide="header"] .toy-header-arrow {
+      display: block; position: fixed; top: 3px; right: max(44px, var(--safe-right)); width: 64px; height: 51px;
+      pointer-events: none; filter: drop-shadow(0 2px 3px #261320);
+    }
+    #rank-copy-manual, #play-copy-manual {
+      box-sizing: border-box; width: 100%; padding: 9px 10px; color: var(--ink);
+      background: #fff1d6; border: 1px solid #b99870; border-radius: 3px; font: inherit;
+    }
+    #rank-copy-result, #play-copy-result {
+      margin: 0; font-size: 13px; color: var(--red);
+    }
+    #rank-copy-result:empty, #play-copy-result:empty { display: none; }
+    #rank-open-notice .rank-actions { display: grid; }
+    #rank-open-notice .rank-panel { display: flex; flex-direction: column; max-height: var(--usable-height); }
+    #rank-open-notice .rank-info { min-height: 0; overflow: auto; }
+    #rank-open-notice .rank-actions, #rank-open-notice .rank-header { flex-shrink: 0; }
+    .rank-open-link { display: grid; place-items: center; text-decoration: none; }
+    #rank-copy-result, #play-copy-result { color: #3f5a35; }
+    #rank-dialog {
+      --dialog-width: 550px;
+      height: calc(var(--usable-height) - 24px);
+      height: min(820px, calc(var(--usable-height) - clamp(16px, 8vh, 76px)));
+    }
+    #update-dialog {
+      --dialog-width: 492px;
+      --dialog-gap: clamp(14px, 4.45vw, 24px);
+      --note-inset: clamp(15px, 4.6vw, 25px);
+      height: min(800px, calc(var(--usable-height) - clamp(20px, 7vh, 68px)));
+      overflow: hidden;
+    }
+    #update-dialog::backdrop { background: rgb(31 27 29 / 72%); }
+    #update-dialog .rank-panel {
+      gap: 0;
+      border-top: clamp(4px, 1vw, 6px) solid #ae3d20;
+      padding: clamp(13px, 4vw, 22px) var(--note-inset) clamp(13px, 4vw, 22px);
+    }
+    #update-dialog .rank-panel::before {
+      width: clamp(54px, 16vw, 86px); height: clamp(4px, 1.1vw, 6px);
+      margin-bottom: clamp(7px, 2vw, 11px);
+      background: repeating-linear-gradient(116deg, #ac4021 0 9px, transparent 9px 14px);
+    }
+    #update-dialog .rank-header h2 { font-size: clamp(27px, 8vw, 43px); line-height: 1.19; }
+    #update-dialog .dialog-close {
+      right: 4px; top: 3px; font-size: clamp(24px, 5.4vw, 29px); font-weight: 400;
+    }
+    .release-summary {
+      display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .65em;
+      margin: clamp(4px, 1vw, 6px) 0 clamp(10px, 2.9vw, 16px);
+      color: var(--muted); font-size: clamp(12px, 3.35vw, 18px); line-height: 1.5;
+    }
+    .release-summary > span { white-space: nowrap; }
+    .release-summary > span + span::before { content: "·"; margin-right: .65em; }
+    .release-summary b { font-weight: inherit; }
+    #update-dialog .rank-panel, #rank-dialog .rank-panel {
+      display: flex; flex-direction: column; height: 100%;
+    }
+    #update-dialog .rank-panel > *, #rank-dialog .rank-panel > * { flex-shrink: 0; }
+    #update-dialog .release-entries, #rank-dialog .rank-table { flex: 1 1 0; min-height: 0; }
+    #rank-dialog #rank-title {
+      position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); padding: 0;
+    }
+    #rank-dialog .rank-header { padding-right: 0; }
+    #rank-dialog .rank-header > div { container-type: inline-size; }
+    .rank-tabs { display: flex; gap: 5px; padding-right: 36px; }
+    .rank-tabs button {
+      flex: 1 1 0; min-width: 0; min-height: 44px; padding-inline: 2px;
+      font-size: clamp(13px, 3.2vw, 16px); white-space: nowrap;
+    }
+    .rank-summary {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+      gap: 4px 8px; margin-top: 6px;
+    }
+    #rank-dialog #rank-rule {
+      margin: 0; white-space: nowrap; font-size: clamp(10px, 3.2vw, 13px); font-size: clamp(10px, 3.9cqi, 13px);
+    }
+    #rank-participants {
+      display: inline-flex; align-items: baseline; gap: 3px; white-space: nowrap;
+      margin-inline-start: auto; padding: 2px 6px; border-radius: 3px; background: #f5d7aa; color: #653e24; font-size: 12px;
+    }
+    #rank-total { font: 750 14px/1.2 var(--digits); color: var(--red); font-variant-numeric: tabular-nums; }
+    .rank-tabs button[aria-selected="true"] { background: var(--red); border-color: var(--red); color: #fff6e7; }
+    .rank-tabs button[aria-selected="true"]:focus-visible { outline-color: #ffe8bd; }
+    #rank-dialog #rank-results { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: inherit; }
+    #rank-results .rank-footer { flex: none; }
+    #update-dialog[data-single-release] { height: fit-content; }
+    #update-dialog[data-single-release] .rank-panel { height: auto; max-height: var(--usable-height); }
+    #update-dialog[data-single-release] .release-entries { flex: 0 1 auto; }
+    .release-entries {
+      overflow: auto; overscroll-behavior: contain;
+      touch-action: pan-y; scrollbar-width: thin; border-top: 1px solid var(--hair);
+    }
+    .release-entry { padding: clamp(10px, 2.8vw, 16px) 0; border-bottom: 1px solid var(--hair); }
+    .release-entry:last-child { border-bottom: 0; }
+    .release-entry h3 {
+      display: flex; align-items: center; gap: clamp(7px, 2vw, 11px); margin: 0;
+      font: 700 clamp(19px, 5.1vw, 28px)/1.25 var(--digits); font-variant-numeric: tabular-nums;
+    }
+    .release-entry time { order: 1; margin-left: auto; font: 500 clamp(12px, 3.25vw, 18px) var(--digits); color: var(--muted); }
+    @supports not (width: clamp(1px, 2px, 3px)) {
+      #update-dialog { --dialog-gap: 14px; --note-inset: 15px; height: calc(var(--usable-height) - 24px); }
+      #update-dialog .rank-panel { padding: 13px var(--note-inset); }
+      #update-dialog .rank-header h2 { font-size: 26px; }
+      .release-summary { margin: 6px 0 10px; }
+      .release-entry { padding: 10px 0; }
+      .release-entry h3 { font: 700 19px/1.25 var(--digits); }
+      .release-entry time { font: 500 12px var(--digits); }
+    }
+    .release-kind {
+      background: #d4e9d5; color: #245637; border-radius: 3px; padding: 3px 6px;
+      font: 700 clamp(11px, 2.8vw, 15px)/1.35 var(--ui-font);
+    }
+    .release-kind.feature { background: #d4e4c4; color: #214c37; }
+    .release-kind.addition { background: #ad3b17; color: #fff4de; }
+    .release-kind.fix { background: #d2e3ec; color: #22495d; }
+    .release-important { color: #aa251d; font-weight: 800; }
+    .release-mode { color: #952e18; font-weight: 800; }
+    .release-entry p, .release-entry ul {
+      margin: clamp(6px, 1.9vw, 10px) 0 0; color: var(--muted);
+      font-size: clamp(12px, 3.3vw, 17px); line-height: 1.55; overflow-wrap: anywhere;
+    }
+    .release-entry ul { padding-left: 1.3em; }
+    .release-scroll-tip { text-align: center; margin: clamp(8px, 2vw, 12px) 0 0; color: var(--muted); font-size: clamp(12px, 3.25vw, 17px); }
+    @media (orientation: landscape) {
+      #update-dialog {
+        --game-width: 100vw; --gutter: 0px; --content-left: var(--safe-left); --content-right: var(--safe-right);
+        height: min(800px, calc(var(--usable-height) - 10px));
+      }
+    }
+    .rank-scroll {
+      height: 100%; overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
+      scrollbar-width: thin; font-variant-numeric: tabular-nums;
+    }
+    .rank-table table {
+      width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 4px;
+      border-spacing: 0; text-align: left; font-size: 13px;
+    }
+    .rank-table thead { order: 2; grid-column: 1/-1; }
+    #rank-list { display: contents; }
+    .rank-table tr {
+      display: grid; align-items: center; grid-template-columns: 32px minmax(0,1fr) 48px 69px;
+      grid-column: 1/-1; order: 3; min-width: 0;
+    }
+    #rank-dialog[data-mode="endless"] .rank-table tr:not([data-podium]) { grid-template-columns: 32px minmax(0,1fr) 72px; }
+    #rank-dialog[data-mode="lane"] .rank-table tr:not([data-podium]) { grid-template-columns: 32px minmax(0,1fr) 66px 78px; }
+    #rank-dialog[data-mode="lane"]:not([data-rank-time="show"]) .rank-table tr:not([data-podium]) {
+      grid-template-columns: 32px minmax(0,1fr) 72px;
+    }
+    .rank-table tr:not([data-podium]) > :nth-child(n+3) { white-space: nowrap; }
+    .rank-table th, .rank-table td { min-width: 0; padding: 7px 2px; }
+    .rank-table th { color: var(--muted); font-size: 12px; font-weight: 500; }
+    #rank-list tr:not([data-podium]) { border-top: 1px solid #ceb18b; }
+    .rank-table td:nth-child(n+3), .rank-table th:nth-child(n+3) { text-align: right; }
+    .rank-table td:last-child { font: 600 13px var(--digits); }
+    .rank-table tr[data-podium] {
+      order: 1; align-self: end; display: flex; align-items: center; flex-direction: column; justify-content: flex-start;
+      box-sizing: border-box; padding: 5px 3px 6px; margin: 5px 0 6px;
+      grid-row: 1; border-top: 3px solid var(--medal); background: #edd2ac; text-align: center;
+    }
+    .rank-table tr[data-podium="1"] { grid-column: 2; padding-top: 12px; --portrait-size: 57px; --medal: #986100; background: #f4d08e; }
+    .rank-table tr[data-podium="2"] { grid-column: 1; padding-top: 10px; --portrait-size: 47px; --medal: #796e64; }
+    .rank-table tr[data-podium="3"] { grid-column: 3; --portrait-size: 44px; --medal: #a26b4a; }
+    .rank-table tr[data-podium] td { padding: 0; border: 0; max-width: 100%; text-align: center; }
+    .rank-table tr[data-podium] td:nth-child(2) { display: grid; justify-items: center; grid-template-columns: minmax(0, 1fr); gap: 3px; width: 100%; margin: 3px 0 1px; font-size: 13px; font-weight: 750; }
+    .rank-table tr[data-podium] td:nth-child(3) { font-size: 16px; font-weight: 750; }
+    .rank-table tr[data-podium] td:nth-child(4) { color: #634d39; font: 500 12px var(--digits); }
+    .rank-crown {
+      position: relative; display: inline-grid; place-items: end center; box-sizing: border-box; isolation: isolate;
+      width: 21px; height: 19px; border-bottom: 2px solid var(--medal); color: #fff2ce; font: 700 9px/1 var(--digits);
+      padding-bottom: 2px;
+    }
+    .rank-crown::before {
+      content: ""; position: absolute; inset: 1px -1px 1px; z-index: -1; background: var(--medal);
+      clip-path: polygon(0 16%,25% 43%,50% 0,75% 43%,100% 16%,85% 94%,15% 94%);
+    }
+    [data-podium="1"] .rank-crown { width: 27px; height: 26px; }
+    [data-podium="1"] .rank-crown::after { content: "✦"; position: absolute; color: #b47a27; left: -15px; top: 3px; font-size: 10px; }
+    .rank-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
+    .rank-portrait {
+      position: relative; display: inline-grid; place-items: center; vertical-align: middle; overflow: hidden;
+      width: var(--portrait-size, 22px); height: var(--portrait-size, 22px); border-radius: 50%;
+      background: #d5e3dd; color: #244e47; font: 650 12px/1 var(--ui-font);
+    }
+    tr:not([data-podium]) .rank-portrait { margin-right: 5px; }
+    tr:not([data-podium]) .rank-name { max-width: calc(100% - 27px); }
+    .rank-avatar { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+    .podium-portrait { background: #fff1d6; color: var(--medal); font-size: 20px; font-weight: 750; }
+    .podium-portrait::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--medal); border-radius: inherit; }
+    @supports (background-clip:text) or (-webkit-background-clip:text) {
+      @media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+        .rank-table tr[data-podium] .rank-name {
+          color: transparent; background-image: linear-gradient(110deg, var(--ink) 36%, #966634 50%, var(--ink) 64%);
+          background-size: 300% 100%; -webkit-background-clip: text; background-clip: text;
+          animation: rank-name-sheen 3.2s ease-in-out infinite;
+        }
+        .rank-table tr[data-podium="2"] .rank-name { animation-delay: -1s; }
+        .rank-table tr[data-podium="3"] .rank-name { animation-delay: -2s; }
+      }
+    }
+    @keyframes runner-panel-in {
+      from { opacity:.32; transform:translateY(6px) scale(.978); }
+      to { opacity:1; transform:none; }
+    }
+    @keyframes runner-card-in {
+      from { opacity:0; transform:translateY(9px) scale(.96,.91); }
+      70% { opacity:1; transform:translateY(0) scale(1,1.008); }
+      to { opacity:1; transform:none; }
+    }
+    @keyframes runner-scrim-in { from { opacity:0; } to { opacity:1; } }
+    @media (prefers-reduced-motion:no-preference) {
+      dialog[open]:not(#reward-dialog) { animation:runner-panel-in .17s ease-out; }
+      :root[data-ui-motion="on"] dialog[open] :is(.release-entry, #rank-list > tr):nth-child(-n+7) {
+        animation:runner-card-in .235s ease-out var(--card-delay, 0s) backwards;
+      }
+      :is(.release-entry, #rank-list > tr):nth-child(2) { --card-delay: .055s; }
+      :is(.release-entry, #rank-list > tr):nth-child(3) { --card-delay: .110s; }
+      :is(.release-entry, #rank-list > tr):nth-child(4) { --card-delay: .165s; }
+      :is(.release-entry, #rank-list > tr):nth-child(5) { --card-delay: .220s; }
+      :is(.release-entry, #rank-list > tr):nth-child(6) { --card-delay: .275s; }
+      :is(.release-entry, #rank-list > tr):nth-child(7) { --card-delay: .330s; }
+      /* The reward preview is a Unity cutout. Fade its siblings without moving the window. */
+      #reward-dialog[open] :is(.reward-heading > *, .reward-details, .reward-actions) {
+        animation:runner-scrim-in .15s ease-out backwards;
+      }
+      #reward-dialog[open] .reward-details { animation-delay:.055s; }
+      #reward-dialog[open] .reward-actions { animation-delay:.11s; }
+      dialog[open]::backdrop { animation:runner-scrim-in .18s ease-out; }
+      @supports (transition-behavior:allow-discrete) {
+        dialog:not(#reward-dialog) { transition:opacity .12s, display .12s allow-discrete, overlay .12s allow-discrete; }
+        dialog:not([open]) { opacity:0; pointer-events:none; }
+      }
+    }
+    :root[data-ui-motion="off"] :is(dialog, dialog *),
+    :root[data-ui-motion="off"] dialog::backdrop,
+    :root[data-ui-motion="off"] dialog *::before,
+    :root[data-ui-motion="off"] dialog *::after {
+      animation:none !important; transition:none !important;
+    }
+    @keyframes rank-name-sheen { 0%,25% { background-position: 100% 0; } 75%,100% { background-position: 0 0; } }
+    .rank-progress { border: 1px solid var(--hair); border-radius: 3px; padding: 10px; }
+    .rank-footer { display: grid; gap: 7px; min-width: 0; }
+    .rank-local { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; margin: 0; }
+    .rank-local dt { font-size: 15px; font-weight: 700; }
+    .rank-local dd { margin: 0; font: 650 15px var(--digits); }
+    .rank-local dd span + span::before { content: " · "; }
+    #rank-my, #rank-last-run, #rank-status, .rank-empty { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    @media (max-height: 600px) {
+      dialog { --dialog-gap: 9px; }
+      .rank-panel { gap: 6px; padding: 8px 12px 10px; }
+      .rank-progress { padding: 6px 8px; }
+    }
+    @media (orientation: landscape) and (max-height: 440px) {
+      #rank-dialog, #update-dialog {
+        --game-width: 100vw; --gutter: 0px; --dialog-width: 420px;
+        --content-left: var(--safe-left); --content-right: var(--safe-right);
+      }
+      #update-dialog .rank-panel::before, #update-dialog .release-scroll-tip { display: none; }
+      #update-dialog .rank-header h2 { font-size: 20px; }
+      #rank-dialog .rank-panel::before { display: none; }
+      #rank-dialog .rank-summary { margin-top: 4px; }
+      #rank-dialog .rank-tabs button { min-height: 36px; padding-inline: 8px; font-size: 13px; }
+      #rank-dialog #rank-rule { margin: 0; line-height: 1.1; }
+      #rank-dialog .rank-footer { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: center; }
+      #rank-dialog .rank-local :is(dt, dd) { font-size: 13px; }
+      #rank-dialog .rank-footer .rank-actions { grid-column: 2; grid-row: 1; }
+      #rank-dialog #rank-status { grid-column: 1/-1; }
+    }
+  </style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <main id="game">
+    <canvas id="canvas" width="540" height="960" tabindex="0" aria-label="EpicRunner"></canvas>
+    <canvas id="quality-frame" aria-hidden="true" hidden></canvas>
+    <div id="control-bounds" aria-hidden="true"></div>
+    <section id="loading" aria-label="游戏加载">
+      <div class="emblem" aria-hidden="true"><svg viewBox="0 0 120 120"><path fill="#3b829e" d="M20 55 32 27 62 17 91 31 102 57 97 84 78 96 40 93 23 78Z"/><path fill="#72c5df" d="m32 27 30-10 29 14-8 23-48-2Z"/><path fill="#1e3e56" d="m23 58 80-1-6 27-18 12-39-3-17-15Z"/><path fill="#92eff4" d="m32 60 59-1-5 17-48-1Z"/><path fill="#dcf7f1" d="m39 62 17 0-3 6-16 0Z"/><path fill="#4e9bb6" d="m43 84 33 0-4 14-24-1Z"/></svg></div>
+      <h1 class="loading-title">三线突围</h1><p class="subtitle">RunnerGame</p>
+      <div class="track" role="progressbar" aria-label="加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><div id="fill"></div></div>
+      <div class="progress-row"><span id="status" role="status" aria-live="polite">正在准备启动…</span><span id="percent">0%</span></div>
+      <div class="progress-row" id="download-info" hidden><span id="download-budget"></span><span id="download-speed" hidden></span></div>
+      <button id="retry" hidden>重新加载</button>
+      <div class="road" aria-hidden="true"><i></i><i></i><i></i></div>
+    </section>
+    <div id="save-status" role="status" aria-live="polite" hidden></div>
+    <button id="enable-menu-audio" type="button" hidden>点击开启声音</button>
+    <div id="version-entry">
+      <span id="version">v3.2.4</span>
+      <button id="show-updates" type="button" aria-haspopup="dialog" aria-controls="update-dialog" aria-label="查看版本更新记录">
+        <span class="version-number">v3.2.4</span>
+      </button>
+      <span id="release-new" aria-hidden="true" hidden>NEW</span>
+    </div>
+  </main>
+  <script id="runner-boot-guard">
+    // Keep this independent of the game scripts so even a parse failure has a visible exit.
+    (function () {
+      var retry = document.getElementById('retry');
+      var status = document.getElementById('status');
+      retry.onclick = function () { location.reload(); };
+      document.addEventListener('DOMContentLoaded', function () {
+        if (!window.RunnerLoading) {
+          status.textContent = '启动脚本未能运行，请更新系统和 B 站 App，或在电脑上打开游戏。';
+          retry.hidden = false;
+        }
+      });
+      // A stalled script request may prevent DOMContentLoaded itself. Never reload automatically.
+      var loading = document.getElementById('loading');
+      function watch() {
+        var last = status.textContent + loading.getAttribute('data-progress');
+        setTimeout(function () {
+          if (loading.hidden || !retry.hidden || document.querySelector('dialog[open]')) return;
+          if (last === status.textContent + loading.getAttribute('data-progress')) retry.hidden = false;
+          else watch();
+        }, 30000);
+      }
+      watch();
+    })();
+  </script>
+  <script id="runner-dialogs">
+    window.RunnerDialogs = (() => {
+      // A save warning may cover another panel. Only the top one receives input.
+      const stack = [], backdrop = document.createElement('div');
+      backdrop.className = 'runner-backdrop';
+      function sync() {
+        const top = stack[stack.length - 1];
+        if (!top) { backdrop.remove(); return; }
+        for (const panel of stack) panel.setAttribute('aria-modal', String(panel === top));
+        backdrop.dataset.for = top.id;
+        if (!backdrop.isConnected) document.body.appendChild(backdrop);
+        if (!top.contains(document.activeElement)) {
+          const control = top.querySelector('button:not([hidden]):enabled, a[href]:not([hidden])');
+          if (control) control.focus({preventScroll:true});
+        }
+      }
+      function show(panel) {
+        if (panel.hasAttribute('open')) return;
+        if (!stack.length && typeof panel.showModal === 'function' && typeof panel.close === 'function') {
+          // Some WebViews expose the API but reject modal presentation.
+          try { panel.showModal(); } catch {}
+          if (panel.hasAttribute('open')) return;
+        }
+        // Existing game callbacks and the Unity bridge read the reflected open property.
+        if (!('open' in panel)) Object.defineProperty(panel, 'open', {
+          get() { return this.hasAttribute('open'); }
+        });
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('data-fallback-modal', '');
+        panel.setAttribute('open', '');
+        stack.push(panel);
+        sync();
+      }
+      function close(panel) {
+        if (!panel.hasAttribute('open')) return;
+        const index = stack.indexOf(panel);
+        if (index < 0) { panel.close(); return; }
+        stack.splice(index, 1);
+        panel.removeAttribute('open');
+        panel.removeAttribute('data-fallback-modal');
+        panel.removeAttribute('aria-modal');
+        panel.removeAttribute('role');
+        sync();
+        panel.dispatchEvent(new Event('close'));
+      }
+      return {show, close};
+    })();
+  </script>
+  <dialog id="play-environment" aria-labelledby="play-environment-title" aria-describedby="play-environment-copy">
+    <svg class="toy-header-arrow" viewBox="0 0 64 51" aria-hidden="true" focusable="false">
+      <path d="M5 43 Q32 44 49 18 L39 16 L55 3 L60 24 L53 21 Q36 50 5 48 Z" fill="#ff6699" stroke="#fff4ea" stroke-width="2" stroke-linejoin="round"/>
+    </svg>
+    <section class="rank-panel">
+      <header class="rank-header"><h2 id="play-environment-title">请在 B 站游玩</h2></header>
+      <div class="rank-info">
+        <p class="rank-open-copy" id="play-environment-copy">打开《三线突围》的哔哩哔哩官方游戏页，即可开始挑战。</p>
+        <p class="rank-open-copy" id="play-wechat" hidden></p>
+        <p id="play-copy-result" role="status"></p>
+        <input id="play-copy-manual" type="text" readonly aria-label="游戏链接" hidden>
+      </div>
+      <footer class="rank-actions">
+        <a id="play-open-web" href="https://www.bilibili.com/toy/RunnerGame/index.html" target="_blank" rel="noopener">前往 B 站游玩</a>
+        <a id="play-open-app" hidden>打开 B 站 App</a>
+        <button id="play-copy-link" type="button">复制游戏链接</button>
+      </footer>
+    </section>
+  </dialog>
+  <dialog id="update-dialog" aria-labelledby="update-title">
+    <section class="rank-panel">
+      <header class="rank-header"><h2 id="update-title">版本更新记录</h2><button type="button" id="update-close" class="dialog-close" aria-label="关闭更新记录">×</button></header>
+      <div class="release-summary">
+        <span>首发上线 <time id="release-launch"></time></span>
+        <span>共 <b id="release-iterations">—</b></span>
+        <span id="release-online"></span>
+      </div>
+      <div class="release-entries" data-omitted-releases="5" tabindex="0" aria-label="历次版本更新">
+        <!-- Prepend player-facing updates in newest-first order, using a unique data-release ID for every new entry. -->
+        <article class="release-entry" data-release="3.2.4">
+          <h3>v3.2.4 <time datetime="2026-12-26">2026-12-26</time><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">减少画质和阴影反复切换。</strong>画质提升后如果很快又掉帧，游戏会延长下次提升画质的等待时间。</p>
+        </article>
+        <article class="release-entry" data-release="3.2.3">
+          <h3>v3.2.3 <time datetime="2026-12-26">2026-12-26</time><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">手机和平板全程自动调节画质。</strong>持续掉帧时降低场景清晰度并关闭阴影，帧率稳定后逐档恢复。</p>
+        </article>
+        <article class="release-entry" data-release="3.2.2">
+          <h3>v3.2.2 <time datetime="2026-12-26">2026-12-26</time><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">iPhone 和 iPad 默认恢复高清画质。</strong>战斗掉帧时自动降低场景分辨率，帧率稳定后逐级恢复，文字和按钮保持清晰。</p>
+        </article>
+        <article class="release-entry" data-release="3.2.1">
+          <h3>v3.2.1 <time datetime="2026-12-26">2026-12-26</time><span class="release-kind fix">修复</span><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">修复部分手机切回游戏后画面消失的问题。</strong>优化战斗流畅度，云存档读取超时后自动重试。</p>
+        </article>
+        <article class="release-entry" data-release="3.2.0">
+          <h3>v3.2.0 <time datetime="2026-12-25">2026-12-25</time><span class="release-kind addition">新增</span><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">新增红色武器「赤牙熔铳」和流彩武器「星轨回环」。</strong>增强「虹翼星梭」，白虹可击中主目标周围更多敌人。</p>
+        </article>
+        <article class="release-entry" data-release="3.1.3">
+          <h3>v3.1.3 <time datetime="2026-12-24">2026-12-24</time><span class="release-kind">优化</span></h3>
+          <p>白虹突围失败后可从本段重试。第 15 波提前预告右路补给、冰刺和狂暴，加特林罐更容易击破。</p>
+        </article>
+        <article class="release-entry" data-release="3.1.2">
+          <h3>v3.1.2 <time datetime="2026-12-21">2026-12-21</time><span class="release-kind fix">修复</span></h3>
+          <p>修复部分旧版手机启动时白屏、加载卡住和弹窗按钮被遮挡的问题。资源加载失败后可重新加载。</p>
+        </article>
+        <article class="release-entry" data-release="3.1.1">
+          <h3>v3.1.1 <time datetime="2026-12-21">2026-12-21</time><span class="release-kind fix">修复</span></h3>
+          <p>修复部分设备启动时被空白弹窗挡住、无法进入游戏的问题。</p>
+        </article>
+        <article class="release-entry" data-release="3.1.0">
+          <h3>v3.1.0 <time datetime="2026-12-21">2026-12-21</time><span class="release-kind addition">新增</span><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">三种模式新增 BOSS 狂暴机制。</strong>新增关卡和波次进度条，增强命中音效与击败反馈，调整第二章灯光。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.10">
+          <h3>v3.0.10 <time datetime="2026-12-20">2026-12-20</time><span class="release-kind">优化</span></h3>
+          <p>白虹突围首通后，大厅新增手枪强化引导。攻防·无尽的加特林武器罐更容易击破。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.9">
+          <h3>v3.0.9 <time datetime="2026-12-20">2026-12-20</time><span class="release-kind">优化</span></h3>
+          <p>攻防·无尽后期挑战升级，越往后敌群和 BOSS 越强。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.8">
+          <h3>v3.0.8 <time datetime="2026-12-19">2026-12-19</time><span class="release-kind">优化</span></h3>
+          <p>优化大厅提示，减少重复弹窗。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.7">
+          <h3>v3.0.7 <time datetime="2026-12-19">2026-12-19</time><span class="release-kind">优化</span></h3>
+          <p>优化启动流程，再次进入游戏时直达大厅。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.6">
+          <h3>v3.0.6 <time datetime="2026-12-19">2026-12-19</time><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">流彩武器「虹翼星梭」增强。白虹瞬爆可额外造成伤害，折射范围扩大，最多命中 10 个目标。</strong></p>
+        </article>
+        <article class="release-entry" data-release="3.0.5">
+          <h3>v3.0.5 <time datetime="2026-12-19">2026-12-19</time><span class="release-kind">优化</span></h3>
+          <p>优化体验关开局节奏和首领战，奖励飞回更快，每件都有拾取音效。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.4">
+          <h3>v3.0.4 <time datetime="2026-12-19">2026-12-19</time><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">优化流彩武器「虹翼星梭」的伤害设计。</strong></p>
+        </article>
+        <article class="release-entry" data-release="3.0.2">
+          <h3>v3.0.2 <time datetime="2026-12-19">2026-12-19</time><span class="release-kind addition">新增</span></h3>
+          <p><strong class="release-important">新增开场体验关「白虹突围」</strong>。击碎流彩罐，集结小队，迎战重装首领与铁钳巨蝎。可在出战模式中重玩。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.1">
+          <h3>v3.0.1 <time datetime="2026-12-18">2026-12-18</time><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">虹翼星梭的白虹改为瞬间爆发。</strong>命中孤立目标时聚焦，遇到敌群时向附近敌人折射。</p>
+        </article>
+        <article class="release-entry" data-release="3.0.0">
+          <h3>v3.0.0 <time datetime="2026-12-18">2026-12-18</time><span class="release-kind addition">新增</span><span class="release-kind">优化</span></h3>
+          <p><strong class="release-important">新增流彩武器「虹翼星梭」</strong>，上线7日签到。<strong class="release-important">重新设计4章场景</strong>，增加界面动效。优化关卡设计。优化武器技能，优化武器界面伤害显示。<strong class="release-important">重置 BOSS 技能效果</strong>，新增 BOSS 击败音效。队伍随火力换装，排行榜显示参与人数。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.20">
+          <h3>v2.0.20 <time datetime="2026-12-12">2026-12-12</time><span class="release-kind addition">新增</span></h3>
+          <p>攻防·无尽武器掉落弹框新增收集提示和已获得武器数量。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.19">
+          <h3>v2.0.19 <time datetime="2026-12-11">2026-12-11</time><span class="release-kind">优化</span><span class="release-kind fix">修复</span></h3>
+          <p>局内火力统一使用 K / M / B 缩写，优化弹框配色，修复 BOSS 结算切换时的振动中断。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.18">
+          <h3>v2.0.18 <time datetime="2026-12-11">2026-12-11</time><span class="release-kind addition">新增</span><span class="release-kind">优化</span></h3>
+          <p>增加章节战役金钱引导，优化局内战力显示，调整攻防·无尽模式 BOSS 血量。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.15">
+          <h3>v2.0.15 <time datetime="2026-12-11">2026-12-11</time><span class="release-kind">优化</span></h3>
+          <p>统一BOSS弱点判定，更新手枪特效、商店解锁提示与物资说明。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.14">
+          <h3>v2.0.14 <time datetime="2026-12-11">2026-12-11</time><span class="release-kind">优化</span></h3>
+          <p>优化部分 UI 设计</p>
+        </article>
+        <article class="release-entry" data-release="2.0.13">
+          <h3>v2.0.13 <time datetime="2026-12-11">2026-12-11</time><span class="release-kind">优化</span></h3>
+          <p>出战模式弹框突出显示战役·无尽的解锁关卡。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.12">
+          <h3>v2.0.12 <time datetime="2026-12-10">2026-12-10</time><span class="release-kind">新增</span><span class="release-kind">优化</span></h3>
+          <p>局内可点击武器查看实时属性和加成。物资到账时显示提示，商店新增首次强化引导。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.11">
+          <h3>v2.0.11 <time datetime="2026-12-10">2026-12-10</time><span class="release-kind">优化</span></h3>
+          <p>攻防·无尽的敌人耐久按波次成长，强化队伍后更容易感受到火力提升。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.10">
+          <h3>v2.0.10 <time datetime="2026-12-10">2026-12-10</time><span class="release-kind">优化</span></h3>
+          <p>精简攻防·无尽玩法说明，方便出战前查看三路分工和物资规则。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.9">
+          <h3>v2.0.9 <time datetime="2026-12-10">2026-12-10</time><span class="release-kind">优化</span></h3>
+          <p>攻防·无尽说明新增BOSS战耐久对照，更新物资移动和BOSS招式提示。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.8">
+          <h3>v2.0.8 <time datetime="2026-12-10">2026-12-10</time><span class="release-kind">优化</span></h3>
+          <p>调整攻防·无尽的增援门和换区节奏，加快清场时最后一个玻璃罐入场。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.7">
+          <h3>v2.0.7 <time datetime="2026-12-10">2026-12-10</time><span class="release-kind">优化</span></h3>
+          <p>调整攻防·无尽模式增援门刷新规则，新增武器掉落表。更新持枪动作和战斗配乐。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.6">
+          <h3>v2.0.6 <time datetime="2026-12-09">2026-12-09</time><span class="release-kind">优化</span><span class="release-kind fix">Bug 修复</span></h3>
+          <p>修复模式说明底部遮挡。暂停默认展开设置，提高战斗配乐音量。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.5">
+          <h3>v2.0.5 <time datetime="2026-12-09">2026-12-09</time><span class="release-kind">优化</span></h3>
+          <p>首次出战显示滑动引导，强化满级标记 MAX。新增战斗配乐，加高模式说明。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.4">
+          <h3>v2.0.4 <time datetime="2026-12-09">2026-12-09</time><span class="release-kind">优化</span><span class="release-kind fix">Bug 修复</span></h3>
+          <p>调整攻防·无尽模式强度，修复商店火力强化未加成。补齐四章敌人与BOSS，新增图文说明和结算强化。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.3">
+          <h3>v2.0.3 <time datetime="2026-12-08">2026-12-08</time><span class="release-kind">优化</span></h3>
+          <p>日蚀脉冲枪改用金色环形弹效，三种模式统一滑动手感，修复弹框打开时版本号错位。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.2">
+          <h3>v2.0.2 <time datetime="2026-12-08">2026-12-08</time><span class="release-kind">优化</span></h3>
+          <p>在支持屏幕常亮的设备上，切回游戏后会自动恢复常亮。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.1">
+          <h3>v2.0.1 <time datetime="2026-12-08">2026-12-08</time><span class="release-kind">优化</span></h3>
+          <p>BOSS技能落地新增爆炸声。持续命中时，血量数字更易读；模式入口标记新增的攻防·无尽。</p>
+        </article>
+        <article class="release-entry" data-release="2.0.0">
+          <h3>v2.0.0 <time datetime="2026-12-08">2026-12-08</time><span class="release-kind addition">新增</span></h3>
+          <p>新模式 <strong class="release-mode">攻防·无尽</strong> · 破门增援、争夺物资、挑战BOSS。新增日蚀脉冲枪与BOSS掉落。</p>
+        </article>
+        <article class="release-entry" data-release="1.0.32">
+          <h3>v1.0.32 <time datetime="2026-12-04">2026-12-04</time><span class="release-kind">优化</span></h3>
+          <p>无尽敌群逐波强化，注意躲避支援炮击。后段BOSS装甲抵御集火，核心暴露时集中攻击更有效。</p>
+        </article>
+        <article class="release-entry" data-release="1.0.31">
+          <h3>v1.0.31 <time datetime="2026-12-04">2026-12-04</time><span class="release-kind addition">新增</span></h3>
+          <p>新增护送车投放模块。通关高亮新解锁，增减员提示跟随队伍。电脑端新增声音开启提示。</p>
+        </article>
+        <article class="release-entry" data-release="1.0.30">
+          <h3>v1.0.30 <time datetime="2026-12-04">2026-12-04</time><span class="release-kind">优化</span></h3>
+          <p>游戏提示置顶，避免 FPS 遮挡。</p>
+        </article>
+        <article class="release-entry" data-release="1.0.29">
+          <h3>v1.0.29 <time datetime="2026-12-04">2026-12-04</time><span class="release-kind">优化</span></h3>
+          <p>首关仅教滑动，游戏提示换为深底白字。强化等级常驻，绿色标出下一级提升。榜单分隔线对齐。</p>
+        </article>
+        <article class="release-entry" data-release="1.0.28">
+          <h3>v1.0.28 <time datetime="2026-12-04">2026-12-04</time><span class="release-kind fix">Bug 修复</span></h3>
+          <p>修复排行榜头像空缺。底部入口改为「装备」，首关滑动后收起移动提示。</p>
+        </article>
+        <article class="release-entry" data-release="1.0.25">
+          <h3>v1.0.25 <time datetime="2026-12-04">2026-12-04</time><span class="release-kind feature">首发</span></h3>
+          <p>武器强化新增光效和音效。无尽敌群增援，第三、四章新增战斗路段。启动时可查看下载速度。</p>
+        </article>
+      </div>
+      <p class="release-scroll-tip" hidden>向上滑动查看更早记录</p>
+    </section>
+  </dialog>
+  <script>
+    (() => {
+      const key = 'RunnerGame.firstDay.3.2.4' +
+        (new URLSearchParams(location.search).get('qa') === '1' ? '.qa' : '');
+      // A device-local first-day sample. Dates follow the Toy audience's UTC+8 calendar.
+      const dayOf = ms => Math.floor((ms + 8 * 3600000) / 86400000);
+      let data, active = false, since = null, lastWall = 0;
+      try { data = JSON.parse(localStorage.getItem(key)); } catch (_) {}
+      if (!data || !Number.isFinite(data.day) || !Number.isFinite(data.battleMs)) data = null;
+      function flush() {
+        const now = Date.now(), stamp = performance.now();
+        if (data && since !== null) {
+          const end = (data.day + 1) * 86400000 - 8 * 3600000;
+          const insideDay = Math.max(0, end - lastWall);
+          data.battleMs += Math.round(Math.max(0, Math.min(stamp - since, insideDay)));
+        }
+        since = data && active && !document.hidden && dayOf(now) === data.day ? stamp : null;
+        lastWall = now;
+        if (data) try { localStorage.setItem(key, JSON.stringify(data)); } catch (_) {}
+      }
+      function record(action, level) {
+        if (!data && action.startsWith('ready-'))
+          data = {day:dayOf(Date.now()), newPlayer:action==='ready-new',
+            inApp:/BiliApp|bili-universal/i.test(navigator.userAgent), quality:window.EpicRunnerGraphics && window.EpicRunnerGraphics.getQuality(),
+            starts:0, firstStarts:0,
+            moved:false, picked:false, won:false, secondStarted:false, battleMs:0};
+        if (!data) return;
+        if (dayOf(Date.now()) === data.day) {
+          if (action === 'start') {
+            data.starts++;
+            if (level === 1) data.firstStarts++;
+            if (level === 2) data.secondStarted = true;
+          }
+          if (level === 1 && action === 'move') data.moved = true;
+          if (level === 1 && action === 'pickup') data.picked = true;
+          if (level === 1 && action === 'Won') data.won = true;
+        }
+        if (['Playing','Boss','BossLoot'].includes(action)) active = true;
+        if (['Menu','Preparing','Lost','Won','Choice','Paused'].includes(action)) active = false;
+        flush();
+      }
+      document.addEventListener('visibilitychange', flush);
+      window.addEventListener('pagehide', () => { flush(); since = null; });
+      window.addEventListener('pageshow', event => { if (event.persisted) flush(); });
+      setInterval(() => { if (since !== null) flush(); }, 10000);
+      window.RunnerFirstDay = {record};
+    })();
+  </script>
+  <dialog id="rank-open-notice" aria-labelledby="rank-open-title" aria-describedby="rank-open-copy">
+    <section class="rank-panel">
+      <div class="dialog-kicker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h10v5a5 5 0 0 1-10 0zM7 5H3v2a4 4 0 0 0 5 4m9-6h4v2a4 4 0 0 1-5 4m-4 2v5m-5 2h10"/></svg> 排行榜</div>
+      <button type="button" id="rank-open-close" class="dialog-close" aria-label="关闭提示">×</button>
+      <header class="rank-header"><h2 id="rank-open-title">请在 B 站打开</h2></header>
+      <div class="rank-info">
+        <p class="rank-open-copy" id="rank-open-copy">在哔哩哔哩打开《三线突围》，即可查看排名并参与战役榜。</p>
+        <p class="rank-open-copy" id="rank-open-wechat" hidden>微信内可点击右上角「…」，选择「在浏览器打开」，或使用页面上的「B站内打开」。</p>
+        <p id="rank-copy-result" role="status"></p>
+        <input id="rank-copy-manual" type="text" readonly aria-label="游戏链接" hidden>
+      </div>
+      <footer class="rank-actions">
+        <button class="primary" id="rank-open-copy-link" type="button">复制游戏链接</button>
+        <a class="rank-open-link" id="rank-open-app" hidden>打开 B 站 App</a>
+        <button type="button" id="rank-open-cancel">继续游玩</button>
+      </footer>
+    </section>
+  </dialog>
+  <script id="epic-runner-frame-cap">
+    (() => {
+      // Unity 2022's WebGL player can follow the host refresh rate on high-refresh displays.
+      // This iframe owns its callbacks. Use native paint timing with a 60 Hz update budget.
+      const requestNative = window.requestAnimationFrame.bind(window);
+      const cancelNative = window.cancelAnimationFrame.bind(window);
+      const interval = 1000 / 60;
+      const callbacks = new Map();
+      let handle = 0, nextFrame = 0, nextId = 1;
+
+      function tick(now) {
+        handle = 0;
+        if (now + .35 >= nextFrame) {
+          // Skip missed intervals instead of issuing a burst when a slow frame finishes.
+          nextFrame = now - nextFrame >= interval ? now + interval : nextFrame + interval;
+          for (const id of Array.from(callbacks.keys())) {
+            const callback = callbacks.get(id);
+            if (!callback) continue;
+            callbacks.delete(id);
+            try { callback(now); }
+            catch (error) { queueMicrotask(() => { throw error; }); }
+          }
+        }
+        if (callbacks.size && !handle) handle = requestNative(tick);
+      }
+
+      window.requestAnimationFrame = callback => {
+        if (typeof callback !== 'function') throw new TypeError('Frame callback must be a function');
+        const id = nextId++;
+        callbacks.set(id, callback);
+        if (!handle) handle = requestNative(tick);
+        return id;
+      };
+      window.cancelAnimationFrame = id => {
+        callbacks.delete(id);
+        if (!callbacks.size && handle) {
+          cancelNative(handle);
+          handle = 0;
+        }
+      };
+    })();
+  </script>
+  <dialog id="rank-dialog" aria-labelledby="rank-title" aria-describedby="rank-rule">
+    <section class="rank-panel">
+      <header class="rank-header">
+        <div>
+          <h2 id="rank-title">排行榜</h2>
+          <div class="rank-tabs" role="tablist" aria-label="排行榜类型">
+            <button type="button" role="tab" id="rank-tab-lane" aria-controls="rank-results" aria-selected="true">攻防·无尽</button>
+            <button type="button" role="tab" id="rank-tab-campaign" aria-controls="rank-results" aria-selected="false" tabindex="-1">章节战役</button>
+            <button type="button" role="tab" id="rank-tab-endless" aria-controls="rank-results" aria-selected="false" tabindex="-1">战役·无尽</button>
+          </div>
+          <div class="rank-summary">
+            <p id="rank-rule">先比关数，再比累计最快用时</p>
+            <span id="rank-participants" aria-live="polite" aria-atomic="true" hidden>共 <strong id="rank-total"></strong> 人参与</span>
+          </div>
+        </div>
+        <button type="button" id="rank-close" class="dialog-close" aria-label="关闭排行榜">×</button>
+      </header>
+      <div role="tabpanel" id="rank-results" aria-labelledby="rank-tab-lane">
+        <div class="rank-table">
+          <div class="rank-scroll" tabindex="0" aria-label="排行榜前 100 名">
+            <table aria-label="排行榜前 100 名">
+              <thead><tr><th scope="col">名次</th><th scope="col">B站玩家</th><th scope="col" id="rank-count-header">已通关</th><th scope="col" id="rank-time-header" hidden>总用时</th></tr></thead>
+              <tbody id="rank-list"></tbody>
+            </table>
+            <p id="rank-list-error" class="rank-empty" role="status"></p>
+          </div>
+        </div>
+        <footer class="rank-footer">
+          <div class="rank-progress">
+            <dl class="rank-local"><dt>我的进度</dt><dd id="rank-local-result" aria-label="存档已通关和总用时"><span id="rank-local-count">0 / 20</span><span id="rank-local-time">—</span></dd></dl>
+            <p id="rank-last-run" hidden></p>
+            <p id="rank-my" aria-live="polite"></p>
+          </div>
+          <p id="rank-status" role="status" hidden></p>
+          <div class="rank-actions">
+            <button type="button" id="rank-refresh">刷新榜单</button>
+            <button type="button" id="rank-sync" title="同步到当前登录的 B站账号">同步存档成绩</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+  </dialog>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const edges = ['top', 'right', 'bottom', 'left'];
+      let subscription, readOnResize, generation = 0, resizeTimer;
+      let resolveSdk;
+      window.EpicRunnerToyReady = new Promise(resolve => { resolveSdk = resolve; });
+
+      function apply(state) {
+        const area = state && state.safeArea;
+        if (!area || !edges.every(edge => Number.isFinite(area[edge]) && area[edge] >= 0)) return false;
+        for (const edge of edges) root.style.setProperty('--safe-' + edge, area[edge] + 'px');
+        return true;
+      }
+
+      async function connect() {
+        const sdk = window.toy;
+        if (!sdk) return;
+        const session = ++generation;
+        let notifications = 0, reads = 0;
+        async function read() {
+          const request = ++reads, previous = notifications;
+          try {
+            const state = await sdk.getContainerState();
+            if (session === generation && request === reads && previous === notifications) apply(state);
+          } catch { /* Non-App browsers use the normal page layout. */ }
+        }
+        try {
+          if (await sdk.isSupport('onContainerChange') && session === generation) {
+            subscription = sdk.onContainerChange(state => {
+              if (session === generation && apply(state)) notifications++;
+            });
+          }
+        } catch { /* Older clients may support only the snapshot API. */ }
+        if (session !== generation) return;
+        try {
+          if (await sdk.isSupport('getContainerState') && session === generation) {
+            if (!subscription) readOnResize = read;
+            if (!notifications) read();
+          }
+        } catch { /* The SDK is optional for local and Web play. */ }
+      }
+      function refreshBounds() {
+        clearTimeout(resizeTimer);
+        if (readOnResize) resizeTimer = setTimeout(readOnResize, 100);
+      }
+      window.addEventListener('resize', refreshBounds);
+      window.addEventListener('orientationchange', refreshBounds);
+      let active = true;
+      window.addEventListener('pagehide', () => {
+        active = false;
+        generation++;
+        if (typeof subscription === 'function') subscription();
+        subscription = readOnResize = undefined;
+        clearTimeout(resizeTimer);
+      });
+      window.addEventListener('pageshow', event => {
+        active = true;
+        if (event.persisted) connect();
+      });
+      if (window.toy) { resolveSdk(window.toy); connect(); }
+      else {
+        const script = document.createElement('script');
+        script.async = true;
+        script.src = 'https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js';
+        script.onload = () => { resolveSdk(window.toy || null); if (active) connect(); };
+        script.onerror = () => resolveSdk(null);
+        document.head.appendChild(script);
+      }
+    })();
+  </script>
+  <dialog id="save-dialog" aria-labelledby="save-title">
+    <section class="rank-panel">
+      <h2 id="save-title">游戏存档</h2>
+      <p id="save-message" role="status"></p>
+      <footer class="rank-actions"><button type="button" id="save-skip" hidden>从头开始</button><button type="button" id="save-retry">重试</button></footer>
+    </section>
+  </dialog>
+  <script>
+    window.EpicRunnerMenuAudio = (() => {
+      const button = document.getElementById('enable-menu-audio');
+      let context = null, requested = false;
+      function waiting() {
+        return requested && !document.hidden && context &&
+          (context.state === 'suspended' || context.state === 'interrupted');
+      }
+      function paint() { button.hidden = !waiting(); }
+      function resume() {
+        if (waiting()) context.resume().then(paint, paint);
+      }
+      function onGesture(event) { if (event.isTrusted) resume(); }
+      // Capture also covers keyboard navigation and clicks on controls outside the Unity canvas.
+      for (const name of ['pointerdown', 'pointerup', 'keydown', 'click'])
+        document.addEventListener(name, onGesture, true);
+      document.addEventListener('visibilitychange', paint);
+      return {
+        setPlayback(next, enabled) {
+          if (context !== next) {
+            if (context) context.removeEventListener('statechange', paint);
+            context = next;
+            if (context) context.addEventListener('statechange', paint);
+          }
+          requested = enabled;
+          paint();
+          resume();
+        }
+      };
+    })();
+  </script>
+  <script id="runner-lifecycle">
+    window.EpicRunnerLifecycle = (() => {
+      let away = false, frozen = false, blurred = false, listener;
+      const hidden = () => document.hidden || away || frozen || blurred;
+      let last = hidden();
+      function publish() {
+        const next = hidden();
+        if (next === last) return;
+        last = next;
+        if (listener) listener(next);
+      }
+      document.addEventListener('visibilitychange', () => {
+        // Some mobile WebViews return to visible without issuing a window focus event.
+        if (!document.hidden) blurred = false;
+        publish();
+      });
+      window.addEventListener('blur', () => { blurred = true; publish(); });
+      window.addEventListener('focus', () => { blurred = false; publish(); });
+      window.addEventListener('pagehide', () => { away = true; publish(); });
+      window.addEventListener('pageshow', () => { away = frozen = blurred = false; publish(); });
+      document.addEventListener('freeze', () => { frozen = true; publish(); });
+      document.addEventListener('resume', () => { frozen = false; publish(); });
+      document.addEventListener('pointerdown', () => { blurred = false; publish(); }, true);
+      return { observe(callback) { listener = callback; return hidden(); } };
+    })();
+  </script>
+  <script id="runner-screen-awake">
+    window.addEventListener('runner-screen-awake', () => {
+      const policy = document.permissionsPolicy || document.featurePolicy;
+      if (!navigator.wakeLock || (policy && !policy.allowsFeature('screen-wake-lock'))) return;
+      let lock, requesting = false, onPage = true, retryTimer, retryDelay = 2000;
+      const visible = () => onPage && document.visibilityState === 'visible';
+      function retryWhenVisible() {
+        if (!visible() || retryTimer || lock) return;
+        retryTimer = setTimeout(() => { retryTimer = 0; acquire(); }, retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 60000);
+      }
+      async function acquire() {
+        if (!visible() || requesting || lock) return;
+        requesting = true;
+        try {
+          const next = await navigator.wakeLock.request('screen');
+          if (!visible()) { await next.release(); return; }
+          if (next.released) { retryWhenVisible(); return; }
+          lock = next;
+          clearTimeout(retryTimer);
+          retryTimer = 0;
+          retryDelay = 2000;
+          next.addEventListener('release', () => {
+            if (lock !== next) return;
+            lock = null;
+            retryWhenVisible();
+          }, {once:true});
+        } catch {
+          retryWhenVisible();
+        } finally {
+          requesting = false;
+          if (!lock) retryWhenVisible();
+        }
+      }
+      function release() {
+        clearTimeout(retryTimer);
+        retryTimer = 0;
+        retryDelay = 2000;
+        const held = lock;
+        lock = null;
+        if (held) held.release().catch(() => {});
+      }
+      document.addEventListener('visibilitychange', () => visible() ? acquire() : release());
+      document.addEventListener('pointerdown', acquire, {capture:true, passive:true});
+      window.addEventListener('focus', acquire);
+      window.addEventListener('pagehide', () => { onPage = false; release(); });
+      window.addEventListener('pageshow', () => { onPage = true; acquire(); });
+      acquire();
+    }, {once:true});
+  </script>
+  <script src="./campaign-save.js?v=3.2.4"></script>
+  <script id="runner-save-status">
+    (() => {
+      const badge = document.getElementById('save-status');
+      const labels = {reading:'正在读取 B 站云存档', local:'本机存档', preview:'预览存档', previewTemporary:'预览存档 · 本次有效', saving:'正在同步到 B 站',
+        synced:'B 站云端已同步', error:'存档待处理'};
+      const clock = new Intl.DateTimeFormat('zh-CN', {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+      window.EpicRunnerSaveStatus = {
+        set(state, detail) {
+          if (!labels[state]) return;
+          const label = state === 'synced' ? labels[state] + ' · ' + clock.format(Date.now()) : labels[state];
+          badge.dataset.state = state;
+          if (badge.textContent !== label) badge.textContent = label;
+          badge.title = detail || label;
+          badge.hidden = false;
+        }
+      };
+    })();
+  </script>
+  <script id="runner-save-session">
+    (() => {
+      const dialog = document.getElementById('save-dialog'), message = document.getElementById('save-message');
+      const button = document.getElementById('save-retry'), skip = document.getElementById('save-skip');
+      const app = EpicRunnerSaveBackend.isBiliApp(navigator.userAgent);
+      const official = EpicRunnerSaveBackend.isOfficialToyPage(location, window.top !== window, document.referrer);
+      const preview = EpicRunnerSaveBackend.isToyPreviewPage(location);
+      let storage;
+      try { storage = window.localStorage; } catch { /* An embedded Toy may disable local storage. */ }
+      let startGame, started = false, visibleError, leaving = false;
+      function closeNotice() {
+        visibleError = null;
+        skip.hidden = true;
+        RunnerDialogs.close(dialog);
+      }
+      function chooseImport(profile, remote) {
+        function summary(p) {
+          return '已通关 ' + (p.CompletedMask & 0xfffff).toString(2).replace(/0/g, '').length + ' 关，拥有 ' + p.Coins + ' 金钱';
+        }
+        message.textContent = remote
+          ? '当前 B 站账号' + summary(remote) + '。本机游客存档' + summary(profile) + '，仍可在退出账号后读取。'
+          : '当前 B 站账号还没有游玩进度。本机游客存档' + summary(profile) + '。要把这份进度导入当前账号吗？从头开始会保留游客存档。';
+        skip.hidden = !!remote;
+        button.disabled = false;
+        button.textContent = remote ? '继续云端进度' : '导入当前账号';
+        RunnerDialogs.show(dialog);
+        return new Promise(resolve => {
+          button.onclick = () => { closeNotice(); resolve(true); };
+          skip.onclick = () => { closeNotice(); resolve(false); };
+        });
+      }
+      async function start() {
+        await session.initialize();
+        closeNotice();
+        if (!started) { started = true; startGame(); }
+      }
+      function showProblem(error) {
+        visibleError = error || {};
+        const kind = visibleError.kind;
+        skip.hidden = true;
+        const reload = ['sdk', 'account', 'updated', 'tab', 'invalid', 'waiting'].includes(kind);
+        const conflict = kind === 'conflict';
+        message.textContent = kind ? error.message : session.cloud
+          ? '云存档暂时无法同步，请检查网络后重试。' : '本机存档无法读写，请检查浏览器存储权限和可用空间后重试。';
+        button.textContent = conflict ? '放弃本机修改并读取云存档' : kind === 'updated' ? '读取最新进度' : reload ? '重新加载' : '重试';
+        button.disabled = false;
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            if (conflict || reload) {
+              if (conflict) session.discardPending();
+              leaving = true; session.leave(); location.reload(); return;
+            }
+            if (!started) await start();
+            else if (session.dirty) await session.flush();
+            else await session.checkOnReturn(true);
+            closeNotice();
+          } catch (problem) { showProblem(problem); }
+        };
+        RunnerDialogs.show(dialog);
+      }
+      const session = EpicRunnerSaveBackend.create({
+        cloud: app || official, preview, allowGuest: official && !app, chooseImport: official && !app ? chooseImport : undefined,
+        storage, getSdk: () => window.toy || window.EpicRunnerToyReady,
+        token: () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''),
+        lock: navigator.locks ? (name, action) => navigator.locks.request(name, action) : undefined,
+        onProblem: showProblem,
+        onStatus: (state, detail) => window.EpicRunnerSaveStatus && window.EpicRunnerSaveStatus.set(state, detail),
+        onConfirmed: () => { if (visibleError && visibleError.kind === 'waiting') closeNotice(); }
+      });
+      dialog.addEventListener('cancel', event => event.preventDefault());
+      const flush = () => { if (started && !leaving && !visibleError && session.dirty) session.flush().catch(showProblem); };
+      const onReturn = () => { if (started && !leaving && !visibleError) session.checkOnReturn().catch(showProblem); };
+      document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); else onReturn(); });
+      window.addEventListener('pageshow', event => { if (event.persisted) onReturn(); });
+      window.addEventListener('pagehide', flush);
+      window.addEventListener('beforeunload', event => {
+        if (!leaving && session.dirty) { event.preventDefault(); event.returnValue = ''; }
+      });
+      window.EpicRunnerSave = {
+        prepare(run) { startGame = run; start().catch(showProblem); },
+        load() { return session.value; }, save(value, checkpoint = false) { return session.save(value, checkpoint); },
+        get confirmed() { return !visibleError && session.confirmed; },
+        refresh() { if (!visibleError) session.checkOnReturn().catch(showProblem); },
+        verifyRewardAccount: session.verifyRewardAccount,
+        async beforeRanking() {
+          try { await session.beforeRanking(); }
+          catch (error) { showProblem(error); throw error; }
+        },
+        reject() {
+          session.leave();
+          const message = '游戏无法读取这份存档，已停止写入。';
+          if (window.EpicRunnerSaveStatus) window.EpicRunnerSaveStatus.set('error', message);
+          showProblem({kind:'invalid', message});
+        },
+        official, preview, get cloud() { return session.cloud; }
+      };
+    })();
+  </script>
+  <dialog id="reward-dialog" aria-labelledby="reward-title" aria-describedby="reward-description">
+    <section class="reward-card">
+      <header class="reward-heading">
+        <p id="reward-category" class="dialog-kicker">互动奖励</p>
+        <h2 id="reward-title">互动奖励</h2>
+        <button type="button" id="reward-close" class="dialog-close" aria-label="关闭奖励">×</button>
+      </header>
+      <nav id="reward-options" aria-label="选择奖励" hidden>
+        <button type="button" data-reward="16" hidden>赤牙熔铳</button>
+        <button type="button" data-reward="8">虹翼星梭</button>
+        <button type="button" data-reward="4">日蚀脉冲枪</button>
+        <button type="button" data-reward="1">加特林</button>
+        <button type="button" data-reward="2">医疗员</button>
+      </nav>
+      <div class="reward-stage">
+        <div id="reward-model-window" aria-hidden="true">
+          <span class="reward-grade">紫</span>
+          <i class="reward-effect" data-side="left"></i><i class="reward-effect" data-side="right"></i>
+        </div>
+      </div>
+      <div class="reward-details">
+        <div class="reward-benefit-row"><p id="reward-benefit"></p><span id="reward-state"></span></div>
+        <p id="reward-description"></p>
+        <ul id="reward-states" aria-label="领取条件"></ul>
+        <p id="reward-message" role="status"></p>
+      </div>
+      <footer class="reward-actions">
+        <a id="reward-visit" class="primary" target="_blank" rel="noopener noreferrer"></a>
+        <a id="reward-visit-author" class="rank-open-link" target="_blank" rel="noopener noreferrer" hidden>前往作者主页</a>
+        <button type="button" id="reward-verify">重新验证互动</button>
+      </footer>
+    </section>
+  </dialog>
+  <script src="./campaign-prism.js?v=3.2.4"></script>
+  <script src="./campaign-rewards.js?v=3.2.4"></script>
+  <script id="runner-release-notes">
+    (() => {
+      const entry = document.getElementById('version-entry');
+      const button = document.getElementById('show-updates');
+      const badge = document.getElementById('release-new');
+      const dialog = document.getElementById('update-dialog');
+      const close = document.getElementById('update-close');
+      const notes = dialog.querySelectorAll('[data-release]');
+      const entries = Array.from(notes, note => note.dataset.release);
+      const launch = notes[notes.length - 1].querySelector('time').dateTime;
+      const launchLabel = document.getElementById('release-launch');
+      for (const date of dialog.querySelectorAll('.release-entry time')) date.textContent = date.dateTime.replace(/-/g, '.');
+      launchLabel.dateTime = launch;
+      launchLabel.textContent = launch.replace(/-/g, '.');
+      function refreshOnlineDays() {
+        const current = new Date(Date.now() + 8*3600000).toISOString().slice(0,10);
+        const days = Math.max(1, 1 + Math.floor((Date.parse(current)-Date.parse(launch))/86400000));
+        document.getElementById('release-online').textContent = '已上线 ' + days + ' 天';
+      }
+      refreshOnlineDays();
+      if (entries.length === 1) dialog.setAttribute('data-single-release', '');
+      else dialog.removeAttribute('data-single-release');
+      const releaseList = dialog.querySelector('.release-entries');
+      const scrollTip = dialog.querySelector('.release-scroll-tip');
+      function fitScrollTip() {
+        if (!dialog.open) return;
+        scrollTip.hidden = true;
+        scrollTip.hidden = releaseList.scrollHeight <= releaseList.clientHeight + 1;
+      }
+      window.addEventListener('resize', fitScrollTip);
+      const omitted = Number(dialog.querySelector('.release-entries').dataset.omittedReleases || 0);
+      document.getElementById('release-iterations').textContent = (entries.length + omitted) + ' 个版本';
+      const key = 'EpicRunner.releaseNotes.read';
+      const seen = new Set();
+      let menu = false, interactive = false, ready = false;
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(saved)) {
+          entries.filter(id => saved.includes(id)).forEach(id => seen.add(id));
+          if (seen.size !== saved.length) localStorage.setItem(key, JSON.stringify(Array.from(seen)));
+        }
+      } catch {}
+      function paint() {
+        if (ready && menu) entry.setAttribute('data-menu', '');
+        else entry.removeAttribute('data-menu');
+        button.disabled = !interactive;
+        badge.hidden = entries.every(id => seen.has(id));
+      }
+      button.addEventListener('click', () => {
+        if (!ready || !interactive || dialog.open) return;
+        refreshOnlineDays();
+        RunnerDialogs.show(dialog);
+        fitScrollTip();
+        entries.forEach(id => seen.add(id));
+        try { localStorage.setItem(key, JSON.stringify(Array.from(seen))); } catch {}
+        paint();
+        close.focus();
+      });
+      close.addEventListener('click', () => RunnerDialogs.close(dialog));
+      dialog.addEventListener('close', () => button.focus({preventScroll:true}));
+      window.EpicRunnerUpdates = {
+        setMenu(active, canOpen = active) {
+          menu = active;
+          interactive = canOpen;
+          if (!canOpen && dialog.open) RunnerDialogs.close(dialog);
+          paint();
+        },
+        ready() { ready = true; paint(); }
+      };
+    })();
+  </script>
+  <script id="epic-runner-rank-script">
+    (() => {
+      const period = 'all', limit = 100, levelCount = 20, scoreBand = 750000;
+      const get = id => document.getElementById(id);
+      const dialog = get('rank-dialog'), list = get('rank-list'), listMessage = get('rank-list-error');
+      const participants = get('rank-participants'), totalLabel = get('rank-total');
+      const myLine = get('rank-my'), status = get('rank-status'), refresh = get('rank-refresh'), sync = get('rank-sync');
+      const close = get('rank-close'), canvas = get('canvas');
+      const campaignTab = get('rank-tab-campaign'), endlessTab = get('rank-tab-endless');
+      const laneTab = get('rank-tab-lane');
+      const tabs = [laneTab, campaignTab, endlessTab];
+      const openNotice = get('rank-open-notice'), cancelNotice = get('rank-open-cancel');
+      const gameUrl = 'https://www.bilibili.com/toy/RunnerGame/index.html';
+      const copyResult = get('rank-copy-result'), copyField = get('rank-copy-manual');
+      const ua = navigator.userAgent || '';
+      const inWeChat = EpicRunnerSaveBackend.isWeChat(ua);
+      const mobile = EpicRunnerSaveBackend.isMobileBrowser(ua, navigator.maxTouchPoints, navigator.userAgentData);
+      const localPreview = location.hostname === '127.0.0.1' || window.EpicRunnerSave.preview;
+      const rankAvailable = () => !window.EpicRunnerSave.preview &&
+        (window.EpicRunnerSave.cloud || (!mobile && window.EpicRunnerSave.official));
+      if (mobile || inWeChat) {
+        const ref = 'bilibili://toy/detail/RunnerGame?toy_origin_url=' + encodeURIComponent(gameUrl);
+        const address = new URL('bilibili://browser');
+        address.search = new URLSearchParams({url: gameUrl, bili_ref: ref});
+        for (const link of [get('rank-open-app'), get('play-open-app')]) {
+          link.href = address.href;
+          link.hidden = false;
+        }
+        get('play-open-web').hidden = true;
+        get('play-environment-title').textContent = '请在 B 站 App 游玩';
+        get('play-environment-copy').textContent = '点下方「打开 B 站 App」进入《三线突围》，也可以复制游戏链接。';
+        if (mobile) {
+          const entryDialog = get('play-environment');
+          entryDialog.dataset.entryGuide = 'app';
+          const wrapper = new URL(gameUrl).origin;
+          const inToyFrame = window !== window.top && window.parent === window.top &&
+            location.origin === 'https://www.bilibilitoy.com' && /^\/toy\/(RunnerGame|preview)\//.test(location.pathname);
+          function pointToHeader() {
+            entryDialog.dataset.entryGuide = 'header';
+            get('play-environment-copy').textContent = '请点页面顶部 bilibili Toy 右侧的「B站内打开」，进入《三线突围》。';
+          }
+          if (inToyFrame) {
+            const parentOrigin = location.ancestorOrigins && location.ancestorOrigins.length ? location.ancestorOrigins[0] :
+              document.referrer && new URL(document.referrer).origin;
+            if (parentOrigin === wrapper) pointToHeader();
+            else if (!parentOrigin) {
+              // Some browsers hide both the referrer and ancestorOrigins. Keep the in-dialog target until the Toy host replies.
+              window.addEventListener('message', function onToyHello(event) {
+                if (event.source !== window.top || event.origin !== wrapper ||
+                    !event.data || event.data.ns !== 'toy-sdk-rpc' || event.data.type !== 'hello') return;
+                window.removeEventListener('message', onToyHello);
+                pointToHeader();
+              });
+              window.parent.postMessage({ns:'toy-sdk-rpc', type:'ready'}, wrapper);
+            }
+          }
+        }
+        if (inWeChat) {
+          const tip = get('play-wechat');
+          tip.textContent = mobile ? '如果微信未能唤起 App，可点微信右上角「…」，选择「在浏览器打开」。'
+            : '可将游戏链接发送到手机，在哔哩哔哩 App 中打开。';
+          tip.hidden = false;
+        }
+      }
+      get('rank-open-wechat').hidden = !inWeChat;
+      let active = null;
+      let retryAt = 0, rateFailures = 0, retryTimer;
+
+      function decodeCampaign(score) {
+        if (!Number.isInteger(score) || score <= scoreBand || score >= (levelCount + 1) * scoreBand) return null;
+        const count = Math.floor(score / scoreBand), ticks = (count + 1) * scoreBand - score;
+        return ticks < scoreBand ? {count, ticks} : null;
+      }
+
+      function formatTime(ticks) {
+        const tenths = Math.round(ticks / 5);
+        const minutes = String(Math.floor(tenths / 600)).padStart(2, '0');
+        const seconds = String(Math.floor(tenths / 10) % 60).padStart(2, '0');
+        const fraction = tenths % 10;
+        return minutes + ':' + seconds + '.' + fraction;
+      }
+
+      function reason(error) {
+        if (!error) return 'other';
+        if (Number(error.code) === 307044) return 'rate';
+        const type = String(error.type || '');
+        if (/unsupported/i.test(type)) return 'unsupported';
+        if (Number(error.code) === -101 || /login|logged|auth|denied|no_permission|forbidden/i.test(type) ||
+            /登录|授权|确认/.test(error.message || '')) return 'auth';
+        return 'other';
+      }
+
+      function message(error, fallback) {
+        switch (reason(error)) {
+          case 'rate': return '请求过于频繁，请稍后重试。';
+          case 'unsupported': return '当前暂时无法连接 B 站排行榜，请稍后刷新。';
+          case 'auth': return '请登录哔哩哔哩并确认授权。';
+          default: return fallback;
+        }
+      }
+
+      async function call(method, params) {
+        if (Date.now() < retryAt) throw {code: 307044};
+        try {
+          const sdk = window.toy || await window.EpicRunnerToyReady;
+          if (!sdk || typeof sdk[method] !== 'function' ||
+              (typeof sdk.isSupport === 'function' && !await sdk.isSupport(method))) throw {type: 'unsupported'};
+          if (Date.now() < retryAt) throw {code: 307044};
+          if (method === 'submitScore' && window.EpicRunnerSave.cloud) await window.EpicRunnerSave.beforeRanking();
+          const value = await sdk[method](params);
+          if (Date.now() >= retryAt) rateFailures = 0;
+          return value;
+        } catch (error) {
+          if (reason(error) === 'rate' && Date.now() >= retryAt) {
+            const delay = Math.min(60000, 4000 * 2 ** rateFailures++);
+            retryAt = Date.now() + delay;
+            if (active) active.controls();
+          }
+          throw error;
+        }
+      }
+
+      // The host may reject getRankInfo even when isSupport reports true.
+      let legacyRankHost = false;
+      async function readPublicRank(params) {
+        if (!legacyRankHost) {
+          try {
+            return await call('getRankInfo', params);
+          } catch (error) {
+            if (reason(error) !== 'unsupported') throw error;
+            legacyRankHost = true;
+          }
+        }
+        // getRankList is capped. Its length cannot establish the participant count.
+        return {list: await call('getRankList', params), total: null};
+      }
+
+      function cell(row, value) {
+        const td = document.createElement('td');
+        if (value !== undefined) td.textContent = value;
+        row.append(td);
+        return td;
+      }
+
+      function addPlayer(td, item) {
+        const nickname = typeof item.nickname === 'string' && item.nickname.trim() ? item.nickname.trim().slice(0, 60) : 'B站玩家';
+        const portrait = document.createElement('span');
+        portrait.className = item.rank <= 3 ? 'rank-portrait podium-portrait' : 'rank-portrait';
+        portrait.setAttribute('aria-hidden', 'true');
+        portrait.textContent = Array.from(nickname)[0];
+        td.append(portrait);
+        if (typeof item.avatar === 'string' && item.avatar) {
+          try {
+            const src = item.avatar.trim();
+            const url = new URL(src.startsWith('//') ? 'https:' + src : src);
+            if (/^https?:$/.test(url.protocol) && /(^|\.)(hdslb\.com|biliimg\.com)$/i.test(url.hostname) && !url.username && !url.password && !url.port) {
+              url.protocol = 'https:';
+              const img = document.createElement('img');
+              img.className = 'rank-avatar';
+              img.alt = '';
+              img.loading = item.rank <= 3 ? 'eager' : 'lazy';
+              img.decoding = 'async';
+              img.referrerPolicy = 'no-referrer';
+              img.addEventListener('error', () => { img.hidden = true; }, {once: true});
+              img.src = url.href;
+              portrait.append(img);
+            }
+          } catch { /* Keep the nickname portrait when the SDK returns a malformed URL. */ }
+        }
+        const name = document.createElement('span');
+        name.className = 'rank-name';
+        name.textContent = nickname;
+        name.title = nickname;
+        td.append(name);
+      }
+
+      function showOpenNotice() {
+        if (openNotice.hasAttribute('open')) return;
+        copyResult.textContent = '';
+        copyField.hidden = true;
+        RunnerDialogs.show(openNotice);
+        cancelNotice.focus();
+      }
+      get('rank-open-close').addEventListener('click', () => RunnerDialogs.close(openNotice));
+      cancelNotice.addEventListener('click', () => RunnerDialogs.close(openNotice));
+      function bindGameLinkCopy(notice, copyButton, copyField, copyResult) {
+        copyButton.addEventListener('click', async () => {
+          copyField.value = gameUrl;
+          copyField.hidden = false;
+          copyField.select();
+          copyField.setSelectionRange(0, gameUrl.length);
+          let copied = false;
+          // Some Toy containers block the Clipboard API. Try the synchronous path during the tap.
+          try { copied = document.execCommand('copy'); } catch {}
+          if (!copied) {
+            try { await navigator.clipboard.writeText(gameUrl); copied = true; } catch {}
+          }
+          if (!notice.open) return;
+          copyField.hidden = copied;
+          copyResult.textContent = copied ? '游戏链接已复制' : '请选择并复制游戏链接';
+          if (copied) copyButton.focus({preventScroll:true}); else copyField.select();
+        });
+      }
+      bindGameLinkCopy(openNotice, get('rank-open-copy-link'), copyField, copyResult);
+      bindGameLinkCopy(get('play-environment'), get('play-copy-link'), get('play-copy-manual'), get('play-copy-result'));
+      openNotice.addEventListener('close', () => { if (!openNotice.hasAttribute('open')) canvas.focus({preventScroll:true}); });
+      close.addEventListener('click', () => RunnerDialogs.close(dialog));
+      dialog.addEventListener('close', () => {
+        if (dialog.hasAttribute('open')) return;
+        if (active) active.clearMine();
+        active = null;
+        clearTimeout(retryTimer);
+        if (!openNotice.hasAttribute('open')) canvas.focus({preventScroll:true});
+      });
+      document.addEventListener('visibilitychange', () => {
+        if (!dialog.hasAttribute('open') || !active) return;
+        if (document.hidden) { active.clearMine(); active.controls(); }
+        else active.loadCurrent();
+      });
+      refresh.addEventListener('click', () => active && active.refresh());
+      sync.addEventListener('click', () => active && active.sync());
+      for (const name of ['keydown', 'keypress', 'keyup']) window.addEventListener(name, event => {
+        const notice = get('update-dialog');
+        const active = notice.open ? notice :
+          openNotice.hasAttribute('open') ? openNotice : dialog.hasAttribute('open') ? dialog : null;
+        if (!active) return;
+        event.stopImmediatePropagation();
+        if (name === 'keydown' && event.key === 'Escape') {
+          event.preventDefault();
+          RunnerDialogs.close(active);
+        }
+        if (active === dialog && name === 'keydown' && tabs.includes(event.target)) {
+          let next;
+          if (event.key === 'Home') next = tabs[0];
+          if (event.key === 'End') next = tabs[tabs.length - 1];
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const offset = event.key === 'ArrowLeft' ? -1 : 1;
+            next = tabs[(tabs.indexOf(event.target) + offset + tabs.length) % tabs.length];
+          }
+          if (next) { event.preventDefault(); next.click(); }
+        }
+      }, true);
+
+      function survivalTime(ticks, totalMinutes = false) {
+        const seconds = Math.floor((ticks - 1) / 1000);
+        if (totalMinutes) return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2,'0')).join(':');
+        const parts = [Math.floor(seconds / 60) % 60, seconds % 60];
+        if (seconds >= 3600) parts.unshift(Math.floor(seconds / 3600));
+        return parts.map(part => String(part).padStart(2, '0')).join(':');
+      }
+
+      function decodeLane(score) {
+        const band = 6000, maxScore = 16777215, maxWave = Math.floor(maxScore / band);
+        if (!Number.isInteger(score) || score < 1) return null;
+        if (score === maxScore) return {count: maxWave + 1, overflow: true};
+        if (score > maxWave * band) return null;
+        const count = Math.ceil(score / band);
+        return {count, minutes: count * band - score + 1};
+      }
+
+      function makeBoard(board, mode, tab, title, rule, heading, maxCount) {
+        const timed = mode === 'campaign';
+        const timedLane = mode === 'lane';
+        const decode = timed ? decodeCampaign : timedLane ? decodeLane :
+          score => Number.isInteger(score) && score > 0 && score <= maxCount ? {count: score} : null;
+        const formatCount = count => count + (timed ? ' 关' : ' 波');
+        const resultCount = result => formatCount(result.overflow ? result.count + '+' : result.count);
+        const resultTime = result => timed ? formatTime(result.ticks) : result.overflow ? '—' :
+          result.minutes === 6000 ? '6000+ 分钟' : result.minutes + ' 分钟';
+        let localScore = 0, lastVictory = 0, pendingScore = 0, submitting = false, submitMessage = '';
+        let publicRank = null, publicRequest = null, publicMessage = '', publicSupported = true;
+        let mine = null, mineMessage = '', mineRequest = 0, gettingMine = false, confirmedThisOpen = 0, accountView = 0;
+        let submitSupported = true;
+        let refreshAfterLoad = false;
+        let personalRun = null;
+        let laneAuthor = false, laneAuthorRequest = null;
+        const isVisible = () => active === controller && dialog.hasAttribute('open');
+
+        async function checkLaneAuthor() {
+          if (!timedLane || !rankAvailable() || laneAuthorRequest) return;
+          const view = accountView;
+          const request = laneAuthorRequest = (async () => {
+            // This optional check must not affect ranking submission or its rate-limit timer.
+            const sdk = window.toy || await window.EpicRunnerToyReady;
+            if (!sdk || typeof sdk.getAuthorRelation !== 'function' ||
+                (typeof sdk.isSupport === 'function' && !await sdk.isSupport('getAuthorRelation'))) return false;
+            const relation = await sdk.getAuthorRelation();
+            return !!(relation && relation.status === 'ok' && relation.data && relation.data.isAuthor === true);
+          })();
+          const verified = await request.catch(() => false);
+          if (view !== accountView || !isVisible() || document.hidden) return;
+          laneAuthor = verified;
+          renderRows();
+        }
+
+        function controls() {
+          if (!isVisible()) return;
+          const local = decode(localScore);
+          const count = local ? local.count : 0;
+          const bestWave = timedLane ? Math.max((personalRun && personalRun.bestWave) || 0, count) : count;
+          get('rank-local-count').textContent = timed ? count + ' / ' + levelCount : formatCount(bestWave);
+          const bestTime = get('rank-local-time');
+          const lastRun = get('rank-last-run');
+          const bestTicks = personalRun && personalRun.bestWave === bestWave ? personalRun.bestTicks : 0;
+          const bestTimeLabel = bestTicks > 0 ? survivalTime(bestTicks,timedLane) :
+            timedLane && local && local.count === bestWave && !local.overflow ? resultTime(local) : '';
+          bestTime.hidden = !timed && !bestWave;
+          bestTime.textContent = timed ? (local ? formatTime(local.ticks) : '—') :
+            bestTimeLabel ? (timedLane ? '最佳局用时 ' : '最快到达 ') + bestTimeLabel : '历史用时未记录';
+          lastRun.hidden = timed || timedLane || !personalRun || !personalRun.lastWave || !personalRun.lastTicks;
+          lastRun.textContent = lastRun.hidden ? '' :
+            '上局抵达第 ' + personalRun.lastWave + ' 波 · 总用时 ' + survivalTime(personalRun.lastTicks,timedLane);
+          if (mine && mine.ranked) {
+            const result = decode(mine.score);
+            myLine.textContent = '我的名次 · 第 ' + mine.rank + ' 名 · ' + resultCount(result) +
+              (timed || timedLane ? ' · ' + resultTime(result) : '');
+          } else myLine.textContent = !rankAvailable() ? '本机试玩 · 显示个人记录' : gettingMine ? '正在读取我的名次…' : mineMessage || '我的名次 · 尚未上榜';
+          const wait = retryAt - Date.now();
+          refresh.disabled = !rankAvailable() || !!publicRequest || gettingMine || submitting || wait > 0;
+          sync.hidden = !rankAvailable() || !local || !publicSupported || !submitSupported || Math.max(confirmedThisOpen, (mine && mine.score) || 0) >= localScore;
+          sync.disabled = submitting || wait > 0;
+          status.textContent = submitting ? '正在提交存档成绩…' : wait > 0 ? '请求过于频繁，请稍后重试。' :
+            submitMessage || (pendingScore === localScore && pendingScore > 0 ? '存档成绩已保留，可手动同步。' : '');
+          status.hidden = !status.textContent;
+          clearTimeout(retryTimer);
+          if (wait > 0) retryTimer = setTimeout(controls, wait + 10);
+        }
+
+        function renderRows() {
+          if (!isVisible()) return;
+          const publicTime = timed || (timedLane && laneAuthor);
+          dialog.dataset.rankTime = publicTime ? 'show' : 'hide';
+          get('rank-time-header').hidden = !publicTime;
+          get('rank-rule').textContent = timedLane && !laneAuthor ? '按最高波次排名' : rule;
+          const total = publicRank && publicRank.total;
+          const showTotal = rankAvailable() && !publicMessage && Number.isSafeInteger(total) && total >= 0;
+          totalLabel.textContent = showTotal ? total.toLocaleString('zh-CN') : '';
+          participants.hidden = !showTotal;
+          const publicRows = publicRank && publicRank.rows;
+          const rows = document.createDocumentFragment();
+          for (const item of publicRows || []) {
+            const result = decode(item.score);
+            const row = document.createElement('tr');
+            const place = cell(row);
+            if (item.rank <= 3) {
+              row.dataset.podium = String(item.rank);
+              const crown = document.createElement('span');
+              crown.className = 'rank-crown';
+              crown.textContent = String(item.rank);
+              place.append(crown);
+            } else {
+              place.textContent = String(item.rank);
+            }
+            addPlayer(cell(row), item);
+            cell(row, resultCount(result));
+            if (publicTime) cell(row, resultTime(result));
+            rows.append(row);
+          }
+          list.textContent = '';
+          list.appendChild(rows);
+          listMessage.textContent = !rankAvailable() ? '在 B 站打开游戏可查看玩家排名。' : publicMessage || (publicRows ? (publicRows.length ? '' : '还没有玩家上榜。') : '正在读取榜单…');
+          listMessage.hidden = !listMessage.textContent;
+          controls();
+        }
+
+        function loadList(force) {
+          if (publicRequest) {
+            if (force) refreshAfterLoad = true;
+            return;
+          }
+          if (!force && publicRank !== null) return;
+          publicMessage = '';
+          publicRequest = readPublicRank({board, period, limit}).then(({list, total}) => {
+            if (!Array.isArray(list)) throw new Error('Invalid Toy rank list');
+            const rows = list.filter(row => row && Number.isInteger(row.rank) && row.rank > 0 && row.rank <= limit && decode(row.score)).slice(0, limit);
+            publicRank = {rows, total};
+            publicSupported = true;
+          }).catch(error => {
+            publicSupported = reason(error) !== 'unsupported';
+            publicMessage = message(error, '榜单暂不可用，请稍后刷新。');
+          }).finally(() => {
+            publicRequest = null;
+            if (refreshAfterLoad) {
+              refreshAfterLoad = false;
+              publicRank = null;
+              if (isVisible()) loadList(false);
+            }
+            renderRows();
+          });
+          renderRows();
+        }
+
+        function loadMine() {
+          const request = ++mineRequest;
+          mine = null;
+          mineMessage = '';
+          gettingMine = true;
+          controls();
+          call('getMyRank', {board, period}).then(result => {
+            if (request !== mineRequest) return;
+            if (result && result.ranked === false) mine = result;
+            else if (result && result.ranked === true && Number.isInteger(result.rank) && result.rank > 0) {
+              if (decode(result.score)) mine = result;
+              else mineMessage = '暂无可显示的成绩。';
+            } else throw new Error('Invalid Toy personal rank');
+          }).catch(error => {
+            if (request === mineRequest) mineMessage = reason(error) === 'auth'
+              ? '登录 B 站后可查看我的名次。' : message(error, '我的名次暂不可用。');
+          }).finally(() => {
+            if (request === mineRequest) { gettingMine = false; controls(); }
+          });
+        }
+
+        function submit(score) {
+          if (submitting || !submitSupported || !decode(score) || Date.now() < retryAt) return;
+          submitting = true;
+          submitMessage = '';
+          pendingScore = Math.max(pendingScore, score);
+          controls();
+          let success = false;
+          const submitView = accountView;
+          call('submitScore', {board, score}).then(result => {
+            if (!result || !decode(result.score) || result.score < score) throw new Error('Invalid Toy submitted score');
+            if (pendingScore <= result.score) pendingScore = 0;
+            success = true;
+            if (isVisible() && !document.hidden && submitView === accountView) {
+              confirmedThisOpen = result.score;
+              submitMessage = '存档成绩已同步。';
+              loadList(true);
+              loadMine();
+            } else {
+              publicRank = null;
+              if (publicRequest) refreshAfterLoad = true;
+              if (isVisible() && !document.hidden) controller.loadCurrent();
+            }
+          }).catch(error => {
+            submitSupported = reason(error) !== 'unsupported';
+            if (submitView === accountView)
+              submitMessage = message(error, '同步失败，存档成绩已保留。');
+          }).finally(() => {
+            submitting = false;
+            controls();
+            // A newer win can arrive during a submission. Failed submissions wait for a win or a deliberate manual sync.
+            if (window.EpicRunnerSave.cloud && success && pendingScore > score) submit(pendingScore);
+          });
+        }
+
+        function clearMine() {
+          accountView++;
+          mineRequest++;
+          mine = null;
+          confirmedThisOpen = 0;
+          submitMessage = '';
+          gettingMine = false;
+          mineMessage = '刷新后可查看当前账号名次。';
+          laneAuthor = false;
+          laneAuthorRequest = null;
+          if (timedLane && isVisible()) renderRows();
+        }
+
+        const controller = {
+          clearMine, controls,
+          setLocalScore(score) { localScore = decode(score) ? score : 0; },
+          setPersonalRun(run) { personalRun = run; },
+          loadCurrent() { if (rankAvailable()) { loadList(false); loadMine(); checkLaneAuthor(); } },
+          refresh() { loadList(true); loadMine(); checkLaneAuthor(); },
+          sync() { submit(localScore); },
+          open(score, otherScore) {
+            if (!rankAvailable() && !localPreview) {
+              get('rank-open-copy').textContent = '在哔哩哔哩打开《三线突围》，即可查看排名并参与' + title + '。';
+              showOpenNotice();
+              return;
+            }
+            if (score !== undefined) controller.setLocalScore(score);
+            if (otherScore !== undefined) (mode === 'endless' ? campaignBoard : endlessBoard).setLocalScore(otherScore);
+            if (!isVisible()) {
+              if (active) active.clearMine();
+              active = controller;
+              dialog.dataset.mode = mode;
+              for (const button of tabs) {
+                button.setAttribute('aria-selected', String(button === tab));
+                button.tabIndex = button === tab ? 0 : -1;
+              }
+              get('rank-results').setAttribute('aria-labelledby', tab.id);
+              dialog.querySelector('.rank-scroll').scrollTop = 0;
+              get('rank-title').textContent = title;
+              get('rank-count-header').textContent = heading;
+              get('rank-local-result').setAttribute('aria-label', timed ? '存档已通关和总用时' : timedLane ? '最高波次和最佳局总用时' : '最高波次和最快抵达用时');
+              submitMessage = '';
+              RunnerDialogs.show(dialog);
+              tab.focus({preventScroll:true});
+              controller.loadCurrent();
+            }
+            renderRows();
+          },
+          record(score) {
+            if (!decode(score) || score <= lastVictory) return;
+            lastVictory = score;
+            localScore = Math.max(localScore, score);
+            pendingScore = Math.max(pendingScore, score);
+            // Guests can submit a local score only through the explicit manual sync button.
+            if (window.EpicRunnerSave.cloud) submit(score);
+            controls();
+          }
+        };
+        return controller;
+      }
+      const campaignBoard = window.EpicRunnerRank = makeBoard(3, 'campaign', campaignTab,
+        '章节战役榜', '先比关数，再比累计最快用时', '已通关');
+      const endlessBoard = window.EpicRunnerEndlessRank = makeBoard(2, 'endless', endlessTab,
+        '战役·无尽榜', '先比波次，同波先达成者优先', '最高波次', 16777215);
+      const laneBoard = window.EpicRunnerLaneRank = makeBoard(5, 'lane', laneTab,
+        '攻防·无尽榜', '先比波次，同波比总用时（分钟向上取整）', '最高波次', 16777215);
+      const boards = [campaignBoard, endlessBoard, laneBoard];
+      window.EpicRunnerRank.openAll = (campaign, endless, lane, selected) => {
+        let profile;
+        try { profile = JSON.parse(window.EpicRunnerSave.load() || '{}') || {}; }
+        catch { profile = {}; }
+        for (const [board, key] of [[endlessBoard,'Endless'],[laneBoard,'Lane']]) {
+          board.setPersonalRun({bestWave: profile[key+'BestWave'], bestTicks: profile[key+'BestTicks'],
+            lastWave: profile[key+'LastWave'], lastTicks: profile[key+'LastRunTicks']});
+        }
+        [campaign, endless, lane].forEach((score, i) => boards[i].setLocalScore(score));
+        (boards[selected] || campaignBoard).open();
+      };
+      campaignTab.addEventListener('click', () => campaignBoard.open());
+      endlessTab.addEventListener('click', () => endlessBoard.open());
+      laneTab.addEventListener('click', () => laneBoard.open());
+    })();
+  </script>
+  <script id="runner-load-stages-script">
+    let networkProgressPercent = null;
+    (() => {
+      const stages = new Map(), status = document.getElementById('status'), loading = document.getElementById('loading');
+      const sizes = {"8b06fd5fabca7c7107d40d05dd559e57.data.unityweb":12614871,"34062028c51e4ec6d7ee30faa21ab80e.wasm.unityweb":6113349,"516fb4285791bb908296db2544119ada.framework.js.unityweb":82902};
+      const transfers = new Map(Object.entries(sizes).map(([file, size]) => [file, {size, source:null, loaded:0}]));
+      if (transfers.size) networkProgressPercent = 0;
+      const info = document.getElementById('download-info'), budget = document.getElementById('download-budget');
+      const speed = document.getElementById('download-speed');
+      let nextPaint = 0, speedTimer = 0, sampleTime = 0, sampleBytes = 0;
+      function formatBytes(bytes) {
+        if (bytes < 1000) return Math.round(bytes) + ' B';
+        if (bytes < 1000000) return (bytes / 1000).toFixed(1) + ' KB';
+        return (bytes / 1000000).toFixed(1) + ' MB';
+      }
+      function updateSpeed() {
+        if (info.hidden) return;
+        let bytes = 0;
+        for (const file of transfers.values()) if (file.source === 'download') bytes += file.loaded;
+        const now = performance.now(), elapsed = now - sampleTime;
+        if (elapsed <= 0) return;
+        speed.textContent = formatBytes(Math.max(0, bytes - sampleBytes) * 1000 / elapsed) + '/s';
+        speed.hidden = false;
+        sampleBytes = bytes;
+        sampleTime = now;
+      }
+      function stopSpeed() {
+        clearInterval(speedTimer);
+        speedTimer = 0;
+        speed.hidden = true;
+        speed.textContent = '';
+      }
+      function renderTransfer() {
+        let total = 0, downloaded = 0;
+        for (const file of transfers.values()) {
+          if (!file.source) return;
+          if (file.source !== 'download') continue;
+          total += file.size; downloaded += file.loaded;
+        }
+        if (!total) {
+          info.hidden = true;
+          budget.textContent = '';
+          networkProgressPercent = null;
+          stopSpeed();
+          return;
+        }
+        budget.textContent = formatBytes(downloaded) + ' / ' + formatBytes(total);
+        info.hidden = false;
+        nextPaint = performance.now() + 100;
+        // Unity reserves the last 10% for initialization. Some hosts omit Content-Length.
+        networkProgressPercent = Math.floor(90 * downloaded / total);
+        progress(networkProgressPercent);
+        if (downloaded === total) {
+          stopSpeed();
+          networkProgressPercent = null;
+        }
+      }
+      function transferFor(url) {
+        return transfers.get(url.slice(url.lastIndexOf('/') + 1).split('?')[0]);
+      }
+      window.runnerLoadProgress = (url, event) => {
+        const file = transferFor(url);
+        if (!file || file.source !== 'download' || failed) return;
+        const complete = event.type === 'load';
+        file.loaded = complete ? file.size : Math.min(file.size, Math.max(file.loaded, event.loaded || 0));
+        if (complete || performance.now() >= nextPaint) renderTransfer();
+      };
+      let failed = false;
+      window.runnerLoadStage = (url, phase) => {
+        if (failed) return;
+        if (phase === 'failed') {
+          failed = true;
+          stopSpeed();
+          if (url !== 'bootstrap') showFailure(new Error('Failed to download ' + url));
+          return;
+        }
+        const href = new URL(url, document.baseURI).href;
+        stages.set(href, phase);
+        const file = transferFor(href);
+        if (file && (phase === 'download' || phase === 'cache')) {
+          file.source = phase;
+          if (phase === 'download' && !speedTimer) {
+            sampleTime = performance.now();
+            sampleBytes = 0;
+            speedTimer = setInterval(updateSpeed, 250);
+          }
+          renderTransfer();
+        }
+        const counts = {};
+        for (const value of stages.values()) counts[value] = (counts[value] || 0) + 1;
+        if (phase === 'cache') loading.dataset.cacheHits = String(Number(loading.dataset.cacheHits || 0) + 1);
+        if (phase === 'download') loading.dataset.networkFiles = String(Number(loading.dataset.networkFiles || 0) + 1);
+        status.textContent = counts.download ? '检测到新版本，正在下载资源' : counts.cache ? '正在读取缓存…' : counts.decompress ? '正在解压资源…' : counts.checking ? '正在检查本地缓存…' : '正在初始化游戏…';
+      };
+    })();
+  </script>
+  <script>
+    let clickPlayer, entryAudio;
+    document.addEventListener('click', event => {
+      const control = event.target.closest && event.target.closest('button, a[href], [role="button"]');
+      if (!control || control.matches(':disabled, [aria-disabled="true"]')) return;
+      if (clickPlayer) { clickPlayer.SendMessage('Campaign', 'PlayUIClick'); return; }
+      // Retry and environment prompts can be interactive before Unity starts.
+      try {
+        if (localStorage.getItem('RunnerGame.clickMuted') === '1') return;
+        if (!entryAudio) entryAudio = new (window.AudioContext || window.webkitAudioContext)();
+        if (entryAudio.state === 'suspended') entryAudio.resume().catch(()=>{});
+        const tone=entryAudio.createOscillator(), level=entryAudio.createGain(), now=entryAudio.currentTime;
+        tone.frequency.setValueAtTime(820,now);
+        tone.frequency.exponentialRampToValueAtTime(480,now+.05);
+        level.gain.setValueAtTime(.075,now);
+        level.gain.exponentialRampToValueAtTime(.001,now+.055);
+        tone.connect(level).connect(entryAudio.destination);
+        tone.onended=()=>{tone.disconnect();level.disconnect();};
+        tone.start(now);tone.stop(now+.06);
+      } catch (_) {}
+    },true);
+    const canvas = document.getElementById("canvas");
+    const statusText = document.getElementById("status");
+    const loading = document.getElementById("loading"), percent = document.getElementById("percent"), fill = document.getElementById("fill");
+    const progressBar = document.getElementById("progress"), retry = document.getElementById("retry");
+    let shownProgress = 0, failed = false;
+    window.RunnerLoading = { version: "3.2.4", startedAt: performance.now(), readyAt: null };
+    function progress(value) {
+      shownProgress = Math.max(shownProgress, networkProgressPercent == null ? value : networkProgressPercent);
+      percent.textContent = shownProgress + "%";fill.style.width = shownProgress + "%";
+      progressBar.setAttribute("aria-valuenow", String(shownProgress));loading.dataset.progress = String(shownProgress);
+    }
+    const loader = document.createElement("script");
+    const graphicsQualityKey = document.documentElement.hasAttribute('data-home-preview')
+      ? "EpicRunner.HomePreview.quality" : "EpicRunner.graphicsQuality";
+    const appleMobile = /iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    const appleTablet = /iPad/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    const mobileCanvas = appleMobile || /Android/i.test(navigator.userAgent)
+      || navigator.userAgentData?.platform === 'Android';
+    const desktopRatioCaps = [1.5, 2, 3.5];
+    let graphicsQuality = 2, frameClockEpoch = 0;
+    const qualityFrame = document.getElementById('quality-frame');
+    const qualityContext = qualityFrame.getContext('2d');
+    let requestedQuality, freshFrames = 0;
+    let resizeAt = 0;
+    try {
+      const saved = localStorage.getItem(graphicsQualityKey);
+      if (saved === "0" || saved === "1" || saved === "2") graphicsQuality = Number(saved);
+    } catch {
+      // An embedded browser may block persistent storage.
+    }
+
+    function applyUiMotion() {
+      document.documentElement.dataset.uiMotion = graphicsQuality === 2 ? 'on' : 'off';
+    }
+    applyUiMotion();
+    function queueCanvasResize() {
+      // App chrome and orientation changes can resize the viewport on every paint.
+      // Keep presenting the existing buffer until the host settles.
+      if (!mobileCanvas) resizeAt = -1;
+    }
+    function resizeGameCanvas(keepFrame = false) {
+      // A live WebKit buffer can stop presenting after a size change even
+      // while GL keeps drawing. Size it once before boot. CSS tracks the host
+      // and CampaignWorld scales only the 3D render target on both mobile platforms.
+      if (mobileCanvas && keepFrame) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      // Keep the original HD surface for overlay UI, even on a lower 3D preset.
+      const budget = mobileCanvas ? (appleTablet ? 2250000 : 2800000)
+        : (graphicsQuality === 2 ? 4200000 : Infinity);
+      const areaRatio = Math.sqrt(budget / (rect.width * rect.height));
+      const density = window.devicePixelRatio || 1;
+      const target = graphicsQuality === 2 && !mobileCanvas ? Math.max(1.5, density * 1.1) : density;
+      const pixelRatio = Math.min(target, mobileCanvas ? 3 : desktopRatioCaps[graphicsQuality], areaRatio);
+      if (mobileCanvas) window.EpicRunnerGraphics.canvasDensity = pixelRatio;
+      const width = Math.max(1, Math.floor(rect.width * pixelRatio));
+      const height = Math.max(1, Math.floor(rect.height * pixelRatio));
+      if (canvas.width === width && canvas.height === height) return;
+      if (keepFrame) {
+        if (qualityFrame.hidden) presentQualityFrame();
+        freshFrames = 2;
+      }
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+    }
+
+    function presentQualityFrame() {
+      const width = canvas.width, height = canvas.height;
+      if (!qualityContext || width < 1 || height < 1 || document.hidden) return;
+      const scale = Math.min(1, 960 / Math.max(width, height));
+      qualityFrame.width = Math.max(1, Math.round(width * scale));
+      qualityFrame.height = Math.max(1, Math.round(height * scale));
+      try {
+        qualityContext.drawImage(canvas, 0, 0, qualityFrame.width, qualityFrame.height);
+        qualityFrame.hidden = false;
+      } catch {
+        qualityFrame.hidden = true;
+      }
+    }
+
+    function afterGameFrame() {
+      if (failed || document.hidden) return;
+      if (resizeAt < 0) resizeAt = performance.now() + 150;
+      if (requestedQuality !== undefined) {
+        graphicsQuality = requestedQuality;
+        applyUiMotion();
+        requestedQuality = undefined;
+        resizeGameCanvas(true);
+      } else if (resizeAt && performance.now() >= resizeAt) {
+        resizeAt = 0;
+        resizeGameCanvas(true);
+      } else if (freshFrames && --freshFrames === 0) {
+        qualityFrame.hidden = true;
+        qualityFrame.width = qualityFrame.height = 1;
+      }
+    }
+
+    window.EpicRunnerGraphics = {
+      appleMobile,
+      canvasDensity: mobileCanvas ? 1 : 0,
+      mobileLayout: EpicRunnerSaveBackend.isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints, navigator.userAgentData)
+        || (navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches),
+      frameClockEpoch: () => document.hidden ? -1 : frameClockEpoch,
+      getQuality: () => graphicsQuality,
+      setQuality(quality) {
+        if (!Number.isInteger(quality) || quality < 0 || quality >= desktopRatioCaps.length) return;
+        if (quality === (requestedQuality == null ? graphicsQuality : requestedQuality)) return;
+        requestedQuality = quality;
+        try {
+          localStorage.setItem(graphicsQualityKey, String(quality));
+        } catch {
+          // Keep the current selection for this session.
+        }
+      }
+    };
+    window.addEventListener('resize', queueCanvasResize);
+    window.addEventListener('pageshow', queueCanvasResize);
+    document.addEventListener('visibilitychange', () => {
+      frameClockEpoch++;
+      if (!document.hidden) queueCanvasResize();
+    });
+    if (window.ResizeObserver) new ResizeObserver(queueCanvasResize).observe(document.getElementById("game"));
+
+    function showFailure(error) {
+      if (failed) return;
+      failed = true; loading.hidden = false; retry.hidden = false;
+      window.runnerLoadStage("bootstrap", "failed");
+      const reason = String(error && error.message || error);
+      const update = appleMobile ? '需要 iOS 15 或更高版本。请更新系统和 B 站 App，或在电脑上打开游戏。' :
+        mobileCanvas ? '请更新系统 WebView 和 B 站 App，或在电脑上打开游戏。' : '请更新浏览器并开启硬件加速。';
+      if (/does not support WebAssembly/i.test(reason)) statusText.textContent = '当前环境不支持 WebAssembly。' + update;
+      else if (/does not support .*WebGL/i.test(reason)) statusText.textContent = '当前环境无法使用 WebGL 2。' + update;
+      else if (/out of memory|could not allocate|memory allocation/i.test(reason)) statusText.textContent = '可用内存不足，请关闭其他应用后重新加载。';
+      else statusText.textContent = '游戏资源加载失败，请检查网络后重新加载。';
+      document.getElementById('download-info').hidden = true;
+      console.error(error);
+    }
+    canvas.addEventListener("webglcontextlost", event => {
+      event.preventDefault();
+      showFailure(new Error("WebGL context lost"));
+      statusText.textContent = "图形资源暂不可用，请重新加载。";
+      // Modal dialogs paint above the loading screen and block the retry button.
+      // Leave any pending save decision in front until the player resolves it.
+      for (const panel of document.querySelectorAll('dialog[open]:not(#save-dialog)')) RunnerDialogs.close(panel);
+    });
+    loader.src = "./Build/574a76cb864f758a4ad1a6d61c4906e1435ecffbc5fd95ec4ad8ff0a2a0b8c7f.loader.js";
+    loader.onerror = showFailure;
+    loader.onload = () => {
+      if (typeof createUnityInstance !== 'function') { showFailure(new Error('Unity loader missing')); return; }
+      statusText.textContent = window.EpicRunnerSave.cloud ? '正在读取云存档…' : '正在读取本地存档…';
+      window.EpicRunnerSave.prepare(startUnity);
+    };
+    async function startUnity() {
+      // Keep synchronous loader failures out of the cloud save error handler.
+      try { await loadPlayer(); } catch (error) { showFailure(error); }
+    }
+    async function loadPlayer() {
+      resizeGameCanvas();
+      const config = {
+        dataUrl: "./Build/8b06fd5fabca7c7107d40d05dd559e57.data.unityweb",
+        frameworkUrl: "./Build/516fb4285791bb908296db2544119ada.framework.js.unityweb",
+        codeUrl: "./Build/34062028c51e4ec6d7ee30faa21ab80e.wasm.unityweb",
+        streamingAssetsUrl: "./StreamingAssets",
+        companyName: "DefaultCompany",
+        productName: "EpicRunner",
+        productVersion: "3.2.4",
+        matchWebGLToCanvasSize: false,
+        postMainLoop: afterGameFrame,
+        runnerLoadStage: window.runnerLoadStage,
+        runnerLoadProgress: window.runnerLoadProgress,
+        runnerWaitForCache: task => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Unity cache initialization timed out')), 8000);
+          task.then(value => { clearTimeout(timer); resolve(value); },
+                    error => { clearTimeout(timer); reject(error); });
+        }),
+        showBanner: (message, type) => {
+          if (type === "error") showFailure(message);
+          else console.warn(message);
+        }
+      };
+      config.cacheControl = url => [config.dataUrl, config.frameworkUrl, config.codeUrl].includes(url) ? "immutable" : "no-store";
+      const instance = await createUnityInstance(canvas, config, value => {
+        progress(Math.min(99, Math.floor(value * 100)));
+      });
+      if (failed) return;
+      clickPlayer=instance;
+      window.playOrbitPreview = cue => instance.SendMessage('Campaign','PlayOrbitPreview',cue);
+      if(entryAudio)entryAudio.close().catch(()=>{});
+      progress(100);window.RunnerLoading.readyAt = performance.now();
+      requestAnimationFrame(() => {
+        if (failed) return;
+        loading.hidden = true;
+        if (window.EpicRunnerUpdates) window.EpicRunnerUpdates.ready();
+        if (window.EpicRunnerRewards) window.EpicRunnerRewards.ready(instance);
+      });
+    }
+    const embedded = window.top !== window;
+    const officialOrigin = 'https://www.bilibili.com';
+    const notice = document.getElementById('play-environment');
+    function allowedFrom(referrer) {
+      return EpicRunnerSaveBackend.isToyPlayEnvironment(location, embedded, referrer, navigator.userAgent,
+        navigator.maxTouchPoints, navigator.userAgentData);
+    }
+    function showEntryNotice() {
+      loading.hidden = true;
+      notice.addEventListener('cancel', event => event.preventDefault());
+      RunnerDialogs.show(notice);
+    }
+    const haveAncestors = location.ancestorOrigins && location.ancestorOrigins.length;
+    if (!window.EpicRunnerSave || typeof EpicRunnerSaveBackend === 'undefined') {
+      showFailure(new Error('Campaign save bridge missing'));
+    } else if (embedded && !haveAncestors && window.parent !== window.top) {
+      showEntryNotice();
+    } else if (allowedFrom(document.referrer)) {
+      document.head.appendChild(loader);
+    } else if (embedded && !document.referrer && !haveAncestors && allowedFrom(officialOrigin)) {
+      // The public wrapper suppresses Referrer. Firefox can also omit ancestorOrigins.
+      // Accept the Toy SDK handshake only from the official top-level parent.
+      const timeout = setTimeout(showEntryNotice, 2500);
+      window.addEventListener('message', function verifyParent(event) {
+        if (event.source !== window.top || event.origin !== officialOrigin ||
+            !event.data || event.data.ns !== 'toy-sdk-rpc' || event.data.type !== 'hello') return;
+        window.removeEventListener('message', verifyParent);
+        clearTimeout(timeout);
+        RunnerDialogs.close(notice);
+        loading.hidden = false;
+        document.head.appendChild(loader);
+      });
+      window.parent.postMessage({ns:'toy-sdk-rpc', type:'ready'}, officialOrigin);
+    } else {
+      showEntryNotice();
+    }
+  </script>
+</body>
+</html>
