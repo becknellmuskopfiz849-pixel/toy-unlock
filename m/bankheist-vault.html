@@ -1,0 +1,1205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/bankheist-vault/63169280343040-v167642/"><script>window.__TOY_META__={"toy_id":63169280343040,"author_mid":0,"room":false};window.__TOY_SLUG__="bankheist-vault";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=63169280343040;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/bankheist-vault/63169280343040-v167642/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1b1b1f">
+<title>太平洋大劫案 · Pacific Heist</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ffd94a'/%3E%3Ctext x='32' y='45' font-size='34' font-family='Arial' font-weight='900' fill='%23c62828' text-anchor='middle'%3E$%3C/text%3E%3C/svg%3E">
+<script src="vendor/three.min.js"></script>
+
+<link rel="stylesheet" href="./css/style.css">
+<!-- toy-display:start -->
+<script async src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" onerror="window.__toySdkFailed=true"></script>
+<script type="application/json" data-toy-display-config>{"id":"bank-heist","orientation":"landscape","controls":"#scene,#joyBase,#bankPad button,#chasePad button","fit":"#starsBox,#hObjective,#cashBox,#intelBox,#hpBox,#ammoBox,#pauseBtn,#joyBase,#bankPad button,#chasePad button","panels":".menuInner,.resCard,.pauseCard","css":"","lifecycle":{"enter":"#hud:not(.hidden)","exit":"#menu:not(.hidden)"}}</script>
+<script data-toy-display>
+/* Toy display / input adapter. Source of truth; distribute with tools/apply_toy_display.py. */
+(function () {
+  'use strict';
+  if (window.ToyDisplay) return;
+  var script = document.currentScript;
+  var config = {};
+  try { config = JSON.parse(script.previousElementSibling.textContent); } catch (_) {}
+  var root = document.documentElement;
+  var sides = ['top', 'right', 'bottom', 'left'];
+  var editable = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-allow-copy],.allow-copy';
+  var controls = config.controls || 'canvas';
+  var fitSelector = config.fit || '';
+  var panelSelector = config.panels || '';
+  var api = null, state = null, off = null, connecting = false, disposed = false;
+  var canRead = false, revision = 0, frame = 0, poll = 0;
+  var observer, mutations, elements = [], scrollPaths = [], readPending = false;
+  var status = 'waiting', sdkWait;
+  var lifecycle = config.lifecycle || {}, gameplay = null, intentVersion = 0;
+  var canWrite = false, flight = null, lastAttempt = -1, modeStatus = 'idle', lifecycleObserver;
+  var watched = [], forceNext = false;
+  var style = document.createElement('style');
+  style.dataset.toyDisplayStyle = '';
+  style.textContent = ':root{--toy-viewport-width:100vw;--toy-viewport-height:100dvh;' +
+    sides.map(function (s) { return '--toy-safe-' + s + ':env(safe-area-inset-' + s + ',0px)'; }).join(';') +
+    '}[data-toy-control]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}' +
+    'button,[role="button"]{touch-action:manipulation}[data-toy-scroll-path]{touch-action:auto!important}' +
+    '[data-toy-control]{touch-action:none}[data-toy-fit]{translate:var(--toy-shift-x,0px) var(--toy-shift-y,0px)}' +
+    '[data-toy-panel]{box-sizing:border-box;max-width:max(44px,calc(var(--toy-viewport-width) - var(--toy-safe-left) - var(--toy-safe-right) - 16px))!important;' +
+    'max-height:max(44px,calc(var(--toy-viewport-height) - var(--toy-safe-top) - var(--toy-safe-bottom) - 16px))!important;overflow:auto!important;overscroll-behavior:contain}' +
+    editable + '{-webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:default!important;-webkit-user-drag:auto;touch-action:auto}' +
+    (config.css || '');
+  document.head.appendChild(style);
+
+  function number(value, fallback) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+  }
+  function setStatus(value) {
+    status = value;
+    root.dataset.toyDisplayMode = value;
+  }
+  function schedule() {
+    if (!frame && !disposed) frame = requestAnimationFrame(layout);
+  }
+  function select(selector) {
+    try { return selector ? Array.from(document.querySelectorAll(selector)) : []; } catch (_) { return []; }
+  }
+  function matches(selector) { return select(selector).length > 0; }
+  function modeMatches(playing, value) {
+    return !!value && value.immersive === playing && (!playing || !config.orientation ||
+      config.orientation === 'auto' || value.orientation === config.orientation);
+  }
+  function reportMode(value) {
+    modeStatus = value;
+    root.dataset.toyGameplayMode = value;
+  }
+  function setPlaying(playing) {
+    if (disposed || typeof playing !== 'boolean' || gameplay === playing) return;
+    gameplay = playing; intentVersion++;
+    root.dataset.toyGameplay = playing ? 'playing' : 'menu';
+    if (flight) forceNext = true;
+    reconcileMode();
+  }
+  function syncLifecycle() {
+    // These selectors describe real game states. Pause/results leave the last intent intact.
+    if (matches(lifecycle.exit)) setPlaying(false);
+    else if (matches(lifecycle.enter) || (lifecycle.enterAbsent && !matches(lifecycle.enterAbsent))) setPlaying(true);
+  }
+  function watchLifecycle() {
+    if (!lifecycleObserver || !lifecycle.watch) return;
+    select(lifecycle.watch).forEach(function (el) {
+      if (watched.includes(el)) return;
+      watched.push(el);
+      // Only named menu/loading nodes are watched for style changes, never the renderer tree.
+      lifecycleObserver.observe(el, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+    });
+  }
+  function completeMode(op, failed) {
+    if (flight !== op) return;
+    clearTimeout(op.timer); flight = null;
+    if (disposed) return;
+    if (op.version !== intentVersion) {
+      forceNext = true; reconcileMode(); return;
+    }
+    reportMode(failed ? 'unconfirmed' : (gameplay ? 'playing' : 'menu'));
+  }
+  function reconcileMode() {
+    if (disposed || gameplay === null || flight) return;
+    if (!api) { reportMode('waiting'); return; }
+    // A live subscription must be installed before any mode request.
+    if (!canWrite) { reportMode('unsupported'); return; }
+    if (!state) { reportMode('waiting'); return; }
+    if (!forceNext && modeMatches(gameplay, state)) {
+      reportMode(gameplay ? 'playing' : 'menu'); return;
+    }
+    if (lastAttempt === intentVersion && !forceNext) return;
+    forceNext = false; lastAttempt = intentVersion;
+    var op = { version: intentVersion, playing: gameplay, fulfilled: false, matched: false };
+    flight = op; reportMode('requesting');
+    // Non-immersive landscape is not supported on phones. Restore the host's automatic direction.
+    var request = { orientation: gameplay ? (config.orientation || 'auto') : 'auto', immersive: gameplay };
+    op.timer = setTimeout(function () { completeMode(op, true); }, 4000);
+    Promise.resolve().then(function () { return api.setContainerMode(request); }).then(function () {
+      op.fulfilled = true;
+      if (disposed) return;
+      if (flight !== op) {
+        // A timed-out old request may finish after the player has already returned home.
+        if (op.version !== intentVersion) { forceNext = true; reconcileMode(); }
+        return;
+      }
+      if (op.matched && modeMatches(op.playing, state)) completeMode(op, false);
+      else reportMode('confirming');
+    }, function () { completeMode(op, true); });
+  }
+  function discover() {
+    if (disposed) return;
+    select(controls).forEach(function (el) { el.setAttribute('data-toy-control', ''); });
+    scrollPaths.forEach(function (el) { el.removeAttribute('data-toy-scroll-path'); });
+    scrollPaths = [];
+    select(panelSelector).forEach(function (el) {
+      el.setAttribute('data-toy-panel', '');
+      // Touch scrolling is intersected with every ancestor, including html/body.
+      for (var parent = el; parent; parent = parent.parentElement) {
+        if (!scrollPaths.includes(parent)) {
+          scrollPaths.push(parent); parent.setAttribute('data-toy-scroll-path', '');
+        }
+      }
+    });
+    var next = select([fitSelector, panelSelector].filter(Boolean).join(','));
+    elements.forEach(function (el) { if (!next.includes(el) && observer) observer.unobserve(el); });
+    elements = next;
+    elements.forEach(function (el) {
+      // Existing independent CSS translate belongs to the game. Never replace it.
+      if (!el.hasAttribute('data-toy-fit') && getComputedStyle(el).translate !== 'none') return;
+      el.setAttribute('data-toy-fit', '');
+      if (observer) observer.observe(el);
+    });
+    watchLifecycle(); syncLifecycle();
+    schedule();
+  }
+  function bounds() {
+    var width = Math.min(number(state && state.viewport && state.viewport.width, innerWidth) || innerWidth, innerWidth);
+    var height = Math.min(number(state && state.viewport && state.viewport.height, innerHeight) || innerHeight, innerHeight);
+    var css = getComputedStyle(root), safe = {};
+    sides.forEach(function (s) {
+      safe[s] = Math.max(0, parseFloat(css.getPropertyValue('--toy-safe-' + s)) || 0);
+    });
+    return { left: safe.left, top: safe.top, right: Math.max(safe.left, width - safe.right),
+      bottom: Math.max(safe.top, height - safe.bottom), width: width, height: height };
+  }
+  function layout() {
+    frame = 0;
+    if (disposed) return;
+    var box = bounds();
+    // Only explicitly listed UI groups are moved. Canvas, crosshairs and world coordinates stay intact.
+    var targets = elements.filter(function (el) {
+      return el.isConnected && el.hasAttribute('data-toy-fit') && el.getClientRects().length &&
+        !elements.some(function (parent) { return parent !== el && parent.hasAttribute('data-toy-fit') && parent.contains(el); });
+    });
+    targets.forEach(function (el) {
+      el.style.setProperty('--toy-shift-x', '0px');
+      el.style.setProperty('--toy-shift-y', '0px');
+    });
+    var moves = targets.map(function (el) {
+      var r = el.getBoundingClientRect(), x = 0, y = 0;
+      // Full-screen layers and oversized groups need project CSS, not arbitrary scaling.
+      if (r.width > 0 && r.width <= box.right - box.left)
+        x = r.left < box.left ? box.left - r.left : r.right > box.right ? box.right - r.right : 0;
+      if (r.height > 0 && r.height <= box.bottom - box.top)
+        y = r.top < box.top ? box.top - r.top : r.bottom > box.bottom ? box.bottom - r.bottom : 0;
+      // Undo ancestor scale/rotation for the correction vector. Do not alter the game's transform.
+      var a = 1, b = 0, c = 0, d = 1;
+      for (var p = el.parentElement; p && p !== root; p = p.parentElement) {
+        var transform = getComputedStyle(p).transform;
+        if (transform === 'none' || typeof DOMMatrixReadOnly !== 'function') continue;
+        var m = new DOMMatrixReadOnly(transform);
+        var na = m.a * a + m.c * b, nb = m.b * a + m.d * b;
+        var nc = m.a * c + m.c * d, nd = m.b * c + m.d * d;
+        a = na; b = nb; c = nc; d = nd;
+      }
+      var det = a * d - b * c;
+      return { el: el, x: Math.abs(det) > 0.001 ? (d * x - c * y) / det : 0,
+        y: Math.abs(det) > 0.001 ? (a * y - b * x) / det : 0 };
+    });
+    moves.forEach(function (move) {
+      move.el.style.setProperty('--toy-shift-x', move.x.toFixed(3) + 'px');
+      move.el.style.setProperty('--toy-shift-y', move.y.toFixed(3) + 'px');
+    });
+  }
+  function updateViewport() {
+    var viewport = state && state.viewport;
+    root.style.setProperty('--toy-viewport-width', Math.min(number(viewport && viewport.width, innerWidth) || innerWidth, innerWidth) + 'px');
+    root.style.setProperty('--toy-viewport-height', Math.min(number(viewport && viewport.height, innerHeight) || innerHeight, innerHeight) + 'px');
+    schedule();
+  }
+  function receive(next) {
+    if (disposed || !next || typeof next !== 'object') return;
+    var before = state;
+    var changed = !before || ['width', 'height'].some(function (s) {
+      return (before.viewport && before.viewport[s]) !== (next.viewport && next.viewport[s]);
+    }) || ['deviceType', 'orientation', 'immersive'].some(function (s) { return before[s] !== next[s]; }) || sides.some(function (s) {
+      return (before.safeArea && before.safeArea[s]) !== (next.safeArea && next.safeArea[s]);
+    });
+    state = next; revision++;
+    if (flight && modeMatches(flight.playing, next)) {
+      flight.matched = true;
+      if (flight.fulfilled) completeMode(flight, false);
+    }
+    if (next.safeArea) sides.forEach(function (s) {
+      root.style.setProperty('--toy-safe-' + s, number(next.safeArea[s], 0) + 'px');
+    });
+    root.dataset.toyDeviceType = next.deviceType || 'unknown';
+    root.dataset.toyOrientation = next.orientation || '';
+    root.dataset.toyImmersive = String(next.immersive === true);
+    setStatus('observing');
+    updateViewport();
+    window.dispatchEvent(new CustomEvent('toy-display-change', { detail: next }));
+    if (changed) window.dispatchEvent(new Event('resize'));
+    reconcileMode();
+  }
+  function limited(promise) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error('toy display timeout')); }, 4000);
+      Promise.resolve(promise).then(function (v) { clearTimeout(timer); resolve(v); }, function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+  function readState() {
+    if (!canRead || !api || readPending || disposed) return;
+    readPending = true;
+    var startRevision = revision;
+    limited(Promise.resolve().then(function () { return api.getContainerState(); })).then(function (value) {
+      // A newer subscription event always wins over an older pending read.
+      if (revision === startRevision) receive(value);
+    }).catch(function () {}).finally(function () { readPending = false; });
+  }
+  async function connect() {
+    if (disposed || connecting || api || !window.toy) return;
+    connecting = true;
+    var candidate = window.toy;
+    async function support(name) {
+      try { return typeof candidate[name] === 'function' && typeof candidate.isSupport === 'function' &&
+        await limited(candidate.isSupport(name)) === true; } catch (_) { return false; }
+    }
+    var supportList = await Promise.all(['onContainerChange', 'getContainerState', 'setContainerMode'].map(support));
+    if (disposed) return;
+    api = candidate; canRead = supportList[1];
+    if (supportList[0]) {
+      try { off = api.onContainerChange(receive); } catch (_) { off = null; }
+    }
+    canWrite = supportList[2] && typeof off === 'function';
+    // A working subscription pushes the full initial state; only fall back to a read if needed.
+    if (!state) { setStatus('fallback'); readState(); }
+    reconcileMode();
+    clearInterval(sdkWait);
+    connecting = false;
+  }
+  function preventDefaults(event) {
+    var target = event.target instanceof Element ? event.target : event.target.parentElement;
+    if (!target || target.closest(editable)) return;
+    if (target.closest('[data-toy-control]')) event.preventDefault();
+  }
+  function resize() { updateViewport(); }
+  function sdkLoaded(event) {
+    if (event.target && event.target.tagName && event.target.tagName.toLowerCase() === 'script' && /toy-sdk\.js/.test(event.target.src || '')) connect();
+  }
+  function ready() {
+    if (disposed) return;
+    if (typeof ResizeObserver === 'function') observer = new ResizeObserver(schedule);
+    lifecycleObserver = new MutationObserver(syncLifecycle);
+    discover();
+    // Observe visibility and new controls, not per-frame style writes from the renderer.
+    mutations = new MutationObserver(function (records) {
+      syncLifecycle();
+      var nodesChanged = records.some(function (r) {
+        return r.type === 'childList' && Array.from(r.addedNodes).concat(Array.from(r.removedNodes)).some(function (n) { return n.nodeType === 1; });
+      });
+      if (nodesChanged) discover();
+      else if (records.some(function (r) { return r.type === 'attributes' &&
+        elements.some(function (el) { return r.target === el || r.target.contains(el); }); })) schedule();
+    });
+    mutations.observe(document.body, { subtree: true, childList: true, attributes: true,
+      attributeFilter: ['class', 'hidden', 'open', 'data-state', 'data-screen', 'data-phase', 'data-mode', 'data-ready', 'data-toy-scene'] });
+    connect();
+  }
+  function dispose() {
+    disposed = true; clearInterval(sdkWait); cancelAnimationFrame(frame);
+    if (flight) clearTimeout(flight.timer);
+    if (typeof off === 'function') { try { off(); } catch (_) {} }
+    if (observer) observer.disconnect(); if (mutations) mutations.disconnect();
+    if (lifecycleObserver) lifecycleObserver.disconnect();
+    scrollPaths.forEach(function (el) { el.removeAttribute('data-toy-scroll-path'); });
+    ['contextmenu', 'selectstart', 'dragstart'].forEach(function (name) { document.removeEventListener(name, preventDefaults, true); });
+    window.removeEventListener('resize', resize);
+    window.removeEventListener('orientationchange', resize);
+    if (window.visualViewport) window.visualViewport.removeEventListener('resize', resize);
+    document.removeEventListener('load', sdkLoaded, true);
+    document.removeEventListener('transitionend', schedule, true);
+    document.removeEventListener('animationend', schedule, true);
+    document.removeEventListener('DOMContentLoaded', ready);
+    window.removeEventListener('pagehide', pageHide);
+    window.removeEventListener('pageshow', pageShow);
+  }
+  function pageHide(event) { if (!event.persisted) dispose(); }
+  function pageShow(event) { if (event.persisted) { discover(); if (typeof off !== 'function') readState(); } }
+  window.ToyDisplay = { get state() { return state; }, get status() { return status; },
+    get playing() { return gameplay; }, get modeStatus() { return modeStatus; }, setPlaying: setPlaying,
+    config: config, refresh: discover, getSafeBounds: bounds, dispose: dispose };
+  ['contextmenu', 'selectstart', 'dragstart'].forEach(function (name) { document.addEventListener(name, preventDefaults, true); });
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+  document.addEventListener('load', sdkLoaded, true);
+  document.addEventListener('transitionend', schedule, true);
+  document.addEventListener('animationend', schedule, true);
+  window.addEventListener('pagehide', pageHide);
+  window.addEventListener('pageshow', pageShow);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true }); else ready();
+  updateViewport(); connect();
+  sdkWait = setInterval(function () { connect(); if (++poll >= 80) clearInterval(sdkWait); }, 250);
+})();
+/* Session navigation for games which open directly into a playable world. */
+(function () {
+  'use strict';
+  if (window.ToySessionMenu) return;
+  window.ToySessionMenu = { install: function (options) {
+    if (document.getElementById('toy-session-overlay')) return;
+    var dock = window.ToyDisplay.config.sessionUI || {};
+    var key = 'toy-session.' + window.ToyDisplay.config.id, saved = {};
+    try { saved = JSON.parse(localStorage.getItem(key)) || {}; } catch (_) {}
+    var scaleMin = options.scaleMin || 80, scaleMax = options.scaleMax || 120;
+    var restore = null, home = false, view = '', requestedScale = Math.max(scaleMin, Math.min(scaleMax, Number(saved.scale) || options.controlScale || 100));
+    var choices = options.quality && options.quality.choices || [];
+    var quality = choices.some(function (c) { return c[0] === saved.quality; }) ? saved.quality : (choices[0] || [])[0];
+    var style = document.createElement('style');
+    style.textContent = '#toy-session-settings{position:fixed;z-index:20;right:calc(var(--toy-safe-right,0px) + 8px);top:calc(var(--toy-safe-top,0px) + 4px);box-sizing:border-box;display:grid;place-items:center;width:40px;min-width:40px;height:40px;min-height:40px;padding:9px;border:1px solid #ffffff40;border-radius:50%;background:#172530b3;color:#fff;touch-action:manipulation}' +
+      '#toy-session-settings.toy-session-docked{position:static;flex:0 0 40px}#toy-session-settings svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}' +
+      '#toy-session-overlay{position:fixed;inset:0;z-index:2147483100;display:grid;place-items:center;background:#06111de0;touch-action:auto;color:#eef6ff;font:15px/1.6 system-ui;padding:calc(var(--toy-safe-top,0px) + 8px) calc(var(--toy-safe-right,0px) + 8px) calc(var(--toy-safe-bottom,0px) + 8px) calc(var(--toy-safe-left,0px) + 8px);box-sizing:border-box}' +
+      '#toy-session-overlay[hidden],[data-toy-session-settings][hidden]{display:none!important}' +
+      '#toy-session-card{box-sizing:border-box;width:380px;max-width:100%;max-height:100%;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:22px;border:1px solid #597285;border-radius:18px;background:#142431;box-shadow:0 15px 70px #0008}' +
+      '#toy-session-card h2{margin:0 0 12px;font:700 23px system-ui;color:inherit}#toy-session-card p{margin:8px 0 18px;color:#c4d5e3}' +
+      '#toy-session-card button,#toy-session-card select{box-sizing:border-box;min-height:44px;border:1px solid #8096a9;border-radius:10px;background:#213b4d;color:#fff;padding:10px 12px;font:600 15px system-ui;touch-action:manipulation}' +
+      '#toy-session-card button{display:block;width:100%;margin-top:10px}#toy-session-card label{display:block;margin:14px 0}#toy-session-card select,#toy-session-card input{width:100%;margin-top:6px}#toy-session-card input{min-height:40px;touch-action:pan-y}' +
+      '#toy-session-card [data-session=resume]{background:#287054}';
+    document.head.appendChild(style);
+    var button = dock.button && document.querySelector(dock.button);
+    var reused = !!button;
+    if (!button) {
+      button = document.createElement('button');
+      button.id = 'toy-session-settings'; button.type = 'button';
+      button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 2 2h3l1-3 3-1 2-3-2-2 1-3-2-3-3 1-2-2Z"/><circle cx="12" cy="12" r="3"/></svg>';
+    }
+    button.setAttribute('data-toy-session-settings', '');
+    button.setAttribute('aria-label', '游玩设置');
+    button.title = '游玩设置';
+    var overlay = document.createElement('div');
+    overlay.id = 'toy-session-overlay'; overlay.hidden = true;
+    overlay.innerHTML = '<section id="toy-session-card" role="dialog" aria-modal="true" aria-labelledby="toy-session-title"></section>';
+    function placeButton() {
+      if (reused) return;
+      var mount = dock.mount && document.querySelector(dock.mount);
+      button.classList.toggle('toy-session-docked', !!mount);
+      if (button.parentElement !== (mount || document.body)) (mount || document.body).appendChild(button);
+    }
+    placeButton(); document.body.appendChild(overlay);
+    // Some games rebuild their HUD when switching cameras or rooms. Keep its single entry attached.
+    var dockObserver = new MutationObserver(placeButton);
+    if (!reused && dock.mount) dockObserver.observe(document.body, { childList: true, subtree: true });
+    addEventListener('pagehide', function (event) { if (!event.persisted) dockObserver.disconnect(); });
+    var card = overlay.firstElementChild;
+    function persist() { try { localStorage.setItem(key, JSON.stringify({ quality: quality, scale: requestedScale })); } catch (_) {} }
+    function applyScale() {
+      if (options.setControlScale) { options.setControlScale(requestedScale); return; }
+      if (!options.controls) return;
+      var nodes = Array.from(document.querySelectorAll(options.controls));
+      nodes.forEach(function (el) { el.style.zoom = '1'; });
+      var visible = nodes.filter(function (el) { return el.getClientRects().length; });
+      var b = ToyDisplay.getSafeBounds(), widths = 0, height = 0;
+      visible.forEach(function (el) { var r = el.getBoundingClientRect(); widths += r.width; height = Math.max(height, r.height); });
+      var scale = Math.max(.65, Math.min(requestedScale / 100, widths ? (b.right - b.left - 24) / widths : 1.2, height ? (b.bottom - b.top - 80) / height : 1.2));
+      nodes.forEach(function (el) { el.style.zoom = String(scale); });
+      ToyDisplay.refresh();
+    }
+    function render() {
+      var heading = document.createElement('h2'); heading.id = 'toy-session-title';
+      heading.textContent = home && view === 'home' ? options.title : '游玩设置';
+      card.replaceChildren(heading);
+      function action(id, text) { var b = document.createElement('button'); b.type = 'button'; b.dataset.session = id; b.textContent = text; card.appendChild(b); }
+      if (view === 'home') {
+        var p = document.createElement('p'); p.textContent = '已返回主界面，当前游玩进度保留。'; card.appendChild(p);
+        action('resume', '继续游戏'); action('settings', '画质与操作设置');
+      } else {
+        if (choices.length) {
+          var label = document.createElement('label'); label.textContent = '画面质量';
+          var select = document.createElement('select'); select.id = 'toy-session-quality';
+          choices.forEach(function (c) { var o = document.createElement('option'); o.value = c[0]; o.textContent = c[1]; select.appendChild(o); });
+          select.value = quality; select.onchange = function () { quality = select.value; options.quality.set(quality); persist(); };
+          label.appendChild(select); card.appendChild(label);
+        }
+        if (options.controls || options.setControlScale) {
+          var size = document.createElement('label'); size.textContent = '触控按键大小 ';
+          var output = document.createElement('output'); output.textContent = requestedScale + '%'; size.appendChild(output);
+          var slider = document.createElement('input'); slider.id = 'toy-session-scale'; slider.type = 'range'; slider.min = String(scaleMin); slider.max = String(scaleMax); slider.step = '5'; slider.value = requestedScale;
+          slider.oninput = function () { requestedScale = +slider.value; output.textContent = requestedScale + '%'; applyScale(); persist(); };
+          size.appendChild(slider); card.appendChild(size);
+        }
+        if (options.nativeSettings && !home) action('native', '更多画质与操作设置');
+        if (choices.length || options.controls || options.setControlScale) action('defaults', '恢复默认设置');
+        action('close', home ? '返回主界面' : '继续游戏');
+        if (!home) action('home', '退出到主界面');
+      }
+      overlay.hidden = false;
+      card.querySelector('button,select,input')?.focus({preventScroll:true});
+    }
+    function settings() {
+      if (!home && !restore) restore = options.suspend();
+      view = 'settings'; render();
+    }
+    function resume() {
+      options.resume(); restore = null; home = false;
+      document.body.dataset.toyScene = 'play'; ToyDisplay.setPlaying(true);
+      overlay.hidden = true; button.hidden = false; applyScale();
+    }
+    card.addEventListener('click', function (event) {
+      var act = event.target.closest('[data-session]')?.dataset.session;
+      if (act === 'home') {
+        options.save?.(); home = true; restore = null; view = 'home';
+        document.body.dataset.toyScene = 'menu'; ToyDisplay.setPlaying(false);
+        button.hidden = true; render();
+      } else if (act === 'resume') resume();
+      else if (act === 'settings') settings();
+      else if (act === 'close') {
+        if (home) { view = 'home'; render(); }
+        else { overlay.hidden = true; var release = restore; restore = null; if (typeof release === 'function') release(); }
+      } else if (act === 'native') { overlay.hidden = true; restore = null; options.nativeSettings(); }
+      else if (act === 'defaults') {
+        requestedScale = 100; quality = (choices[0] || [])[0];
+        if (quality) options.quality.set(quality); applyScale(); persist(); render();
+      }
+    });
+    button.addEventListener('click', function (event) {
+      event.preventDefault(); event.stopImmediatePropagation(); settings();
+    }, true);
+    // Keep game hotkeys from resuming or resetting the world underneath its menu.
+    window.addEventListener('keydown', function (event) {
+      if (overlay.hidden) return;
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (home) { view = 'home'; render(); }
+        else { overlay.hidden = true; var release = restore; restore = null; if (typeof release === 'function') release(); button.focus({preventScroll:true}); }
+      } else if (event.key === 'Tab') {
+        var fields = Array.from(card.querySelectorAll('button,select,input'));
+        var first = fields[0], last = fields[fields.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    }, true);
+    window.addEventListener('keyup', function (event) { if (!overlay.hidden) event.stopImmediatePropagation(); }, true);
+    if (saved.quality && quality) options.quality.set(quality);
+    applyScale(); window.addEventListener('resize', applyScale);
+    return { get home() { return home; }, open: settings };
+  } };
+})();
+</script>
+<!-- toy-display:end -->
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="app">
+  <canvas id="scene"></canvas>
+  <div id="vignette"></div>
+  <div id="hitflash"></div>
+
+  <!-- 台词字幕：放在 #hud 外面，过场 CG 期间也要能看见 -->
+  <div id="subtitle" class="sub-off"><span class="subText"></span></div>
+
+  <!-- 加载 -->
+  <div id="loading">
+    <div class="loaderCard">
+      <div class="loaderTitle">太 平 洋 大 劫 案</div>
+      <div class="loaderBar"><i></i></div>
+      <div class="loaderSub">正在踩点…</div>
+    </div>
+  </div>
+
+  <!-- ================= 主菜单 ================= -->
+  <div id="menu" class="screen hidden">
+    <div class="menuInner">
+      <div class="titleWrap">
+        <div class="titleSmall">PACIFIC STANDARD JOB</div>
+        <h1 class="gameTitle">太平<span class="hl">洋</span>大劫案</h1>
+        <div class="titleSub">一票干完，够花一辈子</div>
+      </div>
+
+      <div class="briefRow">
+        <div class="briefCard">
+          <div class="bcNum">1</div>
+          <div class="bcIcon">🔫</div>
+          <div class="bcName">控制大厅</div>
+          <div class="bcDesc">清掉一楼营业厅的保安<br>盯住人质，别让他们碰警铃</div>
+        </div>
+        <div class="briefCard">
+          <div class="bcNum">2</div>
+          <div class="bcIcon">🛠</div>
+          <div class="bcName">下 B1 钻金库</div>
+          <div class="bcDesc">走楼梯下地下室<br>按 E 开钻 · 按住空格/E，松手卡绿区</div>
+        </div>
+        <div class="briefCard">
+          <div class="bcNum">3</div>
+          <div class="bcIcon">🏃</div>
+          <div class="bcName">装钱跑路</div>
+          <div class="bcDesc">45 秒能装多少装多少<br>爬回一楼冲大门</div>
+        </div>
+      </div>
+
+      <button id="btnStart" class="bigBtn">开始行动</button>
+
+      <div class="ctrlHint" id="ctrlHint">
+        <span><b>WASD</b> 移动</span>
+        <span><b>鼠标</b> 转头</span>
+        <span><b>左键</b> 开枪</span>
+        <span><b>Ctrl</b> 蹲下</span>
+        <span><b>空格</b> 翻滚</span>
+        <span><b>E</b> 交互</span>
+        <span><b>F</b> 威慑</span>
+        <span><b>R</b> 换弹</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 游戏 HUD ================= -->
+  <div id="hud" class="hidden">
+    <!-- 通缉星 -->
+    <div class="starsBox" id="starsBox">
+      <span class="star" data-i="1">★</span>
+      <span class="star" data-i="2">★</span>
+      <span class="star" data-i="3">★</span>
+      <span class="star" data-i="4">★</span>
+      <span class="star" data-i="5">★</span>
+    </div>
+
+    <!-- 目标 -->
+    <div class="objective" id="hObjective">控制大厅</div>
+
+    <!-- 钱 -->
+    <div class="cashBox" id="cashBox">
+      <div class="cashLabel">带走</div>
+      <div class="cashNum" id="hCash">¥0</div>
+      <div class="cashSub"><span id="hBags">0 / 12 袋</span></div>
+    </div>
+
+    <!-- 保安 / 人质 情报 -->
+    <div class="intelBox" id="intelBox">
+      <div class="intelLine"><i class="dot red"></i><span>保安</span><b id="hGuards">4</b></div>
+      <div class="intelLine"><i class="dot yellow"></i><span>人质躁动</span><b id="hHostages">0</b></div>
+      <div class="intelLine"><i class="dot red"></i><span>人质伤亡</span><b id="hKilled">0</b></div>
+    </div>
+
+    <!-- 血量 -->
+    <div class="hpBox" id="hpBox">
+      <div class="hpRow">
+        <span class="hpTag">护甲</span>
+        <div class="hpTrack thin"><div class="hpFill armor" id="hArmorFill"></div></div>
+      </div>
+      <div class="hpRow">
+        <span class="hpTag">体力</span>
+        <div class="hpTrack"><div class="hpFill" id="hHpFill"></div></div>
+        <span class="hpNum" id="hHpNum">100</span>
+      </div>
+    </div>
+
+    <!-- 弹药 -->
+    <div class="ammoBox" id="ammoBox">
+      <div class="ammoNum"><span id="hAmmo">15</span><em>/15</em></div>
+      <div class="ammoTag" id="hReload">步枪</div>
+    </div>
+
+    <!-- 准星 -->
+    <div id="crosshair"><i class="ch-d"></i><i class="ch-l"></i><i class="ch-r"></i><i class="ch-u"></i><i class="ch-dot"></i></div>
+
+    <!-- 命中标记：打中时准星上闪一个 X -->
+    <div id="hitmark"><i></i><i></i><i></i><i></i></div>
+
+    <!-- 威慑提示（准星下方） -->
+    <div id="shoutHint"><b>F</b><span>威慑</span></div>
+
+    <!-- 交互提示 -->
+    <div id="hPrompt" class="hidden"></div>
+
+    <!-- 播报 -->
+    <div id="hToast"></div>
+
+    <!-- 钻头 QTE -->
+    <div id="qte" class="hidden">
+      <div class="qteTitle">钻 孔 中</div>
+      <canvas id="qteCanvas" width="300" height="300"></canvas>
+      <div class="qteHint">按住 <b>空格</b> / <b>E</b> · 松手时指针在绿区</div>
+      <div class="qteMarks" id="qteMarks"></div>
+    </div>
+
+    <!-- 追逐关 HUD -->
+    <div id="chaseHud" class="hidden">
+      <div class="distWrap">
+        <div class="distTop"><span>接应点</span><b id="cRemain">700 m</b></div>
+        <div class="distTrack"><div class="distFill" id="cFill"></div><div class="distRun" id="cRun">🏃</div></div>
+      </div>
+      <div class="hearts" id="cHearts">
+        <span class="heart">❤</span><span class="heart">❤</span><span class="heart">❤</span>
+      </div>
+      <div class="cashMini" id="cCash">¥0</div>
+    </div>
+  </div>
+
+  <!-- 黑场过渡 -->
+  <div id="fade"></div>
+
+  <!-- 结算 -->
+  <div id="result" class="screen hidden">
+    <div class="resCard">
+      <div class="resStamp" id="resStamp">撤退成功</div>
+      <div class="resRank" id="resRank">A</div>
+      <div class="resSub" id="resSub">太平洋第一银行 · 清空金库</div>
+      <div class="resCash">¥<span id="resCash">0</span></div>
+      <div class="resGrid">
+        <div><span>用时</span><b id="resTime">0s</b></div>
+        <div><span>击倒保安</span><b id="resGuards">0</b></div>
+        <div><span>装袋</span><b id="resBags">0</b></div>
+        <div><span>路上捡到</span><b id="resPick">¥0</b></div>
+        <div><span>触警</span><b id="resAlarm">否</b></div>
+        <div><span>剩余体力</span><b id="resHp">100</b></div>
+      </div>
+      <div class="resBtnRow">
+        <button id="btnRetry" class="bigBtn small">再来一票</button>
+        <button id="btnMenu" class="ghostBtn">回菜单</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 暂停 -->
+  <div id="pause" class="screen hidden">
+    <div class="pauseCard">
+      <div class="pauseTitle">歇会儿</div>
+      <div class="sensRow">
+        <label for="sensRange">鼠标灵敏度</label>
+        <input id="sensRange" type="range" min="6" max="45" step="1" value="24">
+        <b id="sensVal">0.0024</b>
+      </div>
+      <div class="resBtnRow">
+        <button id="btnResume" class="bigBtn small">继续</button>
+        <button id="btnQuit" class="ghostBtn">放弃行动</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= 触屏控制 ================= -->
+  <div id="touch" class="hidden">
+    <!-- 银行关：摇杆 + 动作键 -->
+    <div id="bankPad">
+      <div id="joyBase"><div id="joyKnob"></div></div>
+      <div class="actBtns">
+        <button id="btnRoll" class="actBtn small">翻滚</button>
+        <button id="btnShout" class="actBtn small">威慑</button>
+        <button id="btnReload" class="actBtn small">换弹</button>
+        <button id="btnFire" class="actBtn fire">开火</button>
+        <button id="btnInteract" class="actBtn hidden">E</button>
+      </div>
+    </div>
+    <!-- 追逐关：方向键 -->
+    <div id="chasePad">
+      <button class="laneBtn" id="btnL">◀</button>
+      <div class="colBtns">
+        <button class="laneBtn up" id="btnU">▲</button>
+        <button class="laneBtn down" id="btnD">▼</button>
+      </div>
+      <button class="laneBtn" id="btnR">▶</button>
+    </div>
+  </div>
+
+  <div id="pauseBtn">II</div>
+
+  <!-- 竖屏提示：这片子是横向的电影分镜，竖着看视野窄到只剩半扇门，
+       衣柜和柜台全在画面外，玩不了。劝横过来。 -->
+  <div id="rotateHint">
+    <div class="rhIcon">📱</div>
+    <div class="rhText">把 手 机 横 过 来</div>
+    <div class="rhSub">银行大厅横着才看得清两边的柜台<br>走廊够宽，才来得及躲警棍</div>
+  </div>
+
+  <!-- 出门过场：电影黑边 + 枪火闪白 -->
+  <div id="cgBars" aria-hidden="true"></div>
+  <div id="cgVeil" aria-hidden="true"></div>
+</div>
+
+<script src="js/util.js"></script>
+<script src="js/gfx.js"></script>
+<script src="js/art.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/street.js"></script>
+<script src="js/bank.js"></script>
+<script src="js/chase.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
