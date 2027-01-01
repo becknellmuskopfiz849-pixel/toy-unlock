@@ -1,0 +1,885 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/sjz-space/66237191172096-v155354/"><script>window.__TOY_META__={"toy_id":66237191172096,"author_mid":0,"room":false};window.__TOY_SLUG__="sjz-space";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=66237191172096;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/sjz-space/66237191172096-v155354/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111e30">
+  <title>航天基地 · 三维地图</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="preload" href="map/arrival.webp?v=63691deabcacefa5" as="image" media="(pointer:fine)">
+  <link rel="preload" href="map/arrival-lite.webp?v=63691deabcacefa5" as="image" media="(pointer:coarse)">
+
+
+
+  <link rel="stylesheet" href="style.css?v=873cd3d738d53ff0">
+  <link rel="stylesheet" href="./replay.css?v=163155e77a579dde">
+  <link rel="stylesheet" href="./loot.css?v=9fb216181a2c876c">
+  <link rel="stylesheet" href="./glass.css?v=bc889477a508690b">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <main id="viewer" class="starting" aria-label="航天基地三维地图" style="--view-count:6">
+    <div class="poster" aria-hidden="true"></div>
+    <canvas id="scene" tabindex="0" aria-label="三维地图。拖动旋转，右键拖动平移，滚轮缩放。"></canvas>
+    <div class="shade" aria-hidden="true"></div>
+    <div class="boostFx" aria-hidden="true"></div>
+    <canvas id="lootOverlay" aria-hidden="true" hidden></canvas>
+    <div id="navigation">
+      <div id="miniFrame" title="点击小地图快速定位">
+        <canvas id="minimap" role="img" aria-label="区域小地图，上北下南"></canvas>
+        <i aria-hidden="true">N</i>
+      </div>
+      <div id="locationName" aria-label="当前位置"></div>
+      <div id="heading" role="img" aria-label="视角方向">
+        <canvas id="bearingTape" aria-hidden="true"></canvas>
+        <span id="degrees"></span><span id="compassName"></span>
+      </div>
+    </div>
+    <header>
+      <nav class="tools" aria-label="地图工具">
+        <button id="enterWalk" data-tip="进入跑图 · M" title="跑图 (M)" aria-keyshortcuts="M" aria-label="跑图" disabled><svg><use href="#walk-icon"/></svg><span>跑图</span></button>
+        <button id="exploreTool" data-tip="自由探索 · P" title="自由探索 (P)" aria-keyshortcuts="P" aria-label="自由探索" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6z"/><path d="M12 2.5v2m9.5 7.5h-2M12 21.5v-2M2.5 12h2"/></svg><span><b>自由</b>探索</span></button>
+        <button id="lootTool" data-tip="寻找物资点 · L" aria-label="物资点" aria-expanded="false" aria-controls="lootPanel" title="寻找物资点 (L)" aria-keyshortcuts="L" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V6l8-4 8 4v5M4 9l8 4 5-2.5M4 9v8l7 4 2-1M12 13v5M8 4l8 4-4 2-8-4"/><circle cx="17" cy="16" r="4"/><path d="m20 19 3 3"/></svg><span>物资<b>点</b></span></button>
+        <button id="routeTool" aria-controls="plan" data-tip="核心区路线 · T" aria-expanded="false" title="路线规划 (T)" aria-keyshortcuts="T" aria-label="路线规划" disabled><svg><use href="#route-icon"/></svg><span>路线<b>规划</b></span></button>
+        <button id="viewSwitch" data-tip="切换第一/第三人称 · B" class="on-foot" title="切换视角 (B)" aria-keyshortcuts="B" aria-label="切换视角"><svg><use href="#eye-icon"/></svg><span>第一人称</span></button>
+        <button class="on-foot" data-panel="places" data-tip="切换跑图起点 · 0" aria-expanded="false" aria-controls="places" title="切换起点 (0)" aria-keyshortcuts="0" aria-label="切换跑图起点"><svg><use href="#pin-icon"/></svg><span id="currentPlace">切换起点</span><svg class="chevron"><use href="#chevron-icon"/></svg></button>
+        <button class="on-foot" id="leaveWalk" data-tip="返回鸟瞰地图 · M" title="返回地图 (M)" aria-keyshortcuts="M" aria-label="返回地图"><svg><use href="#return-icon"/></svg><span>返回地图</span></button>
+        <button id="displayTool" class="on-foot" data-panel="displayPanel" data-tip="外观与光照 · Q" aria-controls="displayPanel" aria-expanded="false" title="画面设置 (Q)" aria-keyshortcuts="Q" aria-label="画面设置"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg><span>设置</span></button>
+        <button id="mobileMore" class="on-foot" type="button" data-panel="mobileMenu" aria-controls="mobileMenu" aria-expanded="false" aria-label="更多功能"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.8" fill="currentColor" stroke="none"/></svg><span>更多</span></button>
+        <button id="fullscreen" data-tip="全屏切换 · O" title="全屏 (O)" aria-keyshortcuts="O" aria-label="全屏"><svg><use href="#expand"/></svg><span>全屏</span></button>
+      </nav>
+    </header>
+    <svg id="routeOverlay" aria-hidden="true" hidden>
+      <polygon id="boundary"/>
+      <path id="pathOutline"/><path id="pathLine"/><path id="jumpPath"/><path id="burstPath"/><path id="vaultPath"/><path id="cablePath"/>
+      <path id="routeSignal" pathLength="100"/>
+      <g id="routeFrom"><circle r="8"/><text x="14" y="5">出生点</text></g>
+      <g id="routeTo"><circle r="8"/><circle class="arrivalRing" r="10"/><text x="14" y="5">抵达</text></g>
+    </svg>
+    <svg id="abilityReticle" viewBox="-26 -26 52 52" aria-hidden="true">
+      <path d="M-23 -10H-3 M3 -10H23 M-17 0H-4 M4 0H17 M-11 10H-3 M3 10H11"/>
+      <circle cx="0" cy="0" r="1.6" fill="white" stroke="none"/>
+    </svg>
+    <div id="landingView" hidden role="group" tabindex="0" aria-label="道具落点镜头" title="拖动或用方向键环绕落点，双击或按 Home 恢复视角">
+      <canvas id="landingImage" aria-hidden="true"></canvas>
+      <span title="拖动标题移动小窗"></span><i aria-hidden="true"></i>
+      <output class="lensData"></output>
+      <div id="insetTools">
+        <button id="insetSize" title="调整小窗大小" aria-label="调整小窗大小"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-7 7M4 14v6h6m-6 0 7-7"/></svg></button>
+        <button id="insetHide" title="收起小窗" aria-label="收起小窗"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      </div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 14l-4 3 4 3M10 17c7 .5 12-2 12-5s-4.5-5-10-5S2 9 2 12c0 1.5 1 2.7 3 3.5"/><circle cx="12" cy="12" r="1"/></svg>
+    </div>
+    <div id="lunaStatus" role="status"></div>
+    <button id="insetShow" hidden>落点镜头</button>
+    <aside class="panel" id="displayPanel" hidden aria-label="外观设置">
+      <div class="panel-head"><h2>外观设置</h2><button type="button" class="close" aria-label="关闭外观设置"><svg><use href="#close"/></svg></button></div>
+      <div class="appearanceRow">
+        <span id="toneLabel">配色</span>
+        <button id="resetAppearance" type="button">恢复默认</button>
+      </div>
+      <div class="swatches" role="group" aria-labelledby="toneLabel">
+        <button type="button" data-tone="ice" aria-pressed="true">冰川蓝</button>
+        <button type="button" data-tone="silver" aria-pressed="false">雾银</button>
+        <button type="button" data-tone="gold" aria-pressed="false">暖金</button>
+      </div>
+      <div class="appearanceRow">
+        <label for="transparency">界面透明度</label>
+        <output id="transparencyValue" for="transparency">38%</output>
+      </div>
+      <input type="range" id="transparency" min="0" max="60" step="1" value="38" aria-label="界面透明度">
+      <div class="qualitySettings">
+        <label>画面清晰度<select id="clarity"><option value="ultra">原生超清</option><option value="standard">标准均衡</option><option value="performance">流畅省电</option></select></label>
+      </div>
+      <div class="lightingSettings">
+        <label>光照<select id="lighting"><option value="0">日间</option><option value="1">黄昏</option><option value="2">夜间</option></select></label>
+      </div>
+      <div class="touchSettings">
+        <div class="appearanceRow">
+          <label for="touchSens">触控转向灵敏度</label>
+          <output id="touchSensValue" for="touchSens">1.2×</output>
+        </div>
+        <input type="range" id="touchSens" min="0.5" max="2" step="0.05" value="1.2" aria-label="触控转向灵敏度">
+      </div>
+    </aside>
+    <div id="frameRate"></div>
+    <div id="exploreBar" hidden>
+      <button id="leaveExplore" title="退出自由探索 (P / Esc)" aria-keyshortcuts="P Escape"><svg><use href="#return-icon"/></svg>退出探索</button>
+      <span class="desktopGuide">WASD 移动 · 空格上升 · C 下降 · Shift 加速 · 拖动转向 · 滚轮变焦</span>
+      <span class="touchGuide">左侧移动 · 右侧转向</span>
+    </div>
+    <div id="altitudeControls" hidden aria-label="探索飞行" role="group">
+      <button id="flyFast" aria-label="探索加速" aria-pressed="false" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9-14 7 7-7 7"/></svg><span>加速</span></button>
+      <button id="flyUp" aria-label="上升" aria-keyshortcuts="Space"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg>上升</button>
+      <button id="flyDown" aria-label="下降" aria-keyshortcuts="C"><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg>下降</button>
+    </div>
+    <aside id="lootPanel" class="panel" hidden aria-label="寻找物资点">
+      <div class="lootTitle"><h2>寻找物资点</h2><span id="lootCount"></span><button id="lootReset">重置</button><button class="close" aria-label="关闭物资点"><svg><use href="#close"/></svg></button></div>
+      <div id="lootPicks" role="group" aria-label="重点物资"></div>
+      <div class="lootQueryRow">
+        <div class="lootQuery"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><input type="search" id="lootQuery" placeholder="搜索物资、区域或房间" aria-label="搜索物资点" autocomplete="off" spellcheck="false"></div>
+        <button type="button" id="lootFilterToggle" aria-expanded="false" aria-label="展开筛选条件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10m-7 6h4"/></svg><span>筛选</span></button>
+      </div>
+      <div class="lootFilters">
+        <button id="lootType" type="button" aria-label="物资类型" aria-expanded="false" aria-controls="lootKinds"><span id="lootTypeLabel">全部物资</span><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+        <div id="lootKinds" role="group" aria-label="勾选物资类型" hidden></div>
+        <select id="lootArea" aria-label="物资区域"></select>
+        <select id="lootAccess" aria-label="门禁筛选"><option value="">不限门禁</option><option value="open">无门禁标记</option><option value="locked">门禁房</option></select>
+      </div>
+      <div class="lootFrom"><span>起点</span><select id="lootTeam" aria-label="物资导航起点"></select><select id="lootSlot" aria-label="物资导航号位"></select><strong id="lootHere">当前位置</strong></div>
+      <div id="lootInfo" role="status" aria-live="polite"></div>
+      <div class="lootResultsHead"><b id="lootResultsTitle">附近物资</b><button id="lootFit">查看分布</button></div>
+      <div id="lootList" role="list" aria-label="匹配的物资点"></div>
+      <section id="lootCard" hidden>
+        <div class="lootSummary"><div id="lootDetails"></div><button id="lootClear" aria-label="取消选择"><svg><use href="#close"/></svg></button></div>
+        <div class="lootActs"><button id="lootAuto">自动导航</button><button id="lootTeleport">传送到这里</button></div>
+      </section>
+    </aside>
+    <aside id="plan" class="panel" hidden>
+      <div class="panel-head"><h2>核心区路线</h2><button class="close" aria-label="关闭路线规划"><svg><use href="#close"/></svg></button></div>
+      <label for="fromTeam">出生区域 <small>常规关卡</small></label>
+      <div class="origin"><select id="fromTeam" aria-label="出生区域"></select><select id="fromSlot" aria-label="队内出生位"></select></div>
+      <label for="toZone">到达区域</label><select id="toZone" aria-label="到达区域"></select>
+      <label for="travelType">通行方式</label><select id="travelType"><option value="leap">威龙 · 优先最快抵达</option><option value="walk">仅地面 · 最短路程</option></select>
+      <div class="travelStats"><div><span id="lengthTitle"></span><strong id="metres">—</strong></div><div><span id="etaTitle"></span><strong id="runETA">—</strong></div><div><span id="compareTitle"></span><strong id="walkETA">—</strong></div></div>
+      <button id="planBridge"><i></i><span>东区吊桥</span><b></b></button>
+      <div id="crossings" hidden role="group" aria-label="通行路线对比"></div>
+      <div id="actions"></div>
+      <p id="planNote"></p>
+      <div class="tripButtons"><button id="depart"><svg><use href="#walk-icon"/></svg>手动跑图</button><button id="trace"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 10 16-6-6 16-2.6-7.4z"/></svg>自动演示</button></div>
+    </aside>
+    <div id="lootArrival" hidden>
+      <strong></strong><small></small>
+      <div><button id="lootReturn" title="返回传送前的位置">返回原位</button><button id="lootAgain">继续查找</button></div>
+    </div>
+    <div id="travelHUD" hidden>
+      <div class="tripHead"><strong id="tripTarget"></strong><button id="endTrip" aria-keyshortcuts="N" title="结束导航 (N)" aria-label="结束导航"><svg><use href="#close"/></svg></button></div>
+      <div class="tripRow"><svg id="tripArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1 22 22 12 17 2 22Z" fill="currentColor"/></svg><span id="tripDistance"></span></div>
+      <div id="tripMeter"><i></i></div>
+      <div id="tripClock"></div>
+      <div id="tripControls" role="group" aria-label="自动导航控制">
+        <button id="tripToggle" aria-keyshortcuts="J" aria-label="暂停导航" title="暂停或继续导航（快捷键 J）">暂停导航</button>
+        <button id="tripSpeed" aria-keyshortcuts="Y" title="切换导航倍速（Y）" aria-label="切换导航倍速，当前 1 倍速">1×</button>
+      </div>
+    </div>
+    <div id="operatorHUD" class="on-foot" role="group" aria-label="跑图操作">
+      <button id="boost" title="动力推进 (V)" aria-label="喷气" aria-keyshortcuts="V"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg><span id="boostState">喷气</span><kbd>V</kbd></button>
+      <button id="inspectSkin" type="button" aria-label="切换刀皮" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4m5 12H5l4 4"/></svg><span>切换刀皮</span></button>
+      <button id="crouch" aria-pressed="false" aria-keyshortcuts="C" title="蹲下 / 起身（C）"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15" cy="4.5" r="2.2"/><path d="M13 8l-6 6 8 1-3 5h4M11 10l4 2h5M7 14l-3 5h5"/></svg><span>蹲下</span><kbd>C</kbd></button>
+      <button id="lunaToggle" aria-pressed="false" aria-controls="lunaBar abilityPanel" aria-keyshortcuts="G" title="道具测试 (G)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18Q9-5 21 17M11 17l4-5"/><circle cx="3" cy="19" r="2"/><circle cx="21" cy="18" r="2"/></svg>
+        <span>道具<b>测试</b></span><kbd>G</kbd>
+      </button>
+    </div>
+    <aside class="panel" id="mobileMenu" hidden aria-label="更多功能">
+      <div class="panel-head"><h2>跑图工具</h2><button type="button" class="close" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <div class="mobileGrid">
+        <button type="button" data-delegate="exploreTool"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6z"/></svg><span>自由探索</span></button>
+        <button type="button" data-delegate="skin" data-keep-open="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4m5 12H5l4 4"/></svg><span>刀皮 · <em id="mobileSkinName">影锋</em></span></button>
+        <button type="button" data-delegate="inspect"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#eye-icon"/></svg><span>检视武器</span></button>
+        <button type="button" data-delegate="displayTool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/></svg><span>画面与灵敏度</span></button>
+        <button type="button" data-delegate="fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#expand"/></svg><span>全屏切换</span></button>
+      </div>
+    </aside>
+    <aside id="abilityPanel" class="on-foot" hidden aria-label="道具可达分析">
+      <div class="abilityTitle"><strong>道具测试</strong><span id="abilityProfile">技能模拟</span></div>
+      <div id="abilityRule"></div>
+      <div class="abilityResult">
+        <div class="abilityTitle"><span id="abilityEvent"></span><b id="abilityTime"></b></div>
+        <canvas id="abilityGraph" aria-label="随时间变化的相对高度"></canvas>
+        <div id="graphScale"></div>
+        <div id="abilityHistory"></div>
+      </div>
+      <div id="abilitySummary" role="status"></div>
+      <div class="abilityLegend"><span>出手段</span><span>反弹后</span><span>小地图路径</span></div>
+    </aside>
+    <div id="lunaBar" class="on-foot" hidden role="group" aria-label="道具测试">
+      <label class="lunaChoice"><select id="lunaMode" aria-label="切换道具" aria-keyshortcuts="X" title="切换道具 (X)"></select><kbd>X</kbd></label>
+      <button id="lunaBounce" aria-keyshortcuts="Z" title="切换反弹 (Z)"><span></span><kbd>Z</kbd></button>
+      <button id="lunaDetails" aria-keyshortcuts="Y" aria-controls="abilityPanel" aria-expanded="false" title="展开或收起可达分析 (Y)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 15q5-17 11-2l3-5"/></svg><span>可达分析</span><kbd>Y</kbd></button>
+      <span id="lunaInfo"></span>
+      <button id="lunaLast" title="回看上次轨迹" hidden>回看</button>
+      <button id="lunaUse" aria-keyshortcuts="J" title="模拟使用当前道具 (左键或 J)"><span>使用</span><kbd>左键 / J</kbd></button>
+    </div>
+    <section id="replayDock" hidden aria-label="轨迹回放">
+      <div class="replayMeta">
+        <b id="playPhase" role="status"></b>
+        <output id="playClock"></output>
+        <select id="playView" aria-label="回放镜头"><option value="live">跑图视角</option><option value="orbit" selected>自由环绕</option><option value="end">落点视角</option></select>
+        <select id="playRate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+      </div>
+      <div class="replayTrack">
+        <button id="playPause" aria-keyshortcuts="J">暂停</button>
+        <button id="playAgain" title="从头播放" aria-label="从头播放"><svg viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button>
+        <div class="playRail"><div id="playMarks"></div><input id="playSeek" type="range" min="0" max="5" step="0.001" aria-label="回放进度"></div>
+        <button id="playSkip" title="跳至结尾">跳过</button>
+        <button id="playExit" aria-label="退出回放">退出</button>
+      </div>
+    </section>
+    <button class="on-foot" id="touchRun" aria-pressed="false" aria-label="奔跑开关"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z"/></svg><span>奔跑</span></button>
+    <button class="on-foot" id="touchJump" aria-label="跳跃"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg><span>跳跃</span></button>
+    <div class="on-foot" id="lookTools">
+      <button id="skin" title="下一款外观 (K)" aria-label="切换刀皮"><span id="skinName">影锋</span><svg viewBox="0 0 24 24"><path d="M4 8h15l-4-4m5 12H5l4 4"/></svg></button>
+      <button id="inspect" class="on-foot" title="检视武器 (I)" aria-keyshortcuts="I" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 21 5-5m-2-2 4 4m-2-5L18 3l3-1-1 6-9 8"/></svg><span>检视</span><kbd>I</kbd></button>
+    </div>
+    <button class="on-foot" id="vault" hidden><kbd>空格</kbd><span>翻越</span></button>
+    <aside class="panel" id="places" hidden>
+      <div class="panel-head"><h2>切换跑图起点</h2><button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <div id="spawnList"></div>
+      <details id="ropePlaces"><summary>滑索起点 · 11 条</summary><div id="cableList"></div></details>
+      <button class="wide" id="respawn">回到起点 <kbd>R</kbd></button>
+    </aside>
+    <div class="on-foot" id="guide">
+      <span class="navKeys">拖动环视　<kbd>Esc</kbd> 释放鼠标　<kbd>N</kbd> 结束导航</span>
+      <span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+      <span id="lookHint">移动鼠标转向</span>
+      <span class="keys"><kbd>Shift</kbd> 加速</span>
+      <span class="keys"><kbd>空格</kbd> 跳跃</span>
+      <span class="keys" id="release"><kbd>Esc</kbd> 释放鼠标</span>
+      <span class="touch-tip">左手移动 · 右手转向或操作</span>
+    </div>
+    <div class="on-foot" id="stick" aria-hidden="true"><i></i><svg class="stickArrows" viewBox="0 0 100 100" aria-hidden="true"><path d="M44 13l6-6 6 6M44 87l6 6 6-6M13 44l-6 6 6 6M87 44l6 6-6 6"/></svg><span class="stickLock"></span></div>
+    <div class="on-foot" id="centerDot" aria-hidden="true"></div>
+    <button id="bridgeAction" hidden><kbd>E</kbd><span>放下东区吊桥</span><b hidden>跳过动画</b></button>
+    <button id="rideCable" aria-keyshortcuts="F" hidden><kbd>F</kbd><span>使用滑索</span></button>
+    <div id="walkLoad" hidden>
+      <div><strong>正在载入跑图区域</strong><output id="walkPercent" aria-live="off">0%</output></div>
+      <progress id="walkProgress" max="100" value="0" aria-label="跑图区域载入进度"></progress>
+      <span id="walkStage" role="status">准备地形与碰撞数据</span>
+    </div>
+    <div id="quality" role="status" hidden>正在加载近景材质</div>
+    <aside id="layers" class="panel" hidden>
+      <div class="panel-head"><h2>地图图层</h2><button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <label>中心 H 楼<input type="checkbox" data-layer="central" checked></label>
+      <label>建筑与道路<input type="checkbox" data-layer="building" checked></label>
+      <label>场景物件<input type="checkbox" data-layer="props" checked></label>
+      <label>地形与植被<input type="checkbox" data-layer="rocks" checked></label>
+      <label>水面<input type="checkbox" data-layer="water" checked></label>
+      <label>物资模型<input type="checkbox" id="lootModels" checked></label>
+      <button class="wide" id="isolate">仅看 H 楼</button>
+    </aside>
+    <aside id="section" class="panel" hidden>
+      <div class="panel-head"><h2>水平剖切</h2><button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <label>隐藏上层结构<input type="checkbox" id="clipEnabled"></label>
+      <div class="readout">剖切高度 <output id="height">+14 m</output></div>
+      <input type="range" id="cut" min="-60" max="110" value="14" aria-label="剖切高度">
+      <div class="range-ends"><span>地下</span><span>屋顶</span></div>
+      <p>以水面为零点。降低高度可查看建筑内部。</p>
+    </aside>
+    <aside id="help" class="panel" hidden>
+      <div class="panel-head"><h2>操作速查</h2><button class="close" aria-label="关闭"><svg><use href="#close"/></svg></button></div>
+      <div class="helpTabs" role="tablist" aria-label="操作分类">
+        <button type="button" role="tab" data-help-tab="map" aria-selected="true">鸟瞰地图</button>
+        <button type="button" role="tab" data-help-tab="walk" aria-selected="false">跑图动作</button>
+        <button type="button" role="tab" data-help-tab="tactical" aria-selected="false">道具分析</button>
+        <button type="button" role="tab" data-help-tab="loot" aria-selected="false">物资路线</button>
+      </div>
+      <div class="helpPane" data-help-pane="map">
+        <div class="keyList desktopKeys">
+          <div class="keyItem"><span>旋转 / 平移 / 缩放</span><div class="keys"><kbd>左键</kbd><kbd>右键</kbd><kbd>滚轮</kbd></div></div>
+          <div class="keyItem"><span>双击地图聚焦 · 点小地图快定位</span><div class="keys"><kbd>双击</kbd></div></div>
+          <div class="keyItem"><span>切换预设视角</span><div class="keys"><kbd>1 – 6</kbd></div></div>
+          <div class="keyItem" data-walk-help><span>进入跑图 / 自由探索</span><div class="keys"><kbd>M</kbd><kbd>P</kbd></div></div>
+          <div class="keyItem"><span>外观 / 图层 / 剖切</span><div class="keys"><kbd>Q</kbd><kbd>K</kbd><kbd>X</kbd></div></div>
+          <div class="keyItem"><span>指向北方 / 复位视角 / 全屏</span><div class="keys"><kbd>N</kbd><kbd>R</kbd><kbd>O</kbd></div></div>
+        </div>
+        <div class="keyList touchKeys">
+          <div class="keyItem"><span>旋转视角 / 俯视自动平移</span><div class="keys"><kbd>单指拖动</kbd></div></div>
+          <div class="keyItem"><span>缩放 · 平移 · 旋转朝向</span><div class="keys"><kbd>双指捏合/扭转</kbd></div></div>
+          <div class="keyItem"><span>快速放大聚焦区域</span><div class="keys"><kbd>双点地图</kbd></div></div>
+          <div class="keyItem"><span>切换单指平移 / 旋转锁</span><div class="keys"><kbd>右栏抓手</kbd></div></div>
+          <div class="keyItem"><span>底部视角卡片与抽屉</span><div class="keys"><kbd>横滑切换 / 下滑关闭</kbd></div></div>
+        </div>
+        <div class="helpTip">打开「图层」或「剖切」后可直接拖动旋转地图实时观察建筑内部。</div>
+      </div>
+      <div class="helpPane" data-help-pane="walk" hidden>
+        <div class="keyList desktopKeys">
+          <div class="keyItem"><span>移动 / 奔跑 / 跳跃翻越</span><div class="keys"><kbd>WASD</kbd><kbd>Shift</kbd><kbd>空格</kbd></div></div>
+          <div class="keyItem"><span>动力推进 / 蹲下</span><div class="keys"><kbd>V</kbd><kbd>C</kbd></div></div>
+          <div class="keyItem"><span>切换第一/第三人称 / 自由转镜</span><div class="keys"><kbd>B</kbd><kbd>按住 T</kbd></div></div>
+          <div class="keyItem"><span>东区吊桥 / 搭乘滑索</span><div class="keys"><kbd>E</kbd><kbd>F</kbd></div></div>
+          <div class="keyItem"><span>切换起点 / 常用点位 / 回起点</span><div class="keys"><kbd>0</kbd><kbd>1–9</kbd><kbd>R</kbd></div></div>
+          <div class="keyItem"><span>切换刀皮 / 检视 / 画面设置</span><div class="keys"><kbd>K</kbd><kbd>I</kbd><kbd>Q</kbd></div></div>
+        </div>
+        <div class="keyList touchKeys">
+          <div class="keyItem"><span>随点随现浮动摇杆移动</span><div class="keys"><kbd>左半屏按住拖动</kbd></div></div>
+          <div class="keyItem"><span>上推疾跑，推到底停留锁定</span><div class="keys"><kbd>再碰摇杆停止</kbd></div></div>
+          <div class="keyItem"><span>视角转向（慢滑精瞄 / 快甩回头）</span><div class="keys"><kbd>右半屏滑动</kbd></div></div>
+          <div class="keyItem"><span>跳跃翻越 / 喷气 / 蹲下 / 道具</span><div class="keys"><kbd>右下弧形键区</kbd></div></div>
+          <div class="keyItem"><span>收起或展开左上小地图</span><div class="keys"><kbd>点地名条</kbd></div></div>
+          <div class="keyItem"><span>探索方向 / 加速开关</span><div class="keys"><kbd>左摇杆 / 右侧加速</kbd></div></div>
+          <div class="keyItem"><span>检视武器 / 切换刀皮</span><div class="keys"><kbd>顶部检视 / 蹲下左侧</kbd></div></div>
+          <div class="keyItem"><span>调整触控转向灵敏度</span><div class="keys"><kbd>设置面板</kbd></div></div>
+        </div>
+        <div class="helpTip">贴近箱子或低墙按空格攀爬，叠箱可分层上爬；按 9 直达东区吊桥，按 E 放桥（再按 E 跳过动画）；落水后可游动并面向低岸按空格上岸。</div>
+      </div>
+      <div class="helpPane" data-help-pane="tactical" hidden>
+        <div class="keyList">
+          <div class="keyItem"><span>开关道具测试 / 模拟释放</span><div class="keys"><kbd>G</kbd><kbd>左键 / J</kbd></div></div>
+          <div class="keyItem"><span>切换道具 / 切换反弹</span><div class="keys"><kbd>X</kbd><kbd>Z</kbd></div></div>
+          <div class="keyItem"><span>展开可达分析 / 回放暂停</span><div class="keys"><kbd>Y</kbd><kbd>J</kbd></div></div>
+        </div>
+        <div class="helpTip">「道具测试」青色为出手段、橙色为反弹后路径，拖动右下小窗可环绕观察落点。</div>
+      </div>
+      <div class="helpPane" data-help-pane="loot" hidden>
+        <div class="keyList">
+          <div class="keyItem"><span>打开物资点检索 / 路线规划</span><div class="keys"><kbd>L</kbd><kbd>T</kbd></div></div>
+          <div class="keyItem"><span>自动导航暂停 / 切换倍速</span><div class="keys"><kbd>J</kbd><kbd>Y</kbd></div></div>
+          <div class="keyItem"><span>结束自动导航</span><div class="keys"><kbd>N</kbd></div></div>
+        </div>
+        <div class="helpTip">物资点支持按大金/房卡/区域/门禁筛选，并可一键自动导航或传送落地。路线规划涵盖 9 组 45 个出生位，支持威龙最快（含喷气/滑索/吊桥/管道）与纯地面对比。</div>
+      </div>
+      <div class="helpFoot">基于国服 PC 版常规关卡 · 网页三维预览</div>
+    </aside>
+    <div class="rail" aria-label="视图控制">
+      <button id="north" data-tip="指向北方 · N" aria-label="指向北方" title="指向北方 (N)" aria-keyshortcuts="N">
+        <svg viewBox="0 0 64 64" id="dial" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-opacity=".3"/><path d="M4 32h4m48 0h4M32 56v4" stroke="currentColor"/><text x="32" y="16" fill="currentColor" text-anchor="middle">N</text><path d="M32 19 39 39 32 35 25 39Z" fill="#ff9952"/><path d="M32 51 26 40 32 37 38 40Z" fill="#faf7ed"/></svg>
+      </button>
+      <div class="zoom mapTools">
+        <button id="panToggle" type="button" aria-pressed="false" title="单指平移/旋转切换" aria-label="切换单指平移地图">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18m-12-6 3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></svg>
+        </button>
+        <button id="appearanceTool" type="button" data-panel="displayPanel" data-tip="外观设置 · Q" title="外观设置 (Q)" aria-label="外观设置" aria-expanded="false" aria-keyshortcuts="Q" aria-controls="displayPanel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.75a9.25 9.25 0 1 0 0 18.5h1.2c1.5 0 2.1-1.55 1.2-2.75-1.34-1.76-.6-3.95 1.69-3.95h1.48c2.31 0 3.68-1.78 3.68-4.12C21.25 6 17.18 2.75 12 2.75Z"/><circle cx="7.2" cy="13.5" r="1.35"/><circle cx="8.2" cy="8.4" r="1.35"/><circle cx="13.1" cy="6.8" r="1.35"/><circle cx="17.15" cy="9.3" r="1.35"/></svg>
+        </button>
+        <button data-panel="layers" data-tip="地图图层 · K" aria-expanded="false" aria-controls="layers" title="图层 (K)" aria-keyshortcuts="K" aria-label="图层"><svg><use href="#layers-icon"/></svg></button>
+        <button data-panel="section" data-tip="水平剖切 · X" aria-expanded="false" aria-controls="section" title="剖切 (X)" aria-keyshortcuts="X" aria-label="剖切"><svg><use href="#cut-icon"/></svg></button>
+      </div>
+      <div class="zoom">
+        <button id="plus" data-tip="放大 · +" title="放大 (+)" aria-keyshortcuts="Plus" aria-label="放大"><svg><use href="#plus-icon"/></svg></button>
+        <button id="minus" data-tip="缩小 · -" title="缩小 (-)" aria-keyshortcuts="-" aria-label="缩小"><svg><use href="#minus-icon"/></svg></button>
+        <button id="reset" data-tip="复位视角 · R" title="复位视角 (R)" aria-keyshortcuts="R" aria-label="复位视角"><svg><use href="#home-icon"/></svg></button>
+      </div>
+    </div>
+    <div id="loading" role="status"><div class="loadBrand"><i></i><span>SPACE CITY // 3D MAP</span></div><div><span id="phase">正在载入三维地图</span><span id="progress">0%</span></div><div class="track"><i></i></div>
+      <div id="loadInfo" hidden></div><button type="button" id="resumeLoad" hidden>重试未完成的分块</button>
+    </div>
+    <div id="error" role="alert" hidden>
+      <strong id="faultStage"></strong><span></span>
+      <div><button id="retry">重新加载</button></div>
+    </div>
+    <div class="scale" aria-label="地图比例尺"><span>50 m</span><i></i></div>
+    <nav class="views" aria-label="预设视角">
+      <button data-view="base" aria-keyshortcuts="1" aria-pressed="true"><kbd aria-hidden="true">1</kbd><img src="map/arrival-thumb.webp?v=63691deabcacefa5" width="360" height="220" loading="lazy" decoding="async" fetchpriority="low" alt=""><span>全景</span></button>
+      <button data-view="main" aria-keyshortcuts="2" aria-pressed="false"><kbd aria-hidden="true">2</kbd><img src="map/roof.webp?v=63691deabcacefa5" width="556" height="340" loading="lazy" decoding="async" fetchpriority="low" alt=""><span>H 楼</span></button>
+      <button data-view="control" aria-keyshortcuts="3" aria-pressed="false"><kbd aria-hidden="true">3</kbd><img src="map/control.webp?v=63691deabcacefa5" width="556" height="340" loading="lazy" decoding="async" fetchpriority="low" alt=""><span>中控楼</span></button>
+      <button data-view="launch" aria-keyshortcuts="4" aria-pressed="false"><kbd aria-hidden="true">4</kbd><img src="map/launch.webp?v=63691deabcacefa5" width="556" height="340" loading="lazy" decoding="async" fetchpriority="low" alt=""><span>发射区</span></button>
+      <button data-view="east" aria-keyshortcuts="5" aria-pressed="false"><kbd aria-hidden="true">5</kbd><img src="map/east.webp?v=63691deabcacefa5" width="556" height="340" loading="lazy" decoding="async" fetchpriority="low" alt=""><span>东<b>区</b>吊桥</span></button>
+      <button data-view="top" aria-keyshortcuts="6" aria-pressed="false"><kbd aria-hidden="true">6</kbd><img src="map/top.webp?v=63691deabcacefa5" width="556" height="340" loading="lazy" decoding="async" fetchpriority="low" alt=""><span>俯视</span></button>
+      <i class="selectedBar" aria-hidden="true"></i>
+    </nav>
+    <button class="help" data-panel="help" data-tip="操作速查 · /" aria-expanded="false" aria-controls="help" aria-label="操作说明" title="操作说明 (/)" aria-keyshortcuts="/"><svg><use href="#question"/></svg></button>
+    <div id="hint" role="status" hidden></div>
+    <aside id="skinInvite" aria-label="切换刀皮" hidden>
+      <div aria-live="polite"><strong></strong><span></span></div>
+      <button type="button" id="skinDismiss" aria-label="关闭提示，继续使用影锋"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </aside>
+  </main>
+  <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="route-icon" viewBox="0 0 24 24"><circle cx="5" cy="17" r="2.5"/><circle cx="19" cy="6" r="2.5"/><path d="M7.5 17H17a3 3 0 1 0 0-6H7a2.5 2.5 0 1 1 0-5h9.5"/></symbol>
+    <symbol id="eye-icon" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="walk-icon" viewBox="0 0 24 24"><circle cx="14" cy="4" r="2"/><path d="m5 12 2-3 5-2 3 4 4 1M12 7l-2 7 5 3 1 5M10 14l-2 5-4 2"/></symbol>
+    <symbol id="pin-icon" viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+    <symbol id="chevron-icon" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="return-icon" viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></symbol>
+    <symbol id="layers-icon" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="cut-icon" viewBox="0 0 24 24"><path d="M4 9V6l8-4 8 4v3M4 15v3l8 4 8-4v-3M12 22v-6M2 12h20M4 6l8 4 8-4"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="contract" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+    <symbol id="plus-icon" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="minus-icon" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="home-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.4"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v3M12 19v3M2 12h3m14 0h3"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.1 9.1a2.9 2.9 0 1 1 4.6 2.4c-1.2.9-1.7 1.2-1.7 2.5m0 2.8v.2"/></symbol>
+  </svg>
+  <script src="boot.js?v=f51172b68ad8f30b"></script>
+</body>
+</html>
