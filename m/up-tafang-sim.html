@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/up-tafang-sim/70674605412352-v156126/"><script>window.__TOY_META__={"toy_id":70674605412352,"author_mid":0,"room":false};window.__TOY_SLUG__="up-tafang-sim";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70674605412352;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/up-tafang-sim/70674605412352-v156126/index.html");}</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>从100粉到百大UP主模拟器</title>
+  <link rel="stylesheet" href="css/style.css?v=10" />
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 顶部栏 -->
+    <header class="top-bar">
+      <div class="brand-cluster">
+        <span class="live-dot" aria-hidden="true"></span>
+        <div class="channel-info">
+          <div class="channel-row">
+            <span class="stage-badge" id="stageBadge">一阶·小透明</span>
+            <button type="button" class="trend-badge" id="trendBadge" title="点击查看本季平台风向">📺 常规算法季</button>
+          </div>
+          <div class="channel-sub">
+            <span>第 <strong id="turnNum">1</strong> 期</span>
+            <span class="sep">·</span>
+            <span>粉丝 <strong id="fansNum">100</strong></span>
+            <span id="fansDelta" class="fans-delta" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" id="btnDanmaku" class="danmaku-toggle on" aria-label="开关弹幕" title="开关上方悬浮弹幕">弹</button>
+        <button type="button" id="btnSound" class="icon-btn" popovertarget="audioPopover" aria-label="声音设置" title="背景音乐与音效设置"></button>
+        <button type="button" id="btnCollection" class="pill-btn" aria-label="打开塌房图鉴">
+          <span class="pill-icon" id="collectionIcon"></span>
+          <span>图鉴</span>
+          <strong id="collectionCount">0/31</strong>
+        </button>
+      </div>
+    </header>
+
+    <!-- 四维红线液态仪表槽（带 16% / 84% 视觉警戒线与定制波普矢量图标） -->
+    <section class="stats-panel" aria-label="四维指标，归零或爆满均会塌房">
+      <div class="stat-item" data-stat="heat">
+        <div class="preview-dot" id="dot-heat"></div>
+        <div class="stat-box">
+          <div class="stat-fill" id="fill-heat"></div>
+          <span class="danger-line high" aria-hidden="true"></span>
+          <span class="danger-line low" aria-hidden="true"></span>
+          <span class="stat-icon" id="icon-heat" aria-hidden="true"></span>
+          <span class="stat-delta" id="delta-heat"></span>
+        </div>
+        <div class="stat-label">
+          <span>热度</span>
+          <span class="stat-val" id="val-heat">50</span>
+        </div>
+      </div>
+
+      <div class="stat-item" data-stat="rep">
+        <div class="preview-dot" id="dot-rep"></div>
+        <div class="stat-box">
+          <div class="stat-fill" id="fill-rep"></div>
+          <span class="danger-line high" aria-hidden="true"></span>
+          <span class="danger-line low" aria-hidden="true"></span>
+          <span class="stat-icon" id="icon-rep" aria-hidden="true"></span>
+          <span class="stat-delta" id="delta-rep"></span>
+        </div>
+        <div class="stat-label">
+          <span>口碑</span>
+          <span class="stat-val" id="val-rep">50</span>
+        </div>
+      </div>
+
+      <div class="stat-item" data-stat="money">
+        <div class="preview-dot" id="dot-money"></div>
+        <div class="stat-box">
+          <div class="stat-fill" id="fill-money"></div>
+          <span class="danger-line high" aria-hidden="true"></span>
+          <span class="danger-line low" aria-hidden="true"></span>
+          <span class="stat-icon" id="icon-money" aria-hidden="true"></span>
+          <span class="stat-delta" id="delta-money"></span>
+        </div>
+        <div class="stat-label">
+          <span>余额</span>
+          <span class="stat-val" id="val-money">50</span>
+        </div>
+      </div>
+
+      <div class="stat-item" data-stat="energy">
+        <div class="preview-dot" id="dot-energy"></div>
+        <div class="stat-box">
+          <div class="stat-fill" id="fill-energy"></div>
+          <span class="danger-line high" aria-hidden="true"></span>
+          <span class="danger-line low" aria-hidden="true"></span>
+          <span class="stat-icon" id="icon-energy" aria-hidden="true"></span>
+          <span class="stat-delta" id="delta-energy"></span>
+        </div>
+        <div class="stat-label">
+          <span>肝度</span>
+          <span class="stat-val" id="val-energy">50</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 全屏上方无遮挡悬浮弹幕雨层（不占布局高度，自由飘过整个上半屏） -->
+    <div class="danmaku-overlay" id="danmakuOverlay" aria-hidden="true"></div>
+
+    <!-- 赛道与长期资产状态条 -->
+    <div class="status-strip" id="statusStrip" aria-label="赛道与长期资产"></div>
+
+    <!-- 主卡牌区域 -->
+    <main class="stage-main">
+      <!-- 事件文案区 -->
+      <div class="prompt-area">
+        <div class="speaker-row">
+          <span class="speaker-tag" id="speakerTag">运营小哥</span>
+          <span class="card-tag" id="cardTag">冷启动首播</span>
+        </div>
+        <p class="prompt-text" id="promptText">正在加载你的UP主生涯...</p>
+      </div>
+
+      <!-- 实体卡牌堆叠舞台（带角色光晕 + 定制花纹卡背 + 倾斜反光高光） -->
+      <div class="card-deck" id="cardDeck">
+        <div class="deck-glow" id="deckGlow" aria-hidden="true"></div>
+        <div class="card-back-layer layer-2" aria-hidden="true"></div>
+        <div class="card-back-layer layer-1" aria-hidden="true"></div>
+
+        <article class="swipe-card" id="activeCard" aria-label="事件卡片，左右滑动做出决定">
+          <div class="choice-banner choice-left" id="bannerLeft"></div>
+          <div class="choice-banner choice-right" id="bannerRight"></div>
+          <div class="card-sheen" aria-hidden="true"></div>
+
+          <div class="card-art-wrap">
+            <span class="card-corner-badge" id="cardCornerBadge">EP.01</span>
+            <div class="card-art" id="cardArt"></div>
+          </div>
+
+          <div class="card-footer">
+            <div class="card-char-wrap">
+              <span class="card-suit-dot" id="cardSuitDot" aria-hidden="true"></span>
+              <span class="card-character" id="cardCharacter">---</span>
+            </div>
+            <span class="card-hint">← 左滑 / 右滑 →</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- 底部双按钮 -->
+      <div class="action-buttons">
+        <button type="button" class="choice-btn btn-left" id="btnLeft">
+          <span class="btn-arrow">←</span>
+          <span class="btn-text" id="btnLeftText">左滑决定</span>
+        </button>
+        <button type="button" class="choice-btn btn-right" id="btnRight">
+          <span class="btn-text" id="btnRightText">右滑决定</span>
+          <span class="btn-arrow">→</span>
+        </button>
+      </div>
+
+      <!-- 主动公关底牌栏 -->
+      <div class="skills-bar" id="skillsBar" aria-label="主动危机公关底牌"></div>
+
+      <!-- 真实粉丝阶层突破进度条 -->
+      <div class="goal-bar-wrap">
+        <div class="goal-meta">
+          <span id="goalLabel">突破二阶·万粉进度</span>
+          <span id="goalCounter">100 / 1万粉</span>
+        </div>
+        <div class="goal-track">
+          <div class="goal-fill" id="goalFill"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 开场选赛道封面层（杂志级多卡扇形主视觉） -->
+    <section class="intro-overlay" id="introOverlay">
+      <div class="intro-card">
+        <button type="button" id="btnIntroSound" class="icon-btn intro-sound-btn" popovertarget="audioPopover" aria-label="声音设置" title="背景音乐与音效设置"></button>
+        <div class="cover-fan-stage" aria-hidden="true">
+          <div class="fan-glow"></div>
+          <div class="fan-mini f-1"><img src="assets/img/hater.webp" alt="" /></div>
+          <div class="fan-mini f-2"><img src="assets/img/boss.webp" alt="" /></div>
+          <div class="fan-mini f-3"><img src="assets/img/self.webp" alt="" /></div>
+          <div class="fan-mini f-4"><img src="assets/img/fan.webp" alt="" /></div>
+          <div class="fan-mini f-5"><img src="assets/img/bigup.webp" alt="" /></div>
+        </div>
+
+        <h1 class="intro-title">
+          <span class="title-lead">从 100 粉到百大</span>
+          <span class="title-main">UP主<em class="title-accent">模拟器</em></span>
+        </h1>
+        <p class="intro-desc">管账单、雇团队、顺版本、用底牌控盘，一路稳冲百万殿堂</p>
+        <p class="intro-warning">四维归 0 会凉，爆满 100 同样反噬塌房</p>
+
+        <div class="track-picker-title">选择你的入驻赛道</div>
+        <div class="track-grid" id="trackGrid"></div>
+
+        <button type="button" class="start-btn" id="btnStartGame">
+          选定赛道，注册开播！
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- 瓜田头版结算弹窗（带 16:9 盛典/塌房头版大片 + 高清立绘相框） -->
+  <dialog id="endingDialog" class="modal-dialog ending-dialog" closedby="none" aria-labelledby="endingTitle">
+    <div class="tabloid-paper">
+      <div class="tabloid-masthead">
+        <span class="masthead-left">B站瓜田日报 · 突发号外</span>
+        <span class="masthead-right" id="endingDate">第 12 期突发</span>
+      </div>
+
+      <div class="tabloid-banner-wrap">
+        <img id="endingBannerImg" class="tabloid-banner-img" src="assets/img/ending_collapse.svg" alt="" />
+        <div class="tabloid-stamp" id="endingStamp">已塌房</div>
+      </div>
+
+      <div class="tabloid-hero">
+        <h1 class="tabloid-headline" id="endingTitle">突发！某UP主彻底塌房</h1>
+        <p class="tabloid-sub" id="endingSubtitle">评论区已沦陷</p>
+      </div>
+
+      <div class="tabloid-body">
+        <div class="tabloid-portrait" id="endingPortrait"></div>
+        <p class="tabloid-story" id="endingDesc"></p>
+      </div>
+
+      <div class="tabloid-stats">
+        <div class="t-stat">
+          <span class="t-label">存活 / 阶段</span>
+          <strong class="t-value" id="resTurns">0 期</strong>
+        </div>
+        <div class="t-stat">
+          <span class="t-label">巅峰粉丝</span>
+          <strong class="t-value" id="resFans">0</strong>
+        </div>
+        <div class="t-stat">
+          <span class="t-label">历史最佳</span>
+          <strong class="t-value" id="resBest">0 粉</strong>
+        </div>
+        <div class="t-stat">
+          <span class="t-label">获得称号</span>
+          <strong class="t-value t-title" id="resTitle">端水大师</strong>
+        </div>
+      </div>
+
+      <div class="tabloid-unlock" id="endingUnlockBadge">
+        🎉 解锁新图鉴结局！（1 / 20）
+      </div>
+
+      <button type="button" class="btn-revive hidden" id="btnRevive">
+        ⚡ 紧急公关撤回重选（本局1次 · <span id="reviveGateTag">🔒三连解锁</span>）
+      </button>
+
+      <div class="tabloid-actions">
+        <button type="button" class="btn-secondary" id="btnCopyReport">📋 复制文字战报</button>
+        <button type="button" class="btn-secondary" id="btnSavePoster">🖼️ 保存瓜田头版</button>
+      </div>
+
+      <div class="tabloid-primary-row">
+        <button type="button" class="btn-endless hidden" id="btnEndless">继续冲无尽模式 →</button>
+        <button type="button" class="btn-restart" id="btnRestart" autofocus>换赛道重开新号</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 塌房图鉴弹窗 -->
+  <dialog id="collectionDialog" class="modal-dialog collection-dialog" closedby="any" aria-labelledby="collectionHeading">
+    <div class="collection-sheet">
+      <div class="collection-header">
+        <div>
+          <h1 id="collectionHeading">瓜田塌房图鉴</h1>
+          <p class="collection-sub" id="collectionStats">已解锁 0 / 20 种结局</p>
+        </div>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="关闭图鉴">✕</button>
+        </form>
+      </div>
+
+      <div class="collection-guide-bar" id="collectionGuideBar">
+        <span id="guideBarText">🔒 关注作者解锁全部 31 种结局详细触发攻略</span>
+        <button type="button" class="mini-unlock-btn" id="btnUnlockGuide">去解锁</button>
+      </div>
+
+      <div class="collection-grid" id="collectionGrid"></div>
+
+      <div class="collection-footer">
+        <div class="footer-links">
+          <button type="button" class="btn-reset-save" id="btnResetSave">清空图鉴</button>
+        </div>
+        <form method="dialog">
+          <button type="submit" class="btn-close-primary" autofocus>回去继续端水</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- B站【关注 / 一键三连】真实互动解锁弹窗 -->
+  <dialog id="gateDialog" class="modal-dialog gate-dialog" closedby="any" aria-labelledby="gateHeading">
+    <div class="gate-sheet">
+      <div class="gate-header-row">
+        <div class="gate-badge" id="gateBadge">B站互动解锁</div>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="关闭解锁提示">✕</button>
+        </form>
+      </div>
+      <h1 id="gateHeading">解锁专属内容</h1>
+      <p class="gate-desc" id="gateDesc">完成指定 B 站互动即可立即解锁该特权。</p>
+
+      <div class="gate-perks" id="gatePerks"></div>
+
+      <div class="gate-status" id="gateStatus" role="status" aria-live="polite"></div>
+
+      <div class="gate-actions">
+        <button type="button" class="btn-gate-go" id="btnGateGo">
+          🚀 前往完成
+        </button>
+        <button type="button" class="btn-gate-confirm" id="btnGateConfirm" autofocus>
+          🔄 我已完成，检测解锁
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 独立背景音乐 / 操作音效浮层 -->
+  <section id="audioPopover" popover="auto" class="audio-popover" aria-label="声音设置">
+    <div class="audio-pop-header">
+      <span class="audio-pop-title">🎵 声音设置</span>
+      <button type="button" class="audio-pop-close" popovertarget="audioPopover" popovertargetaction="hide" aria-label="关闭声音设置">✕</button>
+    </div>
+
+    <div class="audio-channel" id="rowBgm">
+      <div class="audio-channel-top">
+        <label class="audio-label-group" for="toggleBgm">
+          <span class="audio-label-main">背景音乐</span>
+          <span class="audio-label-sub" id="bgmStatusText">Lo-Fi 爵士无缝循环</span>
+        </label>
+        <input type="checkbox" id="toggleBgm" class="audio-switch bgm" role="switch" switch />
+      </div>
+      <div class="audio-slider-row">
+        <input type="range" id="volBgm" class="audio-range bgm" min="0" max="100" step="1" aria-label="背景音乐音量" />
+        <span class="audio-pct" id="pctBgm">42%</span>
+      </div>
+    </div>
+
+    <div class="audio-channel" id="rowSfx">
+      <div class="audio-channel-top">
+        <label class="audio-label-group" for="toggleSfx">
+          <span class="audio-label-main">操作音效</span>
+          <span class="audio-label-sub" id="sfxStatusText">滑卡 / 警告 / 结算</span>
+        </label>
+        <input type="checkbox" id="toggleSfx" class="audio-switch sfx" role="switch" switch />
+      </div>
+      <div class="audio-slider-row">
+        <input type="range" id="volSfx" class="audio-range sfx" min="0" max="100" step="1" aria-label="操作音效音量" />
+        <span class="audio-pct" id="pctSfx">80%</span>
+      </div>
+    </div>
+
+    <div class="audio-pop-footer">
+      <button type="button" id="btnToggleAllAudio" class="audio-quick-btn">🔇 全部静音</button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+  <script src="js/platform.js?v=11"></script>
+  <script src="js/avatars.js?v=10"></script>
+  <script src="js/sound.js?v=10"></script>
+  <script src="js/cards.js?v=10"></script>
+  <script src="js/cards_expansion.js?v=10"></script>
+  <script src="js/cards_tracks.js?v=10"></script>
+  <script src="js/engine.js?v=10"></script>
+  <script src="js/app.js?v=10"></script>
+</body>
+</html>
