@@ -1,0 +1,961 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/rain-rally/70142293727232-v174844/"><script>window.__TOY_META__={"toy_id":70142293727232,"author_mid":0,"room":false};window.__TOY_SLUG__="rain-rally";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=70142293727232;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/rain-rally/70142293727232-v174844/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0a1013">
+  <title>雨中林道 · 五站拉力赛</title>
+  <link rel="icon" href="data:,">
+  <style>
+    *{box-sizing:border-box}
+    html,body{margin:0;width:100%;height:100%;background:#060b0d;overflow:hidden;overscroll-behavior:none;color:#f5f7f2;
+      -webkit-user-select:none;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+    [hidden]{display:none!important}body{position:fixed;inset:0}
+    #stage{position:absolute;left:50%;top:50%;transform-origin:center;transform:translate(-50%,-50%);touch-action:none;overflow:hidden;isolation:isolate}
+    #stage.turned{transform:translate(-50%,-50%) rotate(90deg)}
+    #game{display:block;width:100%;height:100%;outline:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+    #boot{position:absolute;inset:0;background:linear-gradient(10deg,#050a0d 3%,#091011db 26%,#090f1117 73%),url(assets/start.jpg) 54% 48%/cover;
+      display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;padding:5.8%;transition:opacity .24s}
+    #boot.done{opacity:0;pointer-events:none}
+    h1{font-size:calc(var(--unit)*8);letter-spacing:.03em;line-height:1.1;margin:.06em 0 .35em;font-weight:950;transform:skewX(-10deg)}
+    #boot em{color:#ffac30;font-size:max(11px,calc(var(--unit)*1.64));font-weight:900;letter-spacing:.06em}
+    #boot em:before{content:"";display:inline-block;width:1.9em;height:.82em;background:repeating-linear-gradient(to right,currentColor 0 .43em,transparent .43em .62em);transform:skewX(-24deg);margin-right:.71em}
+    .progress{display:flex;align-items:center;gap:1em;width:min(45%,540px);font-size:max(12px,calc(var(--unit)*1.45));font-variant-numeric:tabular-nums}
+    .bar{height:4px;flex:1;background:#d2ddd944;overflow:hidden}#meter{display:block;height:100%;background:#ffac30;transform:scaleX(0);transform-origin:left;transition:transform .17s}
+    button{cursor:pointer;touch-action:manipulation;font:inherit;font-weight:700;color:inherit;border:0;padding:.68em 1.12em;background:#131c20db}
+    button:focus-visible{outline:2px solid #ffac30;outline-offset:2px}
+    nav{position:absolute;right:max(3.7%,env(safe-area-inset-right));top:2.45%;display:flex;gap:.55em;align-items:center;font-size:max(12px,calc(var(--unit)*1.34))}
+    nav button{display:flex;align-items:center;justify-content:center;gap:.56em;background:#111b1fe8;border:1px solid #b8ced13d;min-height:2.75em}
+    nav svg{width:1.28em;height:1.28em;stroke:currentColor;fill:none;stroke-width:2}
+    #guide{position:absolute;inset:0;display:grid;place-items:center;background:#0009;color:#f3f6f1;
+      font-size:max(13px,calc(var(--unit)*1.62));box-shadow:0 15px 90px #0009}
+    #guide article{background:#0d161b;padding:1.25em 1.65em;width:min(78%,640px);max-height:96%;overflow:auto}
+    h2{font-size:1.3em;margin:0 0 1em;color:#ffac30}
+    dl{margin:0;display:grid;grid-template-columns:1fr 1.5fr;row-gap:.75em}
+    dt{color:#b3c1c2}dd{margin:0;font-weight:600}#guide button,#retry{margin-top:1.3em;background:#ffac30;color:#11191c;padding:.62em 1.7em}
+    #tip{color:#dce7e5;font-size:max(12px,calc(var(--unit)*1.4));margin-top:1em}
+    #boot output{min-width:3.5em;text-align:right}
+  </style>
+  <link rel="stylesheet" href="assets/garage.css">
+  <link rel="stylesheet" href="assets/driver.css">
+  <link rel="stylesheet" href="assets/workshop.css">
+  <link rel="stylesheet" href="assets/relief.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<main id="stage">
+  <canvas id="game" tabindex="0" aria-label="雨中林道拉力赛，左侧转向，右侧油门、制动和手刹"></canvas>
+  <div id="keyBar" hidden></div>
+  <div id="keyAction" hidden></div>
+  <nav hidden id="tools" aria-label="游戏工具">
+    <button id="garageOpen" hidden aria-label="车库与极光雪谷">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 10L12 9 22 10M3 14Q10 14 10 22M21 14Q14 14 14 22"/></svg>车库</button>
+    <button id="ranksOpen" hidden aria-label="查看赛段排行榜">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3H18Q18 15 12 15T6 3M6 5H2Q2 12 8 12M18 5H22Q22 12 16 12M12 15V20M7 21H17"/></svg><span id="rankLabel">排行</span></button>
+    <button id="help" aria-label="操作说明" title="操作说明">?</button>
+    <button id="full" aria-label="切换全屏" title="切换全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/></svg></button>
+    <button id="snowHint" hidden aria-haspopup="dialog">
+      <span class="thumb" aria-hidden="true">06</span>
+      <span><strong id="hintTitle">极光雪谷</strong><small id="hintRule"></small></span>
+      <span class="chevron" aria-hidden="true">›</span>
+    </button>
+  </nav>
+  <button id="reliefOpen" hidden aria-haspopup="dialog" aria-controls="relief">
+    <svg viewBox="0 0 32 36" aria-hidden="true"><path d="M16 2 30 7v9q0 10-14 18Q2 26 2 16V7Z"/><path d="M9 17h14M16 10v14"/></svg>
+    <span><strong id="reliefTitle"></strong><small id="reliefHint"></small></span><b aria-hidden="true">›</b>
+  </button>
+  <button id="roadCam" hidden aria-label="切换视角" title="切换视角 (C)">
+    <svg viewBox="0 0 24 24"><path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/></svg>
+  </button>
+  <div id="courseActions">
+    <button id="setupOpen" hidden aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6H7M12 6H22M2 12H13M18 12H22M2 18H5M10 18H22"/>
+        <circle cx="9.5" cy="6" r="2.3"/><circle cx="15.5" cy="12" r="2.3"/><circle cx="7.5" cy="18" r="2.3"/></svg>
+      驾驶设置 <b id="presetName"></b><span>›</span>
+    </button>
+    <button id="pilotOffer" aria-haspopup="dialog" aria-controls="pilotPanel" hidden>
+      <svg viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M9 4 3 28M23 4l6 24M16 3v4M16 10v3"/>
+        <path d="M9.5 22.5 12 16h8l2.5 6.5V27h-13zM10 22h12M11 27v2M21 27v2"/>
+      </svg>
+      <span><strong id="pilotTitle">自动驾驶</strong><small id="pilotHint" hidden></small></span>
+      <b aria-hidden="true">›</b>
+    </button>
+    <button id="shopOpen" hidden><strong id="buildName">车辆改装</strong><small id="pay"></small></button>
+    <button id="camOpen" hidden title="切换视角 (C)"><strong id="camLabel"></strong><small id="camHint"></small></button>
+  </div>
+  <section id="pilotPanel" role="dialog" aria-labelledby="pilotHeading" aria-modal="true" hidden>
+    <article>
+      <header><span id="pilotRoute"></span><button id="pilotCancel">返回</button></header>
+      <div class="pilotInfo">
+        <h2 id="pilotHeading">全自动驾驶</h2>
+        <p>自动转向、加速和刹车，跟着看过弯时机。途中可随时接管。</p>
+      </div>
+      <div id="pilotUnlock">
+        <h3>给下方任一视频一键三连，即可解锁</h3>
+        <div id="pilotFilms">
+          <button id="pilotFilm2">六站实录 ↗<small></small></button>
+          <button id="pilotFilm0">制作教程 ↗<small></small></button>
+          <button id="pilotFilm1">宣传片 ↗<small></small></button>
+        </div>
+      </div>
+      <div id="pilotReady" hidden>
+        <strong>三连已验证</strong>
+        <p>本次只跑当前赛段。点击「接管驾驶」后，方向和踏板都由你控制。</p>
+      </div>
+      <footer>
+        <div><strong id="pilotStatus" role="status"></strong><small id="pilotRules">练习不计战绩、排行或零碰撞挑战。</small></div>
+        <button id="pilotGo">刷新验证</button>
+      </footer>
+    </article>
+  </section>
+  <section id="setup" role="dialog" aria-modal="true" aria-label="驾驶设置" hidden>
+    <header>
+      <h2 id="setupTitle">驾驶设置</h2><span class="division">RAIN RALLY　/　1.8.0</span>
+      <button id="tiltOpen" aria-controls="tiltPanel" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-23 12 12)"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M18 10v4M8 3h8M8 21h8"/></g></svg>
+        体感转向 <b id="tiltBadge">关</b><span aria-hidden="true">›</span>
+      </button>
+      <button id="cancelSetup">取消</button>
+    </header>
+    <div id="mainSetup">
+      <div class="presets" aria-label="选择驾驶模式">
+        <button data-mode="casual" id="casual"><strong>休闲</strong><small>柔和转向 · 适合手机</small></button>
+        <button data-mode="standard" id="standard"><strong>标准</strong><small>经典转向 · 手动控车</small></button>
+        <button data-mode="pro" id="pro"><strong>专业</strong><small>弱回正 · 手动踏板</small></button>
+      </div>
+      <div class="driveOptions">
+        <div class="optionColumn" id="touchSettings">
+          <button class="option" id="drag" data-option="drag"><span id="inputName">滑动转向</span><b class="slider"></b></button>
+          <div id="gain" role="group" aria-label="滑动灵敏度">
+            <button data-gain="1" id="gentle">柔和</button><button data-gain="0" id="normal">均衡</button><button data-gain="2" id="quick">灵敏</button>
+          </div>
+          <button class="option" id="large" data-option="large">放大按键<b class="slider"></b></button>
+          <button class="option" id="raised" data-option="raised">抬高按键<b class="slider"></b></button>
+        </div>
+        <div class="optionColumn" id="pcSettings">
+          <div class="resolution">电脑画质 <b id="definition"></b></div>
+          <div id="quality" role="group" aria-label="渲染画质">
+            <button data-quality="low">流畅</button><button data-quality="balanced">均衡</button><button data-quality="high">高清</button>
+          </div>
+          <div class="shortcuts externalKeys"><span><kbd>Enter</kbd>发车 / 继续</span></div>
+          <div class="shortcuts externalKeys"><span><kbd>Space</kbd>手刹</span></div>
+          <div class="shortcuts"><span><kbd>W S</kbd>油门 / 制动</span><span><kbd>A D</kbd>转向</span></div>
+          <div class="shortcuts"><span><kbd>Shift</kbd>微调</span><span><kbd>P</kbd>暂停</span><span><kbd>R</kbd>复位</span></div>
+        </div>
+        <div class="optionColumn">
+          <button class="option" id="line" data-option="line">动态引导线<b class="slider"></b></button>
+          <button class="option" id="map" data-option="map">实时小地图<b class="slider"></b></button>
+          <button class="option" id="warn" data-option="warn">碰撞预警<b class="slider"></b></button>
+          <div id="callOptions">
+            <button class="option" id="coach" data-option="coach">领航提示</button>
+            <button class="option" id="chimes" data-option="chimes">提示音</button>
+          </div>
+        </div>
+        <div class="optionColumn" id="assists">
+          <button class="option" id="auto" data-option="auto">自动油门<small></small></button>
+          <button class="option" id="braking" data-option="braking"><span id="brakeName">弯前制动</span><small></small></button>
+          <div class="passLabel"><strong id="passTitle">自动踏板</strong><span id="passHint">关注 UP 主并点赞任一关联视频</span></div>
+        </div>
+      </div>
+      <div class="pedalOptions">
+        <button class="option" id="abs" data-option="abs">ABS 防抱死<b class="slider"></b></button>
+        <button class="option touchOnly" id="linear" data-option="linear">线性油刹<b class="slider"></b></button>
+        <label id="mix">总音量<input type="range" id="volume" min="0" max="100" step="1" aria-label="总音量"><output id="volumeValue" for="volume"></output></label>
+      </div>
+    </div>
+    <footer id="setupFooter">
+      <div><strong id="rules"></strong><span id="notes"></span></div>
+      <button id="applySetup" class="save">应用设置　→</button>
+    </footer>
+    <section id="tiltPanel" aria-label="体感转向设置" hidden>
+      <div id="tiltTest">
+        <div class="tiltDial" aria-hidden="true">
+          <svg viewBox="-124 -75 248 150">
+            <path d="M-103 7A103 103 0 0 1 103 7" fill="none" stroke="#607984" stroke-width="8" stroke-dasharray="2 12" transform="translate(0 36)"/>
+            <path d="M-5 -71H5L0 -62Z" fill="#ffb436"/>
+            <g id="tiltDevice">
+              <rect x="-70" y="-35" width="140" height="70" rx="12" fill="#163740" stroke="#80acb8" stroke-width="3"/>
+              <path d="M-9 -35H9" stroke="#ffb436" stroke-width="5"/>
+              <path d="M59 -8V8" stroke="#7da6b0" stroke-width="3" stroke-linecap="round"/>
+            </g>
+            <text id="tiltDegrees" y="8" text-anchor="middle" fill="#fff" font-weight="850" font-size="24">—°</text>
+          </svg>
+          <div><span id="tiltLeft">左转 8°</span><span id="tiltRight">右转 8°</span></div>
+        </div>
+        <output id="tiltStatus" aria-live="polite">横握手机，像方向盘一样转动</output>
+        <small id="tiltInfo">校准前不会读取传感器</small>
+      </div>
+      <div id="tiltConfig">
+        <span id="tiltGainLabel">体感灵敏度</span>
+        <div id="tiltGain" role="group" aria-labelledby="tiltGainLabel">
+          <button data-tilt="38" aria-pressed="false">柔和</button>
+          <button data-tilt="28" aria-pressed="true">均衡</button>
+          <button data-tilt="19" aria-pressed="false">灵敏</button>
+          <button data-tilt="11" aria-pressed="false">超灵敏</button>
+        </div>
+        <button class="option" id="tiltInvert" aria-pressed="false">左右互换<b class="slider"></b></button>
+        <div class="tiltActions">
+          <button id="tiltCenter" disabled>重新回正</button>
+          <button id="tiltOff" disabled>关闭体感</button>
+        </div>
+      </div>
+      <footer>
+        <div><strong id="tiltNote">可选 · 仅本次游戏有效</strong>
+        <span id="tiltHelp">开启后才请求运动权限。左右转动各 8°，原触控始终保留。</span></div>
+        <button id="tiltGo" class="save">开启并校准</button>
+      </footer>
+    </section>
+    <div id="autoPass" hidden>
+      <div class="passHead"><h3>解锁自动踏板</h3><span>只辅助油门和制动，方向由你掌握</span></div>
+      <div class="passSteps">
+        <article><b>01</b><strong>关注 sk_2233</strong><button id="passFollow">前往关注 ↗</button></article>
+        <article><b>02</b><strong>点赞任一关联视频</strong>
+          <div class="passFilms">
+            <button id="passFilm2">六站实录<small></small></button>
+            <button id="passFilm0">制作教程<small></small></button>
+            <button id="passFilm1">宣传片<small></small></button>
+          </div>
+        </article>
+      </div>
+      <footer><div><strong id="passStatus" role="status"></strong><span>手动驾驶、地图、引导线和碰撞预警始终开放</span></div>
+        <button id="passSync" class="save">刷新验证</button></footer>
+    </div>
+  </section>
+  <output id="tiltHUD" aria-live="off" hidden></output>
+  <section id="boot" aria-live="polite">
+    <em>解锁极光雪谷　关注 + 一键三连，或五站均 0 碰撞完赛</em><h1>雨中林道</h1>
+    <div class="progress"><span class="bar"><i id="meter"></i></span><output id="amount">0%</output></div>
+    <div id="tip">准备赛道与赛车</div><button id="retry" hidden>重新加载</button>
+  </section>
+  <section id="guide" role="dialog" aria-modal="true" aria-label="驾驶指南" hidden>
+    <article>
+      <h2>驾驶指南</h2>
+      <dl>
+        <dt>选择赛段</dt><dd>点赛段编号或按数字键</dd>
+        <dt>切换模式</dt><dd>点单段计时、巡回赛或按 Tab</dd>
+        <dt>发车与继续</dt><dd>点黄色按钮或按 Enter</dd>
+        <dt class="keysOnly">键盘驾驶</dt><dd class="keysOnly">W / S 加速与制动，A / D 转向，也可以用方向键。按住 Shift 小幅修正，松开恢复正常转向。</dd>
+        <dt class="keysOnly">显示</dt><dd class="keysOnly">H 隐藏或恢复驾驶提示。浏览器允许时按 F 切换全屏。电脑画面卡顿时可在驾驶设置里选流畅。</dd>
+        <dt class="touchOnly">转向</dt><dd class="touchOnly">在左侧滑动，松手回正。可在驾驶设置中改为按键，也可用 A / D</dd>
+        <dt class="touchOnly">体感转向</dt><dd class="touchOnly">默认关闭。在驾驶设置中开启并校准，左右各转 8° 后应用。手动转向优先，信号中断可继续触控。</dd>
+        <dt>油门与制动</dt><dd><span class="touchOnly">右手控制踏板或用 W / S。</span>开自动油门时 8 秒未转向会减速停车，转向可继续</dd>
+        <dt>ABS 防抱死</dt><dd>重刹时自动调低制动力，让轮胎保留转弯抓地力。入弯前仍需提前减速。关掉可用原来的刹车手感。ABS 和线性油刹均不改变排行分组。</dd>
+        <dt class="touchOnly">线性油刹</dt><dd class="touchOnly">开启后，点踏板中间是半踩，沿踏板上滑加力，下滑减力，松手归零。换踏板请抬手再按，同时踩下时制动优先。</dd>
+        <dt>自动踏板</dt><dd>关注 UP 主并点赞任一关联视频，回到驾驶设置验证后可选用</dd>
+        <dt>领航提示</dt><dd>看上方的箭头和操作指令。弯前收油或制动，入弯时轻打方向，出弯逐步回正。连续弯会提示下一弯方向。</dd>
+        <dt>提示音</dt><dd>弯中成功避开护栏会响一声短音，碰撞会有低沉警示。驾驶设置中可单独关闭。</dd>
+        <dt>自动驾驶</dt><dd>选段或完赛时点自动驾驶。给同一关联视频点赞、投币、收藏后可体验。点接管驾驶或按 T 即可自己开，整局练习不计战绩、排行或挑战。</dd>
+        <dt>动态引导线</dt><dd>绿色加速、黄色收油、红色制动。两侧预警箭头指向避让方向</dd>
+        <dt>实时地图</dt><dd>橙色箭头为车头，白线为道路，黄色到红色表示弯道越来越急</dd>
+        <dt>手刹与复位</dt><dd>所有模式都可按住手刹键或空格让车尾滑动，松开即释放。按 R 复位</dd>
+        <dt>暂停与选段</dt><dd>左上角暂停或按 P，再按退格键选段</dd>
+        <dt>极光雪谷</dt><dd>点 06 查看进度。关注 UP 主并给任一关联视频三连，或五站各 0 碰撞完赛一次</dd>
+        <dt>车辆改装</dt><dd>完赛赚拉力币。六项改装累计 1、6、15、30 级，依次获得四套空气动力学外观，点车图旁的箭头可预览。选择「改装挑战」自动装上最高档，外观不加属性。改装独立计时，不进公开榜或五站挑战。巡回赛固定原厂。</dd>
+        <dt>第三视角</dt><dd>首站完赛碰撞不超过一次，或关注、点赞、投币、收藏任两项。点相机或按 C 切换。</dd>
+        <dt>跟车练习</dt><dd>首站完赛撞了两次以上且视角未解锁？结算时点「免费跟车练习」，自己开，也能切回车内。所有练习均不计成绩、不发币、不解锁。</dd>
+        <dt>赛段排行</dt><dd>原厂手动踏板跑完任一常规赛段即可上榜。使用自动油门或弯前制动只记本机辅助榜，巡回赛进度分开保存</dd>
+        <dt>我的战绩</dt><dd>从车库或排行进入，查看时长、里程和每站纪录</dd>
+      </dl>
+      <div id="guideActions"><button id="close">返回赛道</button></div>
+    </article>
+  </section>
+  <section id="pit" role="dialog" aria-modal="true" aria-label="车库、车辆改装、第三视角、碰撞减罚、极光雪谷、赛段排行与我的战绩" hidden>
+    <header>
+      <h2 id="reliefHeading" hidden>抵消碰撞罚时 <small id="reliefRoute"></small></h2>
+      <button id="garageTab" aria-controls="garage" aria-pressed="true">车手车库</button>
+      <button id="workshopTab" aria-controls="workshop" aria-pressed="false">车辆改装</button>
+      <button id="unlockTab" aria-controls="unlock" aria-pressed="false">极光雪谷</button>
+      <button id="ranksTab" aria-controls="ranks" aria-pressed="false">赛段排行</button>
+      <button id="careerTab" aria-controls="career" aria-pressed="false">我的战绩</button>
+      <span class="wordmark" aria-hidden="true">RAIN RALLY <i> / </i> 06</span>
+      <button id="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 9A8.6 8.6 0 1 0 20 16M20 3V9H14"/></svg>刷新</button>
+      <button id="pitClose"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L4 12 11 19M4 12H21"/></svg>返回</button>
+    </header>
+    <section id="relief" aria-labelledby="reliefHeading" hidden>
+      <article class="timing">
+        <div><strong id="reliefLabel"></strong><b id="reliefDelta"></b></div>
+        <output id="reliefTime"></output>
+        <dl>
+          <dt>原始用时</dt><dd id="reliefRaw"></dd>
+          <dt>碰撞罚时</dt><dd id="reliefHits"></dd>
+          <dt id="reliefBestLabel">本机减罚最佳</dt><dd id="reliefBest"></dd>
+        </dl>
+      </article>
+      <div class="tasks">
+        <button id="reliefFollow"><span>关注 UP 主 <small>抵 1 次</small></span><b></b></button>
+        <article>
+          <div>任选一个视频三连 <small>抵 1 次</small></div>
+          <div id="reliefFilms"></div>
+        </article>
+      </div>
+      <div id="reliefReceipt" hidden>
+        <svg viewBox="0 0 76 82" aria-hidden="true"><path d="M38 4 70 14v23q0 24-32 41Q6 61 6 37V14Z"/><path d="m21 39 11 11 22-23"/></svg>
+        <strong>减罚已生效</strong><span id="reliefSaved"></span>
+      </div>
+      <footer>
+        <div><strong id="reliefStatus" role="status"></strong><small>仅计个人减罚成绩，排行、挑战和奖励按原成绩结算。</small></div>
+        <button id="reliefApply" class="cta" disabled>验证中…</button>
+      </footer>
+    </section>
+    <div id="workshop" hidden>
+      <section class="bay">
+        <div class="badge06"><b>RR<span>06</span></b><span id="wallet"></span></div>
+        <div class="carArt" id="aeroShow">
+          <img id="aeroCar" src="assets/rr06-0.webp" alt="06 号原厂拉力车">
+          <button id="aeroPrev" aria-label="预览上一套空气动力学外观"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+          <button id="aeroNext" aria-label="预览下一套空气动力学外观"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+        </div>
+        <div id="aeroInfo" aria-live="polite"><b id="aeroName"></b><span id="aeroProgress"></span></div>
+        <div class="compare"><div id="timeCompare"></div><div id="launchCompare"></div></div>
+        <div id="choices">
+          <button id="factory">原厂竞技</button><button id="modified">改装挑战</button>
+        </div>
+        <div id="classNote"></div>
+      </section>
+      <section class="tuner">
+        <div id="components"></div>
+        <div class="quote">
+          <div><strong id="change"></strong><span id="effect"></span></div>
+          <button id="buy" class="cta"></button>
+        </div>
+        <div id="receipt" role="status"></div>
+      </section>
+    </div>
+    <div id="viewGate" hidden>
+      <section class="bay">
+        <h2>第三视角 <span>/ 06</span></h2>
+        <div class="carArt"><img src="assets/rr06-0.webp" alt="06 号跟车机位"></div>
+        <strong id="viewGoal">第一站完赛，碰撞不超过 1 次</strong>
+        <button id="viewAction" class="cta">去雨中林道</button>
+      </section>
+      <section class="quickView">
+        <strong>提前解锁 · 任意两项</strong>
+        <div id="signals"></div>
+        <div id="camFilms"><button id="camFollow">关注作者 ↗</button><button id="camFilm2">六站实录 ↗</button><button id="camFilm0">制作教程 ↗</button><button id="camFilm1">宣传片 ↗</button></div>
+        <div id="viewStatus" role="status"></div>
+      </section>
+    </div>
+    <div id="garage">
+      <article id="bonus">
+        <div class="snow">
+          <span class="tag">SS 06　特别赛段</span>
+          <h2>极光雪谷</h2>
+          <div class="stats">1,100 米　/　13 弯　/　冰雪</div>
+        </div>
+        <div class="unlock">
+          <div id="goal"></div>
+          <button id="bonusDetails">查看解锁方式　→</button>
+        </div>
+      </article>
+      <div id="gear">
+        <article>
+          <svg class="equipment" viewBox="0 0 140 130" aria-hidden="true">
+            <defs>
+              <linearGradient id="alloy" x2=".65" y2="1"><stop stop-color="#a7f5ff"/><stop offset=".43" stop-color="#35bdfb"/><stop offset="1" stop-color="#036096"/></linearGradient>
+              <linearGradient id="leather" x2=".36" y2="1"><stop stop-color="#145988"/><stop offset=".52" stop-color="#082136"/><stop offset="1" stop-color="#1681b9"/></linearGradient>
+            </defs>
+            <g transform="rotate(-15 70 65)">
+              <circle cx="70" cy="65" r="52" stroke="url(#leather)" stroke-width="15" fill="#091923"/>
+              <circle cx="70" cy="65" r="59" stroke="#6de1ff" stroke-opacity=".72" fill="none"/>
+              <circle cx="70" cy="65" r="46" stroke="#62cafa" stroke-dasharray="1 2" fill="none"/>
+              <path d="M19 51L57 48H83L121 51V67L87 76L78 115H62L53 76L19 67Z" fill="url(#alloy)"/>
+              <path d="M25 54L45 52L49 68L24 64M115 54L95 52L91 68L116 64M65 82H75L73 105H67" fill="#0a3550"/>
+              <path d="M67 5H73V21H67Z" fill="#ffc739"/>
+              <circle cx="70" cy="64" r="16" fill="#08304b" stroke="#58cffe" stroke-width="2"/>
+              <path d="M63 67L67 60M69 67L73 60M75 67L79 60" stroke="#68dbff" stroke-width="3"/>
+              <circle cx="33" cy="60" r="3" fill="#ff6037"/><circle cx="105" cy="60" r="3" fill="#76ffc9"/>
+            </g>
+          </svg>
+          <div><h3>冰川蓝<span>方向盘</span></h3><p>关注 UP 主 sk_2233</p></div>
+          <button id="wheel">去关注 ↗</button>
+        </article>
+        <article>
+          <svg class="equipment" viewBox="0 0 140 130" aria-hidden="true">
+            <defs><linearGradient id="ember" x2=".84" y2="1"><stop stop-color="#ffb584"/><stop offset=".4" stop-color="#ff532e"/><stop offset="1" stop-color="#851d1d"/></linearGradient></defs>
+            <g transform="rotate(22 70 65)" stroke="#481c1a" stroke-width="2.2" stroke-linejoin="round">
+              <path d="M45 98L24 66Q17 54 26 51Q30 50 42 62L36 23Q35 12 45 13Q50 14 52 24L57 48L55 13Q55 4 63 4Q71 4 71 15L72 47L75 16Q76 7 84 9Q91 10 90 20L87 52L94 29Q96 21 103 23Q110 25 107 35L100 77L93 99Z" fill="url(#ember)" stroke="#fe815c"/>
+              <path d="M41 63L49 53L96 57L94 72L81 89L56 86Z" fill="#b32f1a"/>
+              <path d="M46 97L45 117L91 122L94 99Z" fill="#4f2625" stroke="#fd764d"/>
+              <path d="M47 88L96 93L94 108L44 103Z" fill="#e84624"/>
+              <path d="M51 60L60 76M63 60L72 76M75 60L84 76" stroke="#ffe5b3" stroke-width="6"/>
+              <path d="M39 27L52 24M56 20L71 20M75 24L89 26M92 41L105 44M48 95L78 98" stroke="#ffb36b" stroke-width="3"/>
+            </g>
+          </svg>
+          <div><h3>熔岩红<span>手套</span></h3><p>持有该 UP 主的粉丝勋章</p></div>
+          <button id="gloves">看主页 ↗</button>
+        </article>
+      </div>
+      <div id="garageStatus" role="status"></div>
+    </div>
+    <div id="unlock" hidden>
+      <article class="pass">
+        <div class="snow">
+          <span class="tag">SS 06　特别赛段</span>
+          <h2>极光雪谷</h2>
+          <div class="stats">1,100 米　/　13 弯　/　冰雪</div>
+        </div>
+        <div id="social">
+          <div class="headline"><h3>现在就解锁</h3><button id="follow">去关注 ↗</button></div>
+          <p id="socialRule">关注 UP 主 + 任一视频一键三连</p>
+          <div id="films">
+            <button id="film0" aria-label="前往长教程"><span>长教程 ↗</span><small></small></button>
+            <button id="film1" aria-label="前往宣传片"><span>宣传片 ↗</span><small></small></button>
+            <button id="film2" aria-label="前往六站实录"><span>六站实录 ↗</span><small></small></button>
+          </div>
+        </div>
+        <div id="unlocked" hidden>
+          <h3>极光雪谷已解锁</h3>
+          <p id="reason"></p>
+          <button id="selectSnow" class="cta" hidden>选择极光雪谷　→</button>
+        </div>
+      </article>
+      <article class="challenge">
+        <div class="headline"><h3 id="challengeTitle">或 · 继续挑战 · 五站 0 碰撞</h3><b id="tally"></b></div>
+        <p id="cleanRule">每站各 0 碰撞完赛一次，可分次完成</p>
+        <div id="cleanTracks" aria-label="五站零碰撞进度"></div>
+      </article>
+      <div id="snowStatus" role="status"></div>
+    </div>
+    <div id="ranks" hidden>
+      <div id="tracks" aria-label="切换赛段"></div>
+      <div class="rankTools">
+        <button id="all" aria-pressed="true">总榜</button><button id="week" aria-pressed="false">本周</button>
+        <button id="assisted" aria-pressed="false">本机辅助</button>
+        <span id="count"></span>
+        <button id="personal">我的名次</button>
+      </div>
+      <div id="rankList" tabindex="0" aria-label="成绩列表"></div>
+      <footer>
+        <div><div id="rankStatus" role="status"></div><small id="disclosure" hidden>提交后公开昵称、头像和用时</small></div>
+        <button id="submitLap" class="cta" hidden>提交成绩</button>
+      </footer>
+    </div>
+    <div id="career" hidden>
+      <div class="totals">
+        <div>累计驾驶<strong id="driveTime"></strong></div>
+        <div>跑过赛道<strong id="played"></strong></div>
+        <div>完赛赛道<strong id="completed"></strong></div>
+        <div>累计里程<strong id="distance"></strong></div>
+        <div>零碰撞完赛<strong id="cleanCount"></strong></div>
+      </div>
+      <div id="history">
+        <table aria-label="六站个人驾驶记录">
+          <thead><tr><th>赛段</th><th>驾驶时长</th><th>发车</th><th>完赛</th><th>零碰撞完赛</th><th>碰撞</th><th>综合最佳</th></tr></thead>
+          <tbody id="historyRows"></tbody>
+        </table>
+      </div>
+      <footer>
+        <div class="scope">
+          <button id="deviceScope" aria-pressed="true">本机</button>
+          <button id="cloudScope" aria-pressed="false" hidden>云端</button>
+        </div>
+        <div id="careerStatus" role="status"></div>
+        <button id="cloudToggle">开启云存档</button>
+      </footer>
+    </div>
+  </section>
+</main>
+<script src="assets/Browser.loader.js"></script>
+<script src="assets/touch.js"></script>
+<script src="assets/desktop.js"></script>
+<script src="assets/club.js"></script>
+<script src="assets/career.js"></script>
+<script src="assets/tilt.js"></script>
+<script src="assets/pilot.js"></script>
+<script src="assets/driver.js"></script>
+<script src="assets/workshop.js"></script>
+<script src="assets/relief.js"></script>
+<script src="assets/garage.js"></script>
+<script src="assets/finish.js"></script>
+<script src="assets/rally.js"></script>
+</body>
+</html>
