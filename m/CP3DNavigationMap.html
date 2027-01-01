@@ -1,0 +1,1184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/CP3DNavigationMap/66686229172224-v148422/"><script>window.__TOY_META__={"toy_id":66686229172224,"author_mid":0,"room":false};window.__TOY_SLUG__="CP3DNavigationMap";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=66686229172224;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/CP3DNavigationMap/66686229172224-v148422/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>四叶草3D地图 · CP33 · 哔哩哔哩 Toy</title>
+<style>
+html,body{margin:0;width:100%;height:100%;background:#e5eeeb;color:#182b38;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
+#loading{position:absolute;z-index:15;left:50%;top:48%;transform:translate(-50%,-50%);text-align:center;width:94%;max-width:410px}
+#loading b{font:italic 950 34px Arial,sans-serif;letter-spacing:-1.8px}
+#loading p{margin:10px 0;color:#44606c;font-size:14px}#loading small{color:#59727b}
+#loading svg{display:block;width:86px;margin:0 auto 18px}#loading rect{stroke-width:3;stroke:#264553}
+.bar{width:180px;margin:25px auto 12px;border-radius:6px;height:5px;background:#c9d9d7;overflow:hidden}
+.bar i{display:block;width:6%;height:100%;background:#edab22;border-radius:6px}
+[hidden],#app[hidden]{display:none!important}
+</style>
+<link rel="stylesheet" href="./map.css">
+<style id="uprightStyle">@media(max-width:1300px){#hint{display:none}}
+@media(max-height:760px) and (min-width:761px){:root{--edge:14px}#mast{padding:15px 13px}.line{min-height:54px;padding:7px 8px}.label small{font-size:11.5px;margin-top:2px}#tabs{height:42px}}
+@media(max-width:1020px) and (min-width:761px){#panel{width:305px}:root{--edge:13px}#mast{padding:15px 10px}.brand .logo{width:38px;height:38px;margin-right:7px}.wordmark{font-size:21px}.edition{margin-left:11px;font-size:10px}.venue{font-size:10.5px}.line .label{margin-left:8px}#search{font-size:12px}#plan{width:73px}}
+@media(max-height:540px) and (min-width:541px){
+ :root{--edge:9px}#panel{width:284px}#mast{padding:7px 10px}.logo{height:33px;width:33px;margin-right:8px}.venue{display:none}.wordmark{font-size:20px}.edition{font-size:10px}
+ .searchbox{height:36px}#lookup{margin:0 10px 4px}#search{font-size:12px}#plan{width:66px}#tabs{height:37px;margin:0 9px}
+ #turn,#hint,#legend{display:none}#modes button{width:38px;height:30px}
+ #compass{margin-top:10px;width:42px;height:42px}#compass svg{width:41px;height:41px}
+ #fit{margin-top:7px;margin-bottom:26px}#tools .stack,#tools>#fit{width:39px}.stack button,#fit{height:38px}
+ .line{min-height:48px;padding:6px}.line .label{margin-left:8px}#tabs button{font-size:12px}
+ .pagehead{min-height:34px;padding:4px 11px}.lead{padding:7px 10px}.lead h1{font-size:16px}.lead p{font-size:12px}
+ .pair{margin:4px 12px}.pair .spot{min-height:33px}.summary{padding:4px 14px}.summary strong{font-size:19px}
+ .btnrow{padding:4px 12px}.btnrow button{min-height:37px}.filterbar{padding:4px 9px;min-height:36px}.filterbar button{height:29px}
+}
+@media(max-width:540px),(max-width:760px) and (min-height:491px){
+ :root{--edge:12px}
+ #panel,#panel.folded{top:auto;left:var(--left);right:var(--right);bottom:0;width:auto;max-height:calc(100% - var(--top) - 9px);padding-bottom:var(--bottom);border-radius:22px 22px 0 0;transform:none;border:0;box-shadow:0 -3px 20px rgba(35,59,77,.11)}
+ #grip{display:flex;height:20px;width:100%;min-height:18px;touch-action:none}
+ #grip i{width:36px;height:4px;border-radius:5px;background:#d4dce0}
+ #fold{display:none}
+ #mast{position:fixed;top:calc(var(--top) + 12px);left:calc(var(--left) + 12px);background:rgba(255,255,255,.96);box-shadow:0 2px 12px rgba(53,73,90,.09);border-radius:14px;padding:8px 10px;max-width:calc(100% - 122px - var(--left) - var(--right))}
+ .brand .logo{width:32px;height:32px;margin-right:7px}.wordmark{font-size:17.5px;letter-spacing:-.9px}.edition{font-size:9px;vertical-align:2px;margin-left:8px;border-radius:5px;padding:3px 5px}.venue{font-size:9px;letter-spacing:-.3px;margin-top:3px}.venue i{margin:0 5px 0 1px}
+ #mast>.quiet{display:none}
+ #page{padding-bottom:6px}#panel.peek #page{display:none}
+ #panel.peek #tabs{box-shadow:none;margin:0 12px 8px;height:45px}
+ #panel.peek #tabs button:after{display:none}#panel.peek #tabs button.on{color:var(--ink)}
+ #tabs button{font-size:14px}#tabs button .ico{width:17px;height:17px}
+ #panel.peek #lookup{margin-bottom:1px}#lookup{margin:0 14px 4px}#search{font-size:14px}.searchbox{height:43px}
+ #tools{bottom:calc(var(--lift) + var(--edge))}#modes button{width:39px;font-size:14px;height:31px}#modes{border-radius:13px}
+ #compass{margin-top:10px;width:42px;height:42px}#compass svg{width:39px;height:39px}
+ #turn{display:none}#fit{margin-bottom:4px;margin-top:9px}#tools .stack,#tools>#fit{width:41px}.stack button,#fit{height:41px}
+ #legend{display:none}#scale{left:calc(var(--left) + 54px);right:auto;bottom:calc(var(--lift) + 15px);font-size:10px;text-align:left}
+ #toaster{bottom:calc(var(--lift) + 48px)}#fp{top:calc(var(--top) + 10px)}#fp strong{font-size:13px}
+ #panel.extended{max-height:calc(100% - var(--top) - 76px)}
+ #panel.half{max-height:44%}
+ #panel.query{max-height:calc(100% - var(--top) - 68px)}
+ #panel.query #mast,#app.hideBrand #mast{display:none}
+ #panel.query{max-height:calc(100% - var(--top) - 8px)}
+ #panel.half #lookup,#panel.slim #lookup{display:none}
+ #panel.slim{max-height:52%}
+ #panel.slim #page{padding-top:0}
+ .pagehead{padding:2px 15px 9px;min-height:38px}.pagehead h2{font-size:16px}.btnrow{padding-bottom:9px}
+ .line{min-height:56px}.label small{font-size:12px}
+ #app.opened #tools,#app.opened #floatInfo,#app.opened #scale{display:none}
+ #app.tight #zoom{display:none}
+}
+@media(max-width:359px){.venue{display:none}.edition{display:none}#tabs button .ico{margin-right:3px}#search{font-size:12px}#plan{width:70px}}
+@media(max-height:560px){#hint{display:none}}
+@media(max-height:440px) and (max-width:540px){#mast{display:none}#compass{display:none}#zoom{display:none}#panel.half,#panel.slim{max-height:68%}#panel.query,#panel.extended{max-height:calc(100% - var(--top) - 8px)}}
+
+
+@media(max-width:940px),(max-height:570px){
+ #walkHUD{--pad:12px}#walkHUD #mini{width:142px}#walkHUD #mini .miniMap{height:90px}#viewModes button{padding:0 13px;height:38px}#walkHUD #mapKey{font-size:13px;height:41px}
+ #walkSearch{height:48px;padding:4px}#walkSearch .accent{height:38px;width:68px}#sky{padding:3px}#sky button{width:40px;height:40px}
+ #walkHUD.touch #mini{top:calc(var(--t) + 57px);width:132px}#walkHUD.touch #mini .miniMap{height:79px}
+ #walkHUD.touch #mapKey{top:calc(var(--t) + 57px)}
+ #walkHUD.touch #lever{height:100px;width:100px;bottom:calc(var(--b) + 12px)}
+ #walkHUD.touch #guide{bottom:calc(var(--b) + 57px);max-width:calc(100% - 295px)}
+ #walkHUD.touch #runKey{bottom:calc(var(--b) + 22px)}#mini .place b{font-size:12px}#mini .place{height:27px;padding:0 2px 3px 4px}
+ #mini .place .dot{margin-right:5px;width:6px;height:6px}
+ #walkHUD #guide{bottom:calc(var(--b) + 95px)}
+}
+@media(max-width:680px){
+ #walkHUD{--pad:10px}#walkSearch{right:var(--r)}
+ .cpmark{padding:0 10px 0 3px}#walkSearch .cpmark .wordmark{font-size:16px}.mapMark{display:none}
+ #walkHUD .lookupKey{min-width:0;padding:0 8px;font-size:12px}#walkHUD .lookupKey span+span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #sky{top:calc(var(--t) + 58px);right:var(--r)}
+ #walkHUD #mini,#walkHUD.touch #mini{width:126px;bottom:auto;top:calc(var(--t) + 58px)}
+ #walkHUD #mini .miniMap,#walkHUD.touch #mini .miniMap{height:82px}
+ #walkHUD #mapKey,#walkHUD.touch #mapKey{top:calc(var(--t) + 115px);bottom:auto;height:40px}
+ #walkHUD #viewModes{bottom:var(--b)}
+ #walkHUD #keys{display:none}
+ #walkHUD.touch #lever{bottom:calc(var(--b) + 69px);left:calc(var(--l) + 9px)}
+ #walkHUD.touch #runKey{bottom:calc(var(--b) + 81px)}
+ #walkHUD.touch.flying #liftKeys{bottom:calc(var(--b) + 80px)}
+ #walkHUD #nearKey,#walkHUD.touch #nearKey{bottom:calc(var(--b) + 177px)}
+ #walkHUD #guide,#walkHUD.touch #guide{bottom:calc(var(--b) + 183px);max-width:calc(100% - var(--l) - var(--r))}
+ #guideText b{font-size:14px}
+}
+@media(max-height:490px){
+ #walkHUD.touch #mini .miniMap,#walkHUD #mini .miniMap{height:64px}
+ #walkHUD.touch #mini,#walkHUD #mini{width:132px}
+ #walkHUD.touch #lever{width:88px;height:88px;left:calc(var(--l) + 4px);bottom:calc(var(--b) + 5px)}
+ #walkHUD .miniMap i{font-size:9px;padding:4px 4px 1px}#walkHUD .miniMap i:after{left:5px}
+ #walkHUD .miniMap .miniZoom{display:none}
+ #walkHUD #guide,#walkHUD.touch #guide{bottom:calc(var(--b) + 54px);max-width:calc(100% - 250px)}
+ #guideText{height:39px}#guideText b{font-size:13px}#guideText .dir{width:32px;height:32px;margin-right:8px}#guideText small{font-size:11px;margin-top:3px}#auto{height:34px;font-size:13px}
+ #walkHUD.touch.flying #liftKeys{bottom:calc(var(--b) + 12px);right:calc(var(--r) + 73px)}
+ #walkHUD #nearKey,#walkHUD.touch #nearKey{bottom:calc(var(--b) + 59px)}
+ #walkHUD #keys{display:none}
+ #walkHUD #viewModes{bottom:var(--b)}
+}
+@media(max-width:680px) and (max-height:490px){
+ #walkHUD #walkSearch{right:auto;width:calc(100% - var(--l) - var(--r) - 138px)}
+ #walkSearch .cpmark .wordmark{font-size:13px}#walkHUD #sky{top:var(--t)}
+ #walkHUD #mapKey,#walkHUD.touch #mapKey{top:calc(var(--t) + 58px)}
+ #viewModes button{padding:0 10px}
+ #guideText .dir{display:none}
+ #walkHUD.touch #runKey{bottom:calc(var(--b) + 17px)}
+}
+@media(max-width:370px){#panel .btnrow{padding-left:7px;padding-right:7px}#panel .btnrow button{font-size:12px}#panel .btnrow .ico{width:14px}}
+
+
+@media(max-width:940px),(max-height:570px){
+ #sky .screenKey{padding:0 7px}
+ #walkHUD .screenKey{font-size:12px}
+ #tools .screenKey{height:35px;width:76px}
+}
+@media(max-width:760px) and (min-height:491px){
+ #panel.planning.slim{max-height:min(65%,calc(100% - var(--top) - 136px))}
+ #panel.planning .scroller{padding:2px 11px 3px}
+ #panel.planning .pair .spot{min-height:36px}
+ #panel.planning .summary strong{font-size:21px}
+ #panel.planning #page{padding-bottom:2px}
+ #panel.planning .btnrow{border-top:1px solid #eef2f2;padding-top:6px}
+}
+@media(max-width:540px){
+ #walkHUD #sky .screenKey{min-width:37px}
+ #walkHUD #guide{width:calc(100% - var(--l) - var(--r))}
+}
+@media(max-width:380px){
+ #sky .screenKey>span{display:none}
+ #walkHUD #sky button{width:36px;height:39px}
+ #walkHUD #sky .screenKey{width:42px}
+}
+@media(max-width:340px){
+ #walkHUD #mini,#walkHUD.touch #mini{width:117px}
+ #walkHUD #sky button{width:34px}
+ #walkHUD #sky .screenKey{width:37px}
+ #viewModes button{padding:0 11px}
+}
+@media(max-height:540px) and (min-width:541px){
+ #panel.planning #mast{display:none}
+ #panel.planning .scroller{padding-top:0}
+ #panel.planning .pair{margin:0 0 5px}
+ #panel.planning .pair .spot{min-height:31px}
+ #panel.planning .summary{padding:4px 6px}
+ #panel.planning .pagehead{min-height:34px}
+ #panel.planning .routePrefs{margin:0 0 2px}
+ .routeOption{min-height:33px;font-size:12px}
+ .departure{padding:7px 10px;gap:2px}
+ .departure strong{font-size:14px}
+ .departure>span{font-size:12px}
+ #tools .screenKey{margin-top:6px}
+ #tools #compass{margin-top:7px}
+ #walkHUD.touch #guide{max-width:calc(100% - var(--l) - var(--r) - 232px)}
+ #walkHUD.touch.flying #guide{max-width:calc(100% - var(--l) - var(--r) - 260px)}
+ #walkHUD.touch #guide,#walkHUD.touch #viewModes,#walkHUD.touch #nearKey{left:calc((100% + var(--left) - var(--right)) / 2)}
+ #orient{padding:4px 8px}
+ #orient small{margin-top:1px}
+}
+@media(max-height:490px){
+ #walkHUD #walkSearch{right:auto;width:min(390px,calc(100% - var(--l) - var(--r) - 206px))}
+ #walkHUD .lookupKey{min-width:0;padding:0 7px}
+ #walkHUD .lookupKey span+span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #walkHUD .cpmark{padding:0 9px 0 4px}
+ #walkHUD .mapMark{display:none}
+ #walkHUD #walkSearch .cpmark .wordmark{font-size:15px}
+ #walkHUD #walkSearch .accent{width:58px}
+ #walkHUD #walkSearch .accent .ico{margin-right:2px;width:15px}
+ #walkHUD #sky{top:var(--t)}
+ #walkHUD #sky button{height:38px;width:38px}
+ #walkHUD #sky .screenKey{width:auto}
+ #walkHUD #guide{bottom:calc(var(--b) + 53px)}
+ #app.sideways #tools #fit{margin-bottom:16px}
+}
+@media(max-width:680px) and (max-height:490px){
+ #walkHUD #sky .screenKey>span{display:none}
+ #walkHUD #walkSearch{width:calc(100% - var(--l) - var(--r) - 170px)}
+ #walkHUD #walkSearch .cpmark .wordmark{font-size:13px}
+ #walkHUD #sky .screenKey{width:36px}
+ #walkHUD #guideText{padding-right:2px}
+ #walkHUD #guide{padding:4px 4px 6px 6px}
+ #orient{padding:4px 6px;gap:4px}
+ #orient>span:first-child{display:none}
+ #orient small{font-size:11px}
+ #orient em{font-size:11px}
+ #auto{padding:0 6px}
+ #closeGuide{width:29px}
+ #viewModes button{padding:0 9px}
+ #panel{width:253px}
+ #walkHUD #walkSearch .accent{width:50px;font-size:12px}
+ #walkHUD .lookupKey span+span{display:none}
+ #walkHUD .lookupKey{justify-content:center}
+ #walkHUD .lookupKey .ico{margin:0}
+}
+@media(max-height:345px){
+ #tools #compass{height:36px;width:36px}
+ #tools #zoom button,#tools #fit{height:34px}
+ #tools #fit{margin-top:5px}
+ #walkHUD #mini .miniMap,#walkHUD.touch #mini .miniMap{height:52px}
+ #walkHUD #viewModes button{height:31px}
+ #walkHUD.touch #guide{bottom:calc(var(--b) + 46px)}
+}
+</style>
+<style id="sideStyle" media="not all">@media(max-height:1300px){#hint{display:none}}
+@media(max-width:760px) and (min-height:761px){:root{--edge:14px}#mast{padding:15px 13px}.line{min-height:54px;padding:7px 8px}.label small{font-size:11.5px;margin-top:2px}#tabs{height:42px}}
+@media(max-height:1020px) and (min-height:761px){#panel{width:305px}:root{--edge:13px}#mast{padding:15px 10px}.brand .logo{width:38px;height:38px;margin-right:7px}.wordmark{font-size:21px}.edition{margin-left:11px;font-size:10px}.venue{font-size:10.5px}.line .label{margin-left:8px}#search{font-size:12px}#plan{width:73px}}
+@media(max-width:540px) and (min-height:541px){
+ :root{--edge:9px}#panel{width:284px}#mast{padding:7px 10px}.logo{height:33px;width:33px;margin-right:8px}.venue{display:none}.wordmark{font-size:20px}.edition{font-size:10px}
+ .searchbox{height:36px}#lookup{margin:0 10px 4px}#search{font-size:12px}#plan{width:66px}#tabs{height:37px;margin:0 9px}
+ #turn,#hint,#legend{display:none}#modes button{width:38px;height:30px}
+ #compass{margin-top:10px;width:42px;height:42px}#compass svg{width:41px;height:41px}
+ #fit{margin-top:7px;margin-bottom:26px}#tools .stack,#tools>#fit{width:39px}.stack button,#fit{height:38px}
+ .line{min-height:48px;padding:6px}.line .label{margin-left:8px}#tabs button{font-size:12px}
+ .pagehead{min-height:34px;padding:4px 11px}.lead{padding:7px 10px}.lead h1{font-size:16px}.lead p{font-size:12px}
+ .pair{margin:4px 12px}.pair .spot{min-height:33px}.summary{padding:4px 14px}.summary strong{font-size:19px}
+ .btnrow{padding:4px 12px}.btnrow button{min-height:37px}.filterbar{padding:4px 9px;min-height:36px}.filterbar button{height:29px}
+}
+@media(max-height:540px),(max-height:760px) and (min-width:491px){
+ :root{--edge:12px}
+ #panel,#panel.folded{top:auto;left:var(--left);right:var(--right);bottom:0;width:auto;max-height:calc(100% - var(--top) - 9px);padding-bottom:var(--bottom);border-radius:22px 22px 0 0;transform:none;border:0;box-shadow:0 -3px 20px rgba(35,59,77,.11)}
+ #grip{display:flex;height:20px;width:100%;min-height:18px;touch-action:none}
+ #grip i{width:36px;height:4px;border-radius:5px;background:#d4dce0}
+ #fold{display:none}
+ #mast{position:fixed;top:calc(var(--top) + 12px);left:calc(var(--left) + 12px);background:rgba(255,255,255,.96);box-shadow:0 2px 12px rgba(53,73,90,.09);border-radius:14px;padding:8px 10px;max-width:calc(100% - 122px - var(--left) - var(--right))}
+ .brand .logo{width:32px;height:32px;margin-right:7px}.wordmark{font-size:17.5px;letter-spacing:-.9px}.edition{font-size:9px;vertical-align:2px;margin-left:8px;border-radius:5px;padding:3px 5px}.venue{font-size:9px;letter-spacing:-.3px;margin-top:3px}.venue i{margin:0 5px 0 1px}
+ #mast>.quiet{display:none}
+ #page{padding-bottom:6px}#panel.peek #page{display:none}
+ #panel.peek #tabs{box-shadow:none;margin:0 12px 8px;height:45px}
+ #panel.peek #tabs button:after{display:none}#panel.peek #tabs button.on{color:var(--ink)}
+ #tabs button{font-size:14px}#tabs button .ico{width:17px;height:17px}
+ #panel.peek #lookup{margin-bottom:1px}#lookup{margin:0 14px 4px}#search{font-size:14px}.searchbox{height:43px}
+ #tools{bottom:calc(var(--lift) + var(--edge))}#modes button{width:39px;font-size:14px;height:31px}#modes{border-radius:13px}
+ #compass{margin-top:10px;width:42px;height:42px}#compass svg{width:39px;height:39px}
+ #turn{display:none}#fit{margin-bottom:4px;margin-top:9px}#tools .stack,#tools>#fit{width:41px}.stack button,#fit{height:41px}
+ #legend{display:none}#scale{left:calc(var(--left) + 54px);right:auto;bottom:calc(var(--lift) + 15px);font-size:10px;text-align:left}
+ #toaster{bottom:calc(var(--lift) + 48px)}#fp{top:calc(var(--top) + 10px)}#fp strong{font-size:13px}
+ #panel.extended{max-height:calc(100% - var(--top) - 76px)}
+ #panel.half{max-height:44%}
+ #panel.query{max-height:calc(100% - var(--top) - 68px)}
+ #panel.query #mast,#app.hideBrand #mast{display:none}
+ #panel.query{max-height:calc(100% - var(--top) - 8px)}
+ #panel.half #lookup,#panel.slim #lookup{display:none}
+ #panel.slim{max-height:52%}
+ #panel.slim #page{padding-top:0}
+ .pagehead{padding:2px 15px 9px;min-height:38px}.pagehead h2{font-size:16px}.btnrow{padding-bottom:9px}
+ .line{min-height:56px}.label small{font-size:12px}
+ #app.opened #tools,#app.opened #floatInfo,#app.opened #scale{display:none}
+ #app.tight #zoom{display:none}
+}
+@media(max-height:359px){.venue{display:none}.edition{display:none}#tabs button .ico{margin-right:3px}#search{font-size:12px}#plan{width:70px}}
+@media(max-width:560px){#hint{display:none}}
+@media(max-width:440px) and (max-height:540px){#mast{display:none}#compass{display:none}#zoom{display:none}#panel.half,#panel.slim{max-height:68%}#panel.query,#panel.extended{max-height:calc(100% - var(--top) - 8px)}}
+
+
+@media(max-height:940px),(max-width:570px){
+ #walkHUD{--pad:12px}#walkHUD #mini{width:142px}#walkHUD #mini .miniMap{height:90px}#viewModes button{padding:0 13px;height:38px}#walkHUD #mapKey{font-size:13px;height:41px}
+ #walkSearch{height:48px;padding:4px}#walkSearch .accent{height:38px;width:68px}#sky{padding:3px}#sky button{width:40px;height:40px}
+ #walkHUD.touch #mini{top:calc(var(--t) + 57px);width:132px}#walkHUD.touch #mini .miniMap{height:79px}
+ #walkHUD.touch #mapKey{top:calc(var(--t) + 57px)}
+ #walkHUD.touch #lever{height:100px;width:100px;bottom:calc(var(--b) + 12px)}
+ #walkHUD.touch #guide{bottom:calc(var(--b) + 57px);max-width:calc(100% - 295px)}
+ #walkHUD.touch #runKey{bottom:calc(var(--b) + 22px)}#mini .place b{font-size:12px}#mini .place{height:27px;padding:0 2px 3px 4px}
+ #mini .place .dot{margin-right:5px;width:6px;height:6px}
+ #walkHUD #guide{bottom:calc(var(--b) + 95px)}
+}
+@media(max-height:680px){
+ #walkHUD{--pad:10px}#walkSearch{right:var(--r)}
+ .cpmark{padding:0 10px 0 3px}#walkSearch .cpmark .wordmark{font-size:16px}.mapMark{display:none}
+ #walkHUD .lookupKey{min-width:0;padding:0 8px;font-size:12px}#walkHUD .lookupKey span+span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #sky{top:calc(var(--t) + 58px);right:var(--r)}
+ #walkHUD #mini,#walkHUD.touch #mini{width:126px;bottom:auto;top:calc(var(--t) + 58px)}
+ #walkHUD #mini .miniMap,#walkHUD.touch #mini .miniMap{height:82px}
+ #walkHUD #mapKey,#walkHUD.touch #mapKey{top:calc(var(--t) + 115px);bottom:auto;height:40px}
+ #walkHUD #viewModes{bottom:var(--b)}
+ #walkHUD #keys{display:none}
+ #walkHUD.touch #lever{bottom:calc(var(--b) + 69px);left:calc(var(--l) + 9px)}
+ #walkHUD.touch #runKey{bottom:calc(var(--b) + 81px)}
+ #walkHUD.touch.flying #liftKeys{bottom:calc(var(--b) + 80px)}
+ #walkHUD #nearKey,#walkHUD.touch #nearKey{bottom:calc(var(--b) + 177px)}
+ #walkHUD #guide,#walkHUD.touch #guide{bottom:calc(var(--b) + 183px);max-width:calc(100% - var(--l) - var(--r))}
+ #guideText b{font-size:14px}
+}
+@media(max-width:490px){
+ #walkHUD.touch #mini .miniMap,#walkHUD #mini .miniMap{height:64px}
+ #walkHUD.touch #mini,#walkHUD #mini{width:132px}
+ #walkHUD.touch #lever{width:88px;height:88px;left:calc(var(--l) + 4px);bottom:calc(var(--b) + 5px)}
+ #walkHUD .miniMap i{font-size:9px;padding:4px 4px 1px}#walkHUD .miniMap i:after{left:5px}
+ #walkHUD .miniMap .miniZoom{display:none}
+ #walkHUD #guide,#walkHUD.touch #guide{bottom:calc(var(--b) + 54px);max-width:calc(100% - 250px)}
+ #guideText{height:39px}#guideText b{font-size:13px}#guideText .dir{width:32px;height:32px;margin-right:8px}#guideText small{font-size:11px;margin-top:3px}#auto{height:34px;font-size:13px}
+ #walkHUD.touch.flying #liftKeys{bottom:calc(var(--b) + 12px);right:calc(var(--r) + 73px)}
+ #walkHUD #nearKey,#walkHUD.touch #nearKey{bottom:calc(var(--b) + 59px)}
+ #walkHUD #keys{display:none}
+ #walkHUD #viewModes{bottom:var(--b)}
+}
+@media(max-height:680px) and (max-width:490px){
+ #walkHUD #walkSearch{right:auto;width:calc(100% - var(--l) - var(--r) - 138px)}
+ #walkSearch .cpmark .wordmark{font-size:13px}#walkHUD #sky{top:var(--t)}
+ #walkHUD #mapKey,#walkHUD.touch #mapKey{top:calc(var(--t) + 58px)}
+ #viewModes button{padding:0 10px}
+ #guideText .dir{display:none}
+ #walkHUD.touch #runKey{bottom:calc(var(--b) + 17px)}
+}
+@media(max-height:370px){#panel .btnrow{padding-left:7px;padding-right:7px}#panel .btnrow button{font-size:12px}#panel .btnrow .ico{width:14px}}
+
+
+@media(max-height:940px),(max-width:570px){
+ #sky .screenKey{padding:0 7px}
+ #walkHUD .screenKey{font-size:12px}
+ #tools .screenKey{height:35px;width:76px}
+}
+@media(max-height:760px) and (min-width:491px){
+ #panel.planning.slim{max-height:min(65%,calc(100% - var(--top) - 136px))}
+ #panel.planning .scroller{padding:2px 11px 3px}
+ #panel.planning .pair .spot{min-height:36px}
+ #panel.planning .summary strong{font-size:21px}
+ #panel.planning #page{padding-bottom:2px}
+ #panel.planning .btnrow{border-top:1px solid #eef2f2;padding-top:6px}
+}
+@media(max-height:540px){
+ #walkHUD #sky .screenKey{min-width:37px}
+ #walkHUD #guide{width:calc(100% - var(--l) - var(--r))}
+}
+@media(max-height:380px){
+ #sky .screenKey>span{display:none}
+ #walkHUD #sky button{width:36px;height:39px}
+ #walkHUD #sky .screenKey{width:42px}
+}
+@media(max-height:340px){
+ #walkHUD #mini,#walkHUD.touch #mini{width:117px}
+ #walkHUD #sky button{width:34px}
+ #walkHUD #sky .screenKey{width:37px}
+ #viewModes button{padding:0 11px}
+}
+@media(max-width:540px) and (min-height:541px){
+ #panel.planning #mast{display:none}
+ #panel.planning .scroller{padding-top:0}
+ #panel.planning .pair{margin:0 0 5px}
+ #panel.planning .pair .spot{min-height:31px}
+ #panel.planning .summary{padding:4px 6px}
+ #panel.planning .pagehead{min-height:34px}
+ #panel.planning .routePrefs{margin:0 0 2px}
+ .routeOption{min-height:33px;font-size:12px}
+ .departure{padding:7px 10px;gap:2px}
+ .departure strong{font-size:14px}
+ .departure>span{font-size:12px}
+ #tools .screenKey{margin-top:6px}
+ #tools #compass{margin-top:7px}
+ #walkHUD.touch #guide{max-width:calc(100% - var(--l) - var(--r) - 232px)}
+ #walkHUD.touch.flying #guide{max-width:calc(100% - var(--l) - var(--r) - 260px)}
+ #walkHUD.touch #guide,#walkHUD.touch #viewModes,#walkHUD.touch #nearKey{left:calc((100% + var(--left) - var(--right)) / 2)}
+ #orient{padding:4px 8px}
+ #orient small{margin-top:1px}
+}
+@media(max-width:490px){
+ #walkHUD #walkSearch{right:auto;width:min(390px,calc(100% - var(--l) - var(--r) - 206px))}
+ #walkHUD .lookupKey{min-width:0;padding:0 7px}
+ #walkHUD .lookupKey span+span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #walkHUD .cpmark{padding:0 9px 0 4px}
+ #walkHUD .mapMark{display:none}
+ #walkHUD #walkSearch .cpmark .wordmark{font-size:15px}
+ #walkHUD #walkSearch .accent{width:58px}
+ #walkHUD #walkSearch .accent .ico{margin-right:2px;width:15px}
+ #walkHUD #sky{top:var(--t)}
+ #walkHUD #sky button{height:38px;width:38px}
+ #walkHUD #sky .screenKey{width:auto}
+ #walkHUD #guide{bottom:calc(var(--b) + 53px)}
+ #app.sideways #tools #fit{margin-bottom:16px}
+}
+@media(max-height:680px) and (max-width:490px){
+ #walkHUD #sky .screenKey>span{display:none}
+ #walkHUD #walkSearch{width:calc(100% - var(--l) - var(--r) - 170px)}
+ #walkHUD #walkSearch .cpmark .wordmark{font-size:13px}
+ #walkHUD #sky .screenKey{width:36px}
+ #walkHUD #guideText{padding-right:2px}
+ #walkHUD #guide{padding:4px 4px 6px 6px}
+ #orient{padding:4px 6px;gap:4px}
+ #orient>span:first-child{display:none}
+ #orient small{font-size:11px}
+ #orient em{font-size:11px}
+ #auto{padding:0 6px}
+ #closeGuide{width:29px}
+ #viewModes button{padding:0 9px}
+ #panel{width:253px}
+ #walkHUD #walkSearch .accent{width:50px;font-size:12px}
+ #walkHUD .lookupKey span+span{display:none}
+ #walkHUD .lookupKey{justify-content:center}
+ #walkHUD .lookupKey .ico{margin:0}
+}
+@media(max-width:345px){
+ #tools #compass{height:36px;width:36px}
+ #tools #zoom button,#tools #fit{height:34px}
+ #tools #fit{margin-top:5px}
+ #walkHUD #mini .miniMap,#walkHUD.touch #mini .miniMap{height:52px}
+ #walkHUD #viewModes button{height:31px}
+ #walkHUD.touch #guide{bottom:calc(var(--b) + 46px)}
+}
+</style>
+<style>#walkHUD #toyPanel{z-index:10;background:#fff;top:calc(var(--t) + 57px);right:var(--r);width:min(284px,calc(100% - var(--l) - var(--r)));max-height:calc(100% - var(--t) - var(--b) - 57px);overflow:auto;padding:9px 14px 5px;box-shadow:0 8px 34px #102b3b38}
+#sky #toyGear[aria-expanded=true]{background:#ffe38c}
+.toyTitle,.toyReverse,#toyLevels{display:flex;align-items:center}
+.toyTitle{justify-content:space-between;font-size:15px;margin-bottom:7px}
+#toyClose{font-size:24px;width:36px;height:34px;color:#5d7180;margin-right:-8px}
+#toyLevels{background:#eaf0f3;padding:3px;border-radius:12px;gap:2px}
+#toyLevels button{flex:1;font-weight:600;height:34px;font-size:13px}
+#toyLevels [aria-pressed=true]{color:white;background:#13394c}
+#toyLevels button:disabled{opacity:.45}
+#toyNote{color:#476274;font-size:12px;font-weight:500;line-height:1.55;padding:9px 1px}
+.toyReverse{width:100%;height:44px;font-weight:550;font-size:13px;gap:7px;border-top:1px solid #dfe6e8;border-radius:0}
+.toyReverse i{margin-left:auto;background:#c5d0d6;width:36px;padding:3px;border-radius:14px}
+.toyReverse i:before{display:block;content:'';height:15px;width:15px;background:white;border-radius:50%}
+.toyReverse.flipped i{background:#078775}.toyReverse.flipped i:before{margin-left:auto}
+#sky .screenKey:disabled{opacity:.6}
+#walkHUD.toyNarrow #walkSearch{width:calc(100% - var(--l) - var(--r) - 183px)}
+#walkHUD.toyNarrow #walkSearch .cpmark{display:inline-flex}
+#walkHUD.toyNarrow #walkSearch .lookupKey{min-width:0;overflow:hidden;white-space:nowrap;border:none}
+#walkHUD.toyNarrow #sky button{width:34px}
+#walkHUD.toyNarrow #sky .screenKey{width:46px;padding:0}
+#walkHUD.toyNarrow .screenKey span{display:none}
+#walkHUD.toyNarrow #walkSearch .lookupKey span+span{display:block;overflow:hidden;text-overflow:ellipsis}
+#walkHUD.toyNarrow #walkSearch .lookupKey span:first-child{display:inline-flex}
+#walkHUD.toyCompact #walkSearch .cpmark{display:none}
+</style>
+<script async src="//s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js" id="toySDK"></script>
+<script defer src="./map.js"></script>
+<style>#walkHUD #toyPanel{width:min(350px,calc(100% - var(--l) - var(--r)));padding:0;overflow:hidden;color:#15374a;border-radius:19px}
+#toyPanel:not([hidden]){display:flex;flex-direction:column}
+#toyPanel button{cursor:pointer;touch-action:manipulation}
+#toyPanel button:disabled{opacity:.38;cursor:default}
+#toyPanel button:focus-visible{outline:2px solid #008c76;outline-offset:-2px}
+#toyPanel .toyTitle{flex:none;padding:6px 16px 0;gap:9px;font-weight:700;margin:0;font-size:16px}
+#qualityBadge{background:#dff4ed;color:#087766;font-size:11px;line-height:20px;font-weight:600;padding:0 7px;border-radius:6px}
+#qualityReset{font-size:12px;color:#456578;font-weight:500;margin-left:auto;height:34px}
+#qualityTabs{display:flex;border-bottom:1px solid #e1ebef;flex:none}
+#qualityTabs button{position:relative;flex:1;font-size:13px;color:#60798a;height:37px;font-weight:500}
+#qualityTabs button[aria-pressed=true]{font-weight:700;color:#0b3447}
+#qualityTabs button[aria-pressed=true]:after{content:"";position:absolute;bottom:0;background:#ffca27;height:3px;left:27%;right:27%;border-radius:2px}
+#toyPanel .qualityScroll{overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#acc2cc transparent;padding:0 15px;min-height:0}
+.sideways #toyPanel .qualityScroll{touch-action:none}
+#toyPanel #toyLevels{margin-top:13px}
+#toyLevels button,#toyPanel .qPick button{border-radius:9px}
+#toyPanel #toyNote,.qHelp,#qualityDevice{font-size:12px;line-height:1.55;font-weight:400;color:#526e7c;text-align:left}
+#toyPanel #toyNote{padding:9px 0;border-bottom:1px solid #e4edef}
+#toyPanel .qLine{display:flex;align-items:center;min-height:47px;gap:4px;font-size:13px;font-weight:600;white-space:nowrap}
+#toyPanel .qLine>span{flex:0 0 27%}
+#toyPanel .qPick{display:flex;flex:1;padding:3px;border-radius:11px;gap:2px;background:#edf3f6}
+#toyPanel .qPick button{flex:1;height:30px;min-width:0;padding:0;font-size:12px;color:#476578;font-weight:500}
+#toyPanel .qPick [aria-pressed=true]{background:white;box-shadow:0 1px 4px #17405929;color:#006e61;font-weight:700}
+#toyPanel .qHelp{margin:-2px 0 5px;padding-bottom:10px;border-bottom:1px solid #ebf0f4}
+#toyPanel .toyReverse{border:0;margin-bottom:4px}
+#qualityDevice{margin:10px 0 14px;padding:10px 12px;background:#f1f6f7;border-radius:10px}
+#qualityDevice button{display:block;color:#007966;font-weight:600;font-size:13px;margin-top:5px;min-height:32px}
+#qualityStatus{display:flex;align-items:center;flex:none;justify-content:space-between;gap:3px;padding:0 15px;height:36px;font-size:11.5px;font-weight:500;color:#58717f;background:#f5f9fa;border-top:1px solid #e3ecee;font-variant-numeric:tabular-nums}
+#qualitySave{color:#0d7463}
+#qualityMore{color:#006b62;font-size:12px;font-weight:600;align-self:stretch;padding:0 3px}
+#qualitySave:before{content:'';display:inline-block;background:#16a485;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:2px}
+#toyPanel.qShort .toyTitle{padding-top:0}
+#toyPanel.qShort #qualityTabs button{height:31px}
+#toyPanel.qShort #qualityStatus{height:27px}
+#toyPanel.qShort .qLine{min-height:42px}
+#toyPanel.qShort #toyLevels{margin-top:7px}
+#toyPanel.qShort #toyNote{padding:5px 0}
+#toyPanel.qShort .qualityScroll{scrollbar-width:auto}
+#toyPanel.qShort .qualityScroll::-webkit-scrollbar{width:4px}
+#toyPanel.qShort .qualityScroll::-webkit-scrollbar-thumb{background:#b0c5cf;border-radius:4px}
+#toyPanel.qSlim .qualityScroll{padding:0 10px}
+#toyPanel.qSlim .qLine{font-size:12px}
+#toyPanel.qSlim .qPick button{font-size:11.5px}
+#toyPanel.qSlim .toyTitle{gap:6px;padding-left:10px}
+#toyPanel.qSlim #qualityStatus{padding:0 10px;font-size:11px}
+</style>
+<style>#retry3D{display:none;align-items:center;justify-content:center;gap:5px;padding:0 11px;border-radius:13px;min-height:40px;font-size:13px;font-weight:700;background:#ffd347;color:#142e3d;white-space:nowrap}
+#app.fallback #retry3D{display:flex}
+#retry3D svg{height:17px;width:17px}
+#retry3D[aria-busy=true] svg{animation:reloadScene 1s linear infinite}
+@keyframes reloadScene{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#retry3D[aria-busy=true] svg{animation:none}}
+#app.fallback #toaster{white-space:normal;pointer-events:none;max-width:calc(100% - var(--left) - var(--right) - 24px)}
+#app.fallback.brief #compass{display:none}
+#app.fallback.brief #retry3D{min-height:35px}
+#app.fallback #tools{max-height:calc(100% - var(--top) - var(--lift) - var(--edge)*2)}
+#app.fallback #tools.tightTools #zoom,#app.fallback #tools.tightTools #turn,#app.fallback #tools.tightTools #fit{display:none}
+#app.fallback #tools.smallTools #compass{display:none}
+#app.fallback #tools.smallTools .screenKey{margin-top:5px}
+#app.fallback #tools.shortTools .screenKey{position:absolute;top:0;right:106px;margin-top:0;left:auto}
+#app.fallback #tools.shortTools #retry3D{min-height:35px}
+#app.fallback #tools.shortTools{min-width:190px}
+#app.fallback #tools.shortTools .screenKey{width:72px}
+#walkHUD.routeSmall.routing #mini .miniMap{height:44px}
+#walkHUD.routeSmall.routing #mini .place{height:22px}
+#walkHUD.routeSmall.routing #mini{padding:4px}
+#walkHUD.routeSmall.routing #mapKey{top:calc(var(--t) + 108px);height:32px}
+#walkHUD.routeSmall.routing #lever{width:66px;height:66px;bottom:calc(var(--b) + 53px)}
+#walkHUD.routeSmall.routing #runKey{bottom:calc(var(--b) + 60px)}
+#walkHUD.routeSmall.routing #guide{bottom:calc(var(--b) + 124px);padding:3px 3px 5px 6px}
+#walkHUD.routeSmall #orient,#walkHUD.routeNarrow #orient{margin:0 0 1px;padding:3px 6px;min-height:32px}
+#walkHUD.routeSmall #orient small,#walkHUD.routeNarrow #orient small{font-size:11px;margin:0}
+#walkHUD.routeSmall #guideText,#walkHUD.routeNarrow #guideText{padding:2px;min-height:39px}
+#walkHUD.routeSmall #guideText small,#walkHUD.routeNarrow #guideText small{margin-top:2px;font-size:11px}
+#walkHUD.routeNarrow.routing #guide{max-width:calc(100% - var(--l) - var(--r) - 147px);bottom:calc(var(--b) + 55px);padding:3px 3px 5px;left:calc((100% + var(--left) - var(--right)) / 2 + 8px)}
+#walkHUD.routeNarrow.routing #runKey{width:45px;height:45px;bottom:calc(var(--b) + 5px)}
+#walkHUD.routeNarrow.routing #mini{width:105px}
+#walkHUD.routeNarrow.routing #mini .miniMap{height:49px}
+#walkHUD.routeNarrow.routing #lever{width:72px;height:72px}
+#walkHUD.routeNarrow.routing #guideText .dir{display:none}
+#walkHUD.routeNarrow.routing #guideText b{font-size:12px}
+#walkHUD.routeNarrow.routing #nextImage{width:36px;height:32px}
+#walkHUD.routeNarrow.routing #auto{min-width:38px;padding:0 5px;font-size:12px}
+#walkHUD.routeNarrow.routing #orient span:first-child{display:none}
+</style>
+<style>#walkHUD #clean3,#clean2{width:40px;min-width:34px;align-items:center;justify-content:center;padding:0}
+#walkHUD #clean3{margin-right:7px}
+#clean2{height:40px;margin-top:7px;border-radius:13px}
+#app .cleanKey svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+#app .cleanKey .restore,#app.clean .cleanKey .expand{display:none}
+#app.clean .cleanKey .restore{display:block}
+#app.clean #walkHUD>*:not(#mapKey),#app.clean #openMap,#app.clean #toaster,#app.clean #panel,#app.clean #legend,#app.clean #tools>*:not(#clean2),#app.clean #hint,#app.clean #scale,#app.clean #floatInfo,#app.clean #resume{visibility:hidden!important;pointer-events:none!important}
+#app.clean #walkHUD #lever{visibility:visible!important;opacity:0;pointer-events:auto!important}
+#app.clean #walkHUD #mapKey{z-index:12}
+#app.clean:not(.inside) #tools{display:flex;z-index:10}
+#app.clean #tools #clean2{position:absolute;top:0;right:0;margin:0}
+#app.brief:not(.clean) #clean2,#app.tight:not(.clean) #clean2,#app:not(.clean) #tools.tightTools #clean2{display:none}
+#walkHUD #runKey{touch-action:none;-webkit-user-select:none;user-select:none}
+#loading .bar{width:78%;height:6px;margin:18px auto 10px}
+#loading #readybar{width:0;transition:width .14s linear}
+#loading .progressSteps{display:flex;width:80%;margin:0 auto 14px;justify-content:space-between;font-size:12px;color:#5b707c}
+#loading .progressSteps span.done{font-weight:700;color:#096a5b}
+#loading #loadtext{font-size:13px;color:#28495b}
+#loading #ratio{display:inline-block;margin-left:7px;font:600 13px Arial;color:#16685e;font-variant-numeric:tabular-nums}
+#loading{background:#f4f8f8;box-shadow:0 0 0 150vmax #f4f8f8;pointer-events:none}
+#loading.ready{opacity:0;transition:opacity .14s}
+#app #panel.freeSheet{max-height:none;overflow:hidden;overflow:clip;overflow-anchor:none}
+#panel.freeSheet:after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--bottom);background:#fff;z-index:2}
+#panel.gripOnly #page,#panel.gripOnly #tabs,#panel.gripOnly #lookup{visibility:hidden}
+#panel.freeSheet #page{overflow:hidden}
+#panel.bottomSheet #grip,#panel.bottomSheet .pagehead,#panel.bottomSheet #tabs,#panel.bottomSheet #tabs button{touch-action:none;user-select:none;-webkit-user-select:none;cursor:ns-resize}
+#panel.bottomSheet #grip{height:28px;flex:0 0 28px}
+#panel.bottomSheet #grip i{width:44px;height:5px;background:#afbec6}
+#panel.bottomSheet #grip:active i{background:#377f7b}
+#panel.bottomSheet #tabs button{cursor:pointer}
+@media(max-height:390px){#loading svg{height:48px;margin-bottom:6px}#loading .bar{margin-top:10px}}
+</style>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="loading" role="status">
+ <svg viewBox="0 0 96 96" aria-hidden="true"><g transform="rotate(45 48 48)"><rect x="8" y="8" width="37" height="37" rx="10" fill="#9ecdf1"/><rect x="51" y="8" width="37" height="37" rx="10" fill="#ffb489"/><rect x="51" y="51" width="37" height="37" rx="10" fill="#8dd7c2"/><rect x="8" y="51" width="37" height="37" rx="10" fill="#ffda59"/></g><circle cx="48" cy="48" r="12" fill="#fffdf2" stroke="#233d4d" stroke-width="3"/></svg>
+ <b>四叶草3D地图</b>
+ <p>国家会展中心（上海） · CP33</p>
+ <div class="bar"><i id="readybar"></i></div>
+ <div class="progressSteps" aria-hidden="true"><span>场馆</span><span>摊位</span><span>导视</span><span>路线</span><span>入场</span></div>
+ <small id="loadtext">正在准备一层实景</small><span id="ratio">0%</span>
+ <noscript><p>开启 JavaScript 后可搜索摊位和规划路线。</p></noscript>
+</div>
+<main id="app" hidden>
+ <canvas id="scene" tabindex="0" aria-label="一层实景。拖动转头，使用摇杆或 WASD 行走"></canvas>
+ <section id="walkHUD" aria-label="场内实景">
+  <div id="walkSearch" class="glass">
+   <button class="cpmark" data-view="full" aria-label="打开全馆地图"><span class="mapMark" data-icon="map"></span><span class="wordmark">CP33</span></button>
+   <button class="lookupKey" data-view="lookup" aria-label="搜索摊号、街道、服务"><span data-icon="search"></span><span>搜摊号、摊名或街道</span></button>
+   <button id="wishKey" data-view="wishes" aria-label="打开逛展心愿单" title="逛展心愿单"><span data-icon="save"></span><b>心愿</b></button><button class="accent" data-view="plan"><span data-icon="path"></span>路线</button>
+  </div>
+  <div id="sky" class="glass">
+   <button data-act="screen" class="screenKey" hidden><span data-icon="screen"></span><b>横屏</b></button>
+   <button data-view="light" title="切换时段" aria-label="切换时段" data-icon="sun"></button>
+   <button id="toyGear" aria-label="画质与操作" title="画质与操作" aria-expanded="false" aria-controls="toyPanel">
+<svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" fill="none" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h9m6 0h3"/><circle cx="10" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></button>
+
+   <button data-view="help" title="操作和地图说明" aria-label="操作和地图说明" data-icon="info"></button>
+  </div>
+  <section id="toyPanel" class="glass" aria-label="画质与操作" hidden>
+ <div class="toyTitle">画质设置<span id="qualityBadge"></span><button id="qualityReset">恢复默认</button><button id="toyClose" aria-label="关闭设置">×</button></div>
+ <div id="qualityTabs" role="group" aria-label="设置分类"><button data-page="0" aria-pressed="true">画面细节</button><button data-page="1" aria-pressed="false">读图与视野</button><button data-page="2" aria-pressed="false">性能</button></div>
+ <div class="qualityScroll" id="qualityBody">
+  <div data-pane="0">
+   <div id="toyLevels" role="group" aria-label="一键画质"><button data-tier="0">流畅</button><button data-tier="1">标准</button><button data-tier="2">高清</button><button data-tier="3">极清</button></div>
+   <div id="toyNote"></div>
+   <div id="qualityRows0"></div>
+  </div>
+  <div data-pane="1" hidden>
+   <div id="qualityRows1"></div>
+   <button class="toyReverse" data-view="reverse" aria-pressed="false"><span data-icon="swap"></span>翻转拖动方向<i></i></button>
+  </div>
+  <div data-pane="2" hidden>
+   <div id="qualityRows2"></div>
+   <div id="qualityDevice"></div>
+  </div>
+ </div>
+ <div id="qualityStatus" aria-live="polite"><span id="qualitySize"></span><button id="qualityMore" hidden>更多 ↓</button><span id="qualitySave"></span></div>
+</section>
+
+  <button id="mini" class="glass" data-view="local" aria-label="放大当前位置地图">
+   <span class="place"><span class="dot"></span><b id="locale">8.1 馆</b><span data-icon="right"></span></span>
+   <span class="miniMap"><canvas id="inset" aria-hidden="true"></canvas><i>N</i><span class="scaleM">10 m</span><span class="miniZoom" data-icon="fit"></span></span>
+  </button>
+  <div id="viewModes" class="glass">
+   <button data-view="walk" class="active"><span data-icon="walk"></span>步行</button>
+   <button data-view="fly"><span data-icon="fly"></span>飞行</button>
+   <button data-view="orbit"><span data-icon="orbit"></span>环绕</button>
+  </div>
+  <div id="keys"></div>
+  <div id="mapKey" class="glass"><button type="button" id="clean3" class="cleanKey glass" aria-label="全屏隐藏界面" title="全屏隐藏界面" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path class="expand" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><path class="restore" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/></svg></button><button id="compassFollowWalk" data-view="compassToggle" class="glass" aria-label="罗盘跟转" title="罗盘跟转" hidden><span data-icon="compass"></span></button><button id="trackWalk" data-view="trackView" class="glass" aria-label="足迹与计步" title="足迹与计步"><span data-icon="move"></span></button><button id="selfLocWalk" data-view="selfLocate" class="glass" aria-label="定位我在哪" title="定位我在哪"><span data-icon="center"></span><b>定位</b></button><button id="openMap" data-view="full" class="glass"><span data-icon="map"></span>全馆图</button><button id="accessKey" data-act="access" aria-label="CP33 入场指引"><span>CP33</span>入场指引</button></div>
+  <div id="guide" class="glass" hidden>
+   <button id="orient" data-view="align" aria-label="对准路线" hidden><span data-icon="compass"></span><span><b id="bearing"></b><small id="reference"></small></span><em>对准</em></button>
+   <button data-view="route" id="guideText"><span class="dir" data-icon="go"></span><span><b id="guideNext"></b><small id="guideLeft"></small></span></button>
+   <button id="nextImage" data-act="seeDoor" hidden><img alt=""><span>3D</span></button>
+   <button data-view="auto"  id="auto" class="accent">跟走</button>
+   <button data-view="stop" id="closeGuide" data-icon="x" aria-label="结束导航"></button>
+   <div class="levelMeter"><i id="progress"></i></div>
+  </div>
+  <button id="nearKey" data-view="near" hidden><span data-icon="booth"></span><b></b><span data-icon="right"></span></button>
+  <div id="lever" role="group" aria-label="移动摇杆"><div id="knob"></div></div>
+  <div id="liftKeys"><button data-hold="e" aria-label="上升" data-icon="up"></button><button data-hold="q" aria-label="下降" data-icon="down"></button></div>
+  <button id="runKey" data-view="rush" aria-label="加速开关" data-icon="sprint"></button>
+ </section>
+
+ <div id="stage" aria-label="展馆地图，拖动平移，双指缩放或旋转">
+  <canvas id="overlay" tabindex="0" aria-label="八馆场地图，方向键平移，按加减号缩放"></canvas>
+ </div>
+ <section id="panel" class="card" aria-label="逛展导航">
+  <button id="grip" data-act="grip" aria-label="展开或收拢面板"><i></i></button>
+  <header id="mast">
+   <button data-act="home" class="brand" aria-label="回到全馆地图">
+    <svg class="logo" viewBox="0 0 52 52" aria-hidden="true" fill="none" stroke="#192f40" stroke-width="2.55" stroke-linejoin="round">
+     <path d="M4 17 18 12 34 18 48 13 48 43 34 48 18 42 4 47Z" fill="#ffcf39"/>
+     <path d="M18 12V42L34 48V18Z" fill="#ffeb94"/><path d="M10 36 14 31 23 35 34 33 42 27" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="2.2 4"/>
+     <path d="M27 2C20 2 15 7 15 14C15 21 27 31 27 31S39 21 39 14C39 7 34 2 27 2Z" fill="#fff"/>
+     <circle fill="#ff7647" cx="27" cy="14" r="4.7"/>
+    </svg>
+    <span class="brandtext"><span class="wordmark">CP33</span><span class="edition">3D 地图</span>
+    <span class="venue">国家会展中心（上海）<i></i>12.26 – 27</span></span>
+   </button>
+   <button data-act="info" class="quiet" title="地图说明" aria-label="地图说明" data-icon="info"></button>
+  </header>
+  <div id="lookup">
+   <div class="searchbox">
+    <button class="quiet" id="searchLead" aria-label="搜索" data-icon="search" data-act="search"></button>
+    <input type="search" id="search" placeholder="搜摊号、摊名、街道或心愿" maxlength="48" autocomplete="off" spellcheck="false" aria-label="搜摊号、摊名、街道或心愿或服务">
+    <button class="quiet" data-icon="x" aria-label="清空搜索" data-act="clear" id="clear" hidden></button>
+   </div>
+   <button id="plan" data-act="plan" class="accent" title="规划路线"><span data-icon="path"></span>路线</button>
+  </div>
+  <nav id="tabs" aria-label="地图分类"></nav>
+  <section id="page" aria-live="polite"></section>
+  <button id="fold" data-act="fold" aria-label="收起列表" data-icon="left"></button>
+ </section>
+ <aside id="tools" aria-label="地图操作">
+  <button type="button" id="retry3D" class="card" aria-live="polite"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.7M20 4v7h-7"/></svg><span>重载 3D</span></button>
+  <div id="modes" class="card">
+   <button data-act="3d" title="回到实景">实景</button>
+   <button data-act="2d" title="平面地图" class="on">平面</button>
+  </div>
+  <button data-act="screen" class="screenKey card" hidden><span data-icon="screen"></span><b>横屏</b></button>
+  <button type="button" id="clean2" class="cleanKey card" aria-label="全屏隐藏界面" title="全屏隐藏界面" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path class="expand" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><path class="restore" d="M4 9h5V4m11 5h-5V4M9 20v-5H4m11 5v-5h5"/></svg></button>
+  <button id="compass" class="card" data-act="north" aria-label="恢复北向" title="恢复北向">
+   <svg viewBox="0 0 54 54" fill="none" aria-hidden="true"><text x="27" y="12" text-anchor="middle" font-weight="800" font-size="10" fill="#253c4e">N</text><path d="M27 15 34 32 27 28 20 32Z" fill="#f55338"/><path d="M27 44 20 32 27 28 34 32Z" fill="#25414f"/><path d="M5 28h4m36 0h4" stroke="#a3b0b5" stroke-width="1.4"/></svg>
+  </button>
+  <div class="card stack" id="zoom">
+   <button data-act="plus" aria-label="放大" title="放大" data-icon="plus"></button>
+   <button data-act="minus" aria-label="缩小" title="缩小" data-icon="minus"></button>
+  </div>
+  <div class="card stack" id="turn">
+   <button data-act="rotate" aria-label="旋转 45 度" title="旋转 45 度" data-icon="rotate"></button>
+   <button data-act="locate" aria-label="场景内位置" title="场景内位置" data-icon="center"></button>
+  </div>
+  <button data-act="locSensor" class="card" id="compassFollowMap" aria-label="罗盘跟转" title="罗盘跟转" hidden><span data-icon="compass"></span></button>
+  <button data-act="pdrOpen" class="card" id="trackMapBtn" aria-label="足迹与计步" title="足迹与计步"><span data-icon="move"></span></button>
+  <button data-act="selfLocate" class="card" id="selfLocBtn" aria-label="定位我在哪" title="定位我在哪"><span data-icon="center"></span></button>
+  <button data-act="fit" class="card" id="fit" aria-label="回到全图" data-icon="fit" title="回到全图"></button>
+ </aside>
+ <button id="resume" data-act="3d" aria-label="返回场内实景"><span data-icon="walk"></span>回实景</button>
+ <div id="legend"><span><i></i>街道分区</span><span><i></i>企业摊</span><span><i></i>入场区</span><span><i></i>立柱</span></div>
+ <div id="scale"><b>50 m</b><i></i></div>
+ <div id="hint"></div>
+ <div id="toaster" role="status" hidden></div>
+ <button id="floatInfo" aria-label="地图说明" data-icon="info" data-act="info" hidden></button>
+ <section id="cpAccess" role="dialog" aria-modal="true" aria-label="CP33 入场指引" hidden></section><section id="photoView" role="dialog" aria-modal="true" aria-label="沿途认路图" hidden>
+ <div class="slideHead"><strong id="photoType"></strong><button data-act="hidePhoto" aria-label="关闭认路图" id="exitImage" data-icon="x"></button></div>
+ <div id="imageFrame"><img id="photoFull" alt=""><button id="prevImage" data-act="guideBefore" aria-label="上一张" data-icon="left"></button><button id="afterImage" data-act="guideAfter" aria-label="下一张" data-icon="right"></button></div>
+ <div class="slideText" aria-live="polite"><strong id="photoNote"></strong><small id="photoTip"></small></div>
+</section>
+
+<section id="exitModal" role="dialog" aria-modal="true" aria-label="出馆散场指路" hidden><div class="exitModalCard"><div class="exitModalHead"><span class="exitModalBadge">已到达馆内出口</span><button type="button" class="exitModalClose" data-act="exitClose" aria-label="关闭散场指路" data-icon="x"></button></div><h3 class="exitModalTitle"></h3><div class="exitModalMedia"><img class="exitModalImg" alt=""></div><p class="exitModalTip"></p><div class="exitModalFoot"><button type="button" class="gray" data-act="exitOpen">换个散场方向</button><button type="button" class="accent" data-act="exitClose">知道了</button></div></div></section>
+<section id="meetCardModal" role="dialog" aria-modal="true" aria-label="位置分享卡片" hidden><div class="meetCardBox"><div class="meetCardHead"><b>位置分享卡片</b><button type="button" class="exitModalClose" data-act="meetCloseCard" aria-label="关闭位置卡片" data-icon="x"></button></div><div class="meetCardImgWrap"><img class="meetCardImg" alt="CP33 位置分享卡"></div><p class="meetCardTip"></p><div class="meetCardFoot"><button type="button" class="gray" data-act="meetCloseCard">关闭</button><button type="button" class="accent" data-act="meetSaveCard" hidden>保存图片</button></div></div></section>
+</main>
+</body>
+</html>
