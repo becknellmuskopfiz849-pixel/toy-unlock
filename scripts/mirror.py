@@ -105,9 +105,16 @@ def resolve_ver(slug, toy_id):
 
 def build_one(item, stub_text):
     slug, toy_id = item["slug"], item["id"]
-    ver = resolve_ver(slug, toy_id)
-    if not ver:
+    # 直接 GET id-v1（urllib 自动跟随 302 到最新版），一次请求同时完成解析+抓取
+    st, body, hdr = http_get(f"{CDN}/toy/{slug}/{toy_id}-v1/index.html")
+    if st != 200 or not body:
         return None
+    text0 = body.decode("utf-8", "ignore")
+    # 从返回的 HTML 里抠真实版本目录（页内资源路径带版本号）
+    mver = re.search(r"/toy/" + re.escape(slug) + r"/([0-9]+-v[0-9]+)/", text0)
+    if not mver:
+        return None
+    ver = mver.group(1)
     base_url = f"{CDN}/toy/{slug}/{ver}/"
     st, body, hdr = http_get(base_url + "index.html")
     if st != 200 or not body:
@@ -117,6 +124,12 @@ def build_one(item, stub_text):
     except Exception:
         return None
     if "<html" not in html.lower():
+        return None
+
+    # 不兼容检测：ES module 页（跨域 CORS 加载会 403）或含 modes/ 子页（顶层导航会触发
+    # B站防嵌套跳转）→ 这两类保持走兼容模式（play.html iframe），不生成坏镜像
+    low = html.lower()
+    if 'type="module"' in low or "type='module'" in low or "/modes/" in low:
         return None
 
     # 去掉「不在 iframe 就跳回 bilibili.com」的脚本
