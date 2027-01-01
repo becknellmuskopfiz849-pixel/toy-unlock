@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/oldthings-2026/72138954392576-v173186/"><script>window.__TOY_META__={"toy_id":72138954392576,"author_mid":0,"room":false};window.__TOY_SLUG__="oldthings-2026";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72138954392576;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/oldthings-2026/72138954392576-v173186/index.html");}</script>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f1e4"><title>超值旧物榜 · 记下日常好物的陪伴</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="collection.css">
+<link rel="stylesheet" href="./assets/native.css"><script src="./assets/safe-area.js"></script><script defer src="./assets/toy-adapter.js"></script><script defer src="./assets/challenge.js"></script><script defer src="./assets/app.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<header><div class="wrap row">
+<button class="brand" id="home" type="button" aria-label="返回主页"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><circle cx="18" cy="18" r="17" fill="#c04a28"/><path fill="none" stroke="#fff6de" stroke-width="2.2" stroke-linecap="round" d="M8 13h15v7a7 7 0 0 1 -7 7h-1a7 7 0 0 1 -7 -7ZM23 15h2a3 3 0 0 1 0 6h-2M14 9v-2m5 2v-2"/></svg>超值旧物榜</button>
+<nav><button type="button" class="nav-btn" data-page="calculate">算一算</button><button type="button" class="nav-btn" data-page="boards">看榜单</button><button id="sound" aria-pressed="false" aria-label="升级音效"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5 -5v16l-5 -5H3Z"/><path class="on" d="M16 8q4 4 0 8m3 -11q7 7 0 14"/><path class="off" d="M16 9l6 6m0 -6 -6 6"/></svg><span>音效关</span></button></nav>
+</div></header>
+<main class="wrap" id="top">
+<div class="hero"><div><div class="eyebrow">日 常 好 物 记 录 &nbsp; / &nbsp; VOL. 01</div>
+<h1>这件旧物，<br>陪了你<span>多久</span>？</h1><p>把买它的钱摊到每一天，看看有多值。</p></div>
+<svg id="still" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 244" width="520" height="244" aria-hidden="true">
+<defs>
+ <pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(27)"><path stroke="#154540" stroke-width="1" d="M0 0V6"/></pattern>
+ <pattern id="dot" width="5" height="5" patternUnits="userSpaceOnUse"><circle fill="#fffbdb" cx="2.5" cy="2.5" r=".95"/></pattern>
+ <path id="leaf" d="M0 0Q-40 -18 -14 -61Q9 -44 0 0Z"/>
+ <path id="spark" d="M0 -14Q1 -1 10 0Q1 1 0 14Q-1 1 -10 0Q-1 -1 0 -14"/>
+</defs>
+<path fill="#eec862" d="M143 198a137 137 0 1 1 266 0Z"/><path fill="url(#dot)" d="M143 198a137 137 0 1 1 266 0Z"/>
+<ellipse cx="257" cy="213" rx="241" ry="14" fill="#153f3c" opacity=".16"/>
+<g fill="#337566"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#leaf" transform="translate(400 143) rotate(31) scale(1.45)"/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#leaf" transform="translate(412 154) rotate(60) scale(1.42)"/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#leaf" transform="translate(396 165) rotate(85) scale(1.5)"/></g>
+<g fill="#cb4c29"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#spark" x="33" y="69"/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#spark" x="351" y="32"/><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#spark" x="486" y="117"/></g>
+<g stroke="#163f3f" stroke-width="3.1" stroke-linejoin="round" stroke-linecap="round">
+<path d="M44 206q1 -12 19 -14l44 -4 9 -58h22l10 58 40 5q15 3 15 13v5H44Z" fill="#418777"/><path d="M51 201h137m-101 -8 9 7m4 -8 10 8m4 -9 9 8" fill="none"/>
+<g transform="translate(135 96) rotate(-10)">
+<circle cx="13" cy="2" r="83" fill="#27685e"/><circle r="83" fill="#9ab8a2"/><circle r="77" fill="#ffefd3"/>
+<g class="blades"><path transform="rotate(0)" d="M0 0Q-38 -19 -29 -50C-19 -82 55 -60 55 -26Q52 -12 24 -12Z" fill="#367868"/><path transform="rotate(120)" d="M0 0Q-38 -19 -29 -50C-19 -82 55 -60 55 -26Q52 -12 24 -12Z" fill="#367868"/><path transform="rotate(240)" d="M0 0Q-38 -19 -29 -50C-19 -82 55 -60 55 -26Q52 -12 24 -12Z" fill="#367868"/></g>
+<g fill="none" stroke-width="1.5"><path transform="rotate(0)" d="M0 0L0 -78"/><path transform="rotate(12.857142857142858)" d="M0 0L0 -78"/><path transform="rotate(25.714285714285715)" d="M0 0L0 -78"/><path transform="rotate(38.57142857142857)" d="M0 0L0 -78"/><path transform="rotate(51.42857142857143)" d="M0 0L0 -78"/><path transform="rotate(64.28571428571429)" d="M0 0L0 -78"/><path transform="rotate(77.14285714285714)" d="M0 0L0 -78"/><path transform="rotate(90)" d="M0 0L0 -78"/><path transform="rotate(102.85714285714286)" d="M0 0L0 -78"/><path transform="rotate(115.71428571428571)" d="M0 0L0 -78"/><path transform="rotate(128.57142857142858)" d="M0 0L0 -78"/><path transform="rotate(141.42857142857142)" d="M0 0L0 -78"/><path transform="rotate(154.28571428571428)" d="M0 0L0 -78"/><path transform="rotate(167.14285714285714)" d="M0 0L0 -78"/><path transform="rotate(180)" d="M0 0L0 -78"/><path transform="rotate(192.85714285714286)" d="M0 0L0 -78"/><path transform="rotate(205.71428571428572)" d="M0 0L0 -78"/><path transform="rotate(218.57142857142858)" d="M0 0L0 -78"/><path transform="rotate(231.42857142857142)" d="M0 0L0 -78"/><path transform="rotate(244.28571428571428)" d="M0 0L0 -78"/><path transform="rotate(257.14285714285717)" d="M0 0L0 -78"/><path transform="rotate(270)" d="M0 0L0 -78"/><path transform="rotate(282.85714285714283)" d="M0 0L0 -78"/><path transform="rotate(295.7142857142857)" d="M0 0L0 -78"/><path transform="rotate(308.57142857142856)" d="M0 0L0 -78"/><path transform="rotate(321.42857142857144)" d="M0 0L0 -78"/><path transform="rotate(334.2857142857143)" d="M0 0L0 -78"/><path transform="rotate(347.14285714285717)" d="M0 0L0 -78"/><circle r="60"/><circle r="38"/></g>
+<circle r="19" fill="#edc167"/><circle r="12" fill="#d8592f"/><path d="M-5 1l4 4 8 -10" fill="none" stroke="#fff1d6"/></g>
+<g transform="translate(301 165) rotate(-3)"><path d="M0 10h170q-7 15 0 31H0Z" fill="#fff3d8"/><path d="M11 10h159M12 41h158" stroke="#163f3f" stroke-width="6"/><path d="M0 9h72v33H0Z" fill="#43746c"/><path stroke-width="1" d="M77 20h82m-70 12h66"/><path fill="#d75630" d="M120 30h22v25l-11 -7 -11 7Z"/></g>
+<path fill="#f8e4b6" d="M275 136h154q-5 17 0 32H275Z"/><path stroke="#b74723" stroke-width="6" d="M276 136h155M276 169h155"/><path stroke-width="1" d="M329 145h90m-72 10h69"/>
+<g transform="translate(337 91) rotate(9)"><path fill="#174441" d="M-32 31l-5 15h7l9 -11m43 0 7 11h7l-5 -18M-4 -48h8v-11h-8Z"/>
+<path fill="#e86437" d="M-51 -29q-5 -30 36 -24Z M18 -54q33 -7 34 27Z"/><circle r="48" fill="#df572c"/><circle r="40" fill="#ffefd1"/>
+<path transform="rotate(0)" d="M0 -35v6"/><path transform="rotate(30)" d="M0 -35v3"/><path transform="rotate(60)" d="M0 -35v3"/><path transform="rotate(90)" d="M0 -35v6"/><path transform="rotate(120)" d="M0 -35v3"/><path transform="rotate(150)" d="M0 -35v3"/><path transform="rotate(180)" d="M0 -35v6"/><path transform="rotate(210)" d="M0 -35v3"/><path transform="rotate(240)" d="M0 -35v3"/><path transform="rotate(270)" d="M0 -35v6"/><path transform="rotate(300)" d="M0 -35v3"/><path transform="rotate(330)" d="M0 -35v3"/>
+<path d="M-16 -11L0 0l15 -22" fill="none" stroke-width="4"/><path class="seconds" d="M0 0v25" stroke="#d4502a" stroke-width="2"/><circle r="4" fill="#133f38"/></g>
+<g transform="translate(165 125)"><path d="M112 22C180 -9 172 74 113 70" stroke-width="17" fill="none"/><path d="M112 22C180 -9 172 74 113 70" stroke="#f5e9cb" stroke-width="10" fill="none"/>
+<path d="M0 0h123l-6 82q-1 15 -56 15T6 82Z" fill="#fffae5"/><path fill="url(#hatch)" opacity=".65" stroke="none" d="M95 3h26l-6 78q-1 14 -51 14l26 -7Z"/>
+<ellipse rx="62" ry="10" cx="61" fill="#c9d9bc" stroke-width="6"/>
+<circle cx="61" cy="45" r="18" fill="#df542a" stroke="none"/><path d="M20 65l20 -21 18 15 15 -9 27 16q-34 14 -80 -1" fill="#236256" stroke="none"/><path d="M21 72q36 11 75 1" fill="none" stroke-width="1.8"/>
+<path class="steam" d="M45 -19q-10 -11 0 -23t0 -25m20 46q-8 -10 1 -20t2 -17" stroke="#fff7df" fill="none" stroke-width="5"/></g>
+</g></svg></div>
+<div class="layout">
+<section id="calc" class="panel">
+<form id="form" novalidate>
+<div class="heading row"><h2><i>01</i> 记一件旧物</h2><button type="button" class="link" id="example">试填一个例子 ↗</button></div>
+<div id="demo" class="note" hidden>演示输入 · 可以查看收藏证书，不会进入榜单。<button type="button" class="link" id="clear">清空重填</button></div>
+<div class="pair"><label>物品类别<select id="category" required><option value="">选择类别</option></select></label><label>物品名称<select id="item" required></select></label></div>
+<div class="compact-feedback"><small>找不到物品？选「其他」继续；请到本 Toy 下方或对应 B站视频评论区反馈。</small></div>
+<div id="date0"><div class="row"><b>购入或启用时间</b><small>只记得年份也可以</small></div><div class="dates"><select id="d00" aria-label="启用年"><option value="">选择年份</option></select><select id="d01" aria-label="启用月"><option value="">月份</option></select><select id="d02" aria-label="启用日"><option value="">日期</option></select></div></div>
+<label>实付价 <small id="priceStatus">可留空</small><span class="unit"><input id="price" type="number" inputmode="decimal" placeholder="忘了可留空" min="0.01" max="1000000" step="0.01"><span>元</span></span></label>
+<details id="moreOptions" class="optional-fields"><summary><span>更多选填项</span><small id="moreSummary">赠品、退役、复购</small></summary>
+<div class="optional-body">
+<div class="row"><b>使用状态</b><div class="toggle"><button type="button" aria-pressed="true" id="active">还在用</button><button type="button" aria-pressed="false" id="retired">已退役</button></div></div>
+<div id="date1" hidden><div class="row"><b>退役日期</b><small></small></div><div class="dates"><select id="d10" aria-label="退役年"><option value="">选择年份</option></select><select id="d11" aria-label="退役月"><option value="">月份</option></select><select id="d12" aria-label="退役日"><option value="">日期</option></select></div></div>
+<label class="check"><input type="checkbox" id="gift">这是赠品（不计日均）</label>
+<label>复购次数 <small>选填</small><span class="unit"><input id="repeat" type="number" inputmode="numeric" min="0" max="10000" step="1" placeholder="不含首次"><span>次</span></span></label>
+<small>同一单买多件只算一次</small>
+</div></details>
+<p role="alert" id="error"></p>
+<button class="primary" id="go">算一算 <span>→</span></button>
+<small class="center">仅本页计算 · 默认还在用 · 投稿由你决定</small><small class="center" id="asOfNote" aria-live="polite"></small>
+</form>
+<div id="result" hidden tabindex="-1">
+<div class="row toolbar"><button class="link" id="edit">← 修改</button><h2>旧物收藏证书</h2><button id="replay" class="link" hidden>↻ 重播</button><button id="skip" class="link" type="button">跳过 ›</button></div>
+<div id="ticket">
+ <div class="row tag"><span id="era"></span><span id="rStatus"></span></div>
+ <div class="row nameplate"><img id="objectIllustration" hidden alt=""><div class="object-name"><h3 id="rName"></h3><div id="timeline"></div></div><button id="seal" title="查看收藏等级规则" aria-label="查看收藏等级规则"><strong id="numeral"></strong><span id="grade"></span></button></div>
+ <div id="dateRail"><span id="firstDate"></span><b id="rollingDate" aria-hidden="true"></b><span id="lastDate"></span></div>
+ <div class="stats"><div><span id="prefix"></span><strong id="days"></strong><small> 天</small></div><div><span id="dailyLabel"></span><strong id="cost"></strong></div></div>
+ <div class="trace"><canvas id="curve" width="960" height="322" aria-hidden="true"></canvas><div class="scaleNotes"><span id="scaleNote"></span><span id="traceNote"></span></div></div>
+ <div class="row detail"><b id="detail"></b><span id="reward"></span></div>
+ <div id="burst" aria-hidden="true"></div>
+</div>
+<div id="summary" class="sr" aria-live="polite"></div>
+<aside id="journal">
+ <div class="row"><h3><strong id="memoryYear"></strong> 那一年</h3></div>
+ <p id="memory"></p><div class="row phrase"><p id="quote"></p><button class="link" id="reroll">换一句</button></div>
+ <div id="future"></div>
+</aside>
+<div id="actions">
+ <button class="primary" id="save" type="button">↓ 查看收藏证书图片</button>
+ <div class="pair"><button class="outline" id="participate" type="button">自愿参加 B站榜</button><button class="outline" id="private">仅自己看</button></div>
+ <section class="submit-panel" id="submit-panel" hidden><h3>自愿参与</h3><p>这是 B站账号个人最好成绩榜，与独立网页审核榜不互通。首次投稿时平台可能提示用户数据授权；拒绝授权仍可继续本地使用。榜位只保留个人最高分，填错/退役不会自动降分。本版本不提供自助撤榜入口。</p><label class="field"><span>选择一个符合条件的榜</span><select id="submit-metric"></select></label><div id="submit-preview"></div><label class="consent"><input id="consent" type="checkbox"><span>我同意向 B站挑战榜提交所展示的结构化自报数据，并知悉这是个人最佳、非商品验真。</span></label><p>仅按预设品类/物品 ID、相应指标与必要数值提交，不收集自由文字、昵称或购买日期。榜上可能由平台处理账号信息，本页面不展示昵称/头像。</p><div class="actions"><button id="cancel-submit" type="button" class="secondary">取消</button><button id="confirm-submit" type="button" class="primary">确认提交所选榜</button></div><button id="recheck-submit" class="secondary full" type="button">重新检查投稿条件</button><p id="submit-status" role="status"></p></section><small class="center" id="state" role="status"></small>
+ <button class="link" id="again">＋ 再记一件</button>
+</div>
+</div>
+</section>
+<section class="panel" id="boards">
+<div class="heading row"><h2><i>02</i> 旧物榜单</h2><button class="link" id="rules" type="button">榜单规则 ↗</button></div>
+<aside class="feedback-note feedback-board" aria-label="意见建议"><div><b>找不到物品？ / 意见建议</b><small>欢迎到本 Toy 下方或对应B站视频评论区提出真实建议；请勿留下联系方式。</small></div></aside>
+<div class="tabs"><button class="board-btn active" aria-pressed="true" data-metric="service">最长在役</button><button class="board-btn" aria-pressed="false" data-metric="daily">日均最低</button><button class="board-btn" aria-pressed="false" data-metric="repurchase">复购最多</button></div>
+<div class="row meta"><div><b id="board-name">最长服役</b><small id="board-description" class="native-description"></small></div><small>前 10 名</small></div>
+<p class="rank-best-note">每个 B站账号在每个榜只保留本人最佳成绩，并非完整物品清单。公开预设物品和分数，不展示昵称头像。</p>
+<button id="read-board" class="outline" type="button">刷新 B站榜单</button><div id="list"><div id="board-status" aria-live="polite"></div></div>
+<div class="my-rank-panel"><button id="read-my-rank" type="button" class="outline">查看我的排名</button><p id="my-rank-status" role="status" aria-live="polite">点击后读取你的 B站名次，不会投稿。</p></div>
+<div id="personal" class="personal" hidden><b id="personal-result"></b><small>本地试算，不是正式榜记录。</small></div>
+<small class="caption">统计日 2026.12.31 · B站账号个人最佳 · 用户自报未验真。与独立网页榜不互通。</small>
+</section>
+</div>
+<details class="archive"><summary>每周精选与历史榜单</summary>
+<p><b>每周精选</b>　首期结束后，编辑会从真实投稿中挑选旧物，单独分享选择理由。欢迎在本 Toy 或对应视频的评论区讲它的故事。</p>
+<p><b>历史榜单</b>　尚无已归档期次。榜单按数据排序，编辑精选不影响名次。</p>
+</details></main>
+<footer class="wrap row"><span>超值旧物榜 · 日常好物记录</span><span>B站独立挑战榜</span></footer>
+<dialog id="dialog" aria-labelledby="title"><div class="heading row"><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></div><div id="content"></div></dialog>
+</body></html>
