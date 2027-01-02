@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-hub-episode="garage" data-hub-runtime="ts" data-hub-protocol="nightshift-hub-v1">
+<head><base href="https://www.bilibilitoy.com/toy/nightshift-garage/72421591761920-v180606/"><script>window.__TOY_META__={"toy_id":72421591761920,"author_mid":0,"room":false};window.__TOY_SLUG__="nightshift-garage";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72421591761920;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/nightshift-garage/72421591761920-v180606/index.html");}</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>深夜值班·地下车库</title>
+  <link rel="icon" href="./assets/garage-console-bg.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+  <div class="console-root">
+    <!-- Eagerly preloaded realistic CCTV & micro-horror raster assets -->
+    <div class="scene-preload-bank" aria-hidden="true">
+      <img id="asset-pano-cam1" src="./assets/scenes/pano-cam1.webp" alt="">
+      <img id="asset-cam1-hands" src="./assets/scenes/cam1-hands.webp" alt="">
+      <img id="asset-pano-cam2" src="./assets/scenes/pano-cam2.webp" alt="">
+      <img id="asset-cam2-shadow" src="./assets/scenes/cam2-shadow.webp" alt="">
+      <img id="asset-cam2-wave" src="./assets/scenes/cam2-wave.webp" alt="">
+      <img id="asset-pano-cam3" src="./assets/scenes/pano-cam3.webp" alt="">
+      <img id="asset-cam3-shadow" src="./assets/scenes/cam3-shadow.webp" alt="">
+      <img id="asset-cam3-gaopeng" src="./assets/scenes/cam3-gaopeng.webp" alt="">
+      <img id="asset-cam3-chenmo" src="./assets/scenes/cam3-chenmo.webp" alt="">
+      <img id="asset-pano-cam4" src="./assets/scenes/pano-cam4.webp" alt="">
+      <img id="asset-cam4-puddle" src="./assets/scenes/cam4-puddle.webp" alt="">
+      <img id="asset-cam4-mimic" src="./assets/scenes/cam4-mimic.webp" alt="">
+      <img id="asset-scare-stare-photophilic" src="./assets/scenes/scare-stare-photophilic.webp" alt="">
+      <img id="asset-scare-stare-mimic" src="./assets/scenes/scare-stare-mimic.webp" alt="">
+      <img id="asset-scare-depth3-underdome" src="./assets/scenes/scare-depth3-underdome.webp" alt="">
+      <img id="asset-scare-window-photophilic" src="./assets/scenes/scare-window-photophilic.webp" alt="">
+      <img id="asset-scare-window-mimic" src="./assets/scenes/scare-window-mimic.webp" alt="">
+      <img id="asset-scare-window-car" src="./assets/scenes/scare-window-car.webp" alt="">
+      <img id="asset-console-plate" src="./assets/ui/console-plate.webp" alt="">
+    </div>
+
+    <main id="stage-shell" class="stage-shell">
+      <header class="console-topbar">
+        <div class="topbar-left">
+          <span id="night-badge" class="night-badge">第一夜</span>
+          <span id="clock-text" class="clock-led">凌晨 00:00</span>
+        </div>
+        <nav id="night-jump-bar" class="night-jump-bar" aria-label="选夜入口">
+          <button type="button" class="jump-btn is-current" data-jump-night="1" data-action="night:1">一</button>
+          <button type="button" class="jump-btn" data-jump-night="2" data-action="night:2">二</button>
+          <button type="button" class="jump-btn" data-jump-night="3" data-action="night:3">三</button>
+          <button type="button" class="jump-btn" data-jump-night="4" data-action="night:4">四</button>
+          <button type="button" class="jump-btn" data-jump-night="5" data-action="night:5">五</button>
+        </nav>
+      </header>
+      <div id="jump-lock-banner" class="jump-lock-banner" hidden></div>
+
+      <section id="shift-section" class="shift-section">
+        <div id="monitor-frame" class="monitor-frame">
+          <div id="opening-sticky" class="border-sticky">主电又跳了，电瓶只够落五次卷帘门。</div>
+          <div class="viewport-ratio-box">
+            <img id="scene-bg" class="scene-bg" src="./assets/garage-console-bg.svg" alt="地下车库监控画面">
+            <canvas id="cctv-canvas" class="cctv-canvas" width="800" height="600" aria-label="左右拖动转动球机视角"></canvas>
+            <button id="btn-pan-left" type="button" class="pan-edge-btn pan-edge-left" data-action="pan:left" aria-label="球机左转">◀</button>
+            <button id="btn-pan-right" type="button" class="pan-edge-btn pan-edge-right" data-action="pan:right" aria-label="球机右转">▶</button>
+            <button id="btn-pan-center" type="button" class="pan-center-btn" data-action="pan:center" aria-label="球机视角回中" hidden>回中</button>
+            <button id="spatial-radar-dock" type="button" class="spatial-radar-dock" data-action="radar:toggle" aria-label="展开车库平面图">
+              <canvas id="spatial-radar-canvas" class="spatial-radar-canvas" width="236" height="168" aria-hidden="true"></canvas>
+            </button>
+            <div id="spatial-radar-expanded" class="spatial-radar-expanded" role="dialog" aria-label="地下一层车库平面图" hidden>
+              <canvas id="spatial-radar-big-canvas" class="spatial-radar-big-canvas" width="480" height="320"></canvas>
+              <button id="radar-close-btn" type="button" class="radar-close-btn" data-action="radar:close" aria-label="收起平面图">收起</button>
+              <div class="radar-node-row" role="group" aria-label="平面图切屏节点">
+                <button type="button" class="radar-node-btn is-active" data-action="cam:1" aria-pressed="true">1号·坡道入口</button>
+                <button type="button" class="radar-node-btn" data-action="cam:2" aria-pressed="false">2号·拐角车位</button>
+                <button type="button" class="radar-node-btn" data-action="cam:3" aria-pressed="false">3号·电梯主道</button>
+                <button type="button" class="radar-node-btn" data-action="cam:4" aria-pressed="false">4号·岗亭走廊</button>
+              </div>
+            </div>
+            <div id="beam-flash-overlay" class="beam-flash-overlay"></div>
+          </div>
+          <div id="status-banner" class="status-banner">四道卷帘门还没落 · 留意画面异动和桌角交接便签</div>
+        </div>
+
+        <div class="hardware-deck">
+          <div class="bezel-strip">
+            <div class="cam-row" role="group" aria-label="四路监控切换">
+              <button id="cam-btn-1" type="button" class="cam-btn is-active" data-action="cam:1" aria-pressed="true">
+                <canvas id="cam-thumb-1" class="cam-thumb-canvas" width="160" height="108" aria-hidden="true"></canvas>
+                <span id="cam-dot-1" class="cam-alert-dot" aria-hidden="true"></span>
+                <span class="cam-thumb-meta">
+                  <span id="cam-led-1" class="ir-led"></span>
+                  <span class="cam-lbl">1号·坡道入口</span>
+                </span>
+              </button>
+              <button id="cam-btn-2" type="button" class="cam-btn" data-action="cam:2" aria-pressed="false">
+                <canvas id="cam-thumb-2" class="cam-thumb-canvas" width="160" height="108" aria-hidden="true"></canvas>
+                <span id="cam-dot-2" class="cam-alert-dot" aria-hidden="true"></span>
+                <span class="cam-thumb-meta">
+                  <span id="cam-led-2" class="ir-led"></span>
+                  <span class="cam-lbl">2号·拐角车位</span>
+                </span>
+              </button>
+              <button id="cam-btn-3" type="button" class="cam-btn" data-action="cam:3" aria-pressed="false">
+                <canvas id="cam-thumb-3" class="cam-thumb-canvas" width="160" height="108" aria-hidden="true"></canvas>
+                <span id="cam-dot-3" class="cam-alert-dot" aria-hidden="true"></span>
+                <span class="cam-thumb-meta">
+                  <span id="cam-led-3" class="ir-led"></span>
+                  <span class="cam-lbl">3号·电梯主道</span>
+                </span>
+              </button>
+              <button id="cam-btn-4" type="button" class="cam-btn" data-action="cam:4" aria-pressed="false">
+                <canvas id="cam-thumb-4" class="cam-thumb-canvas" width="160" height="108" aria-hidden="true"></canvas>
+                <span id="cam-dot-4" class="cam-alert-dot" aria-hidden="true"></span>
+                <span class="cam-thumb-meta">
+                  <span id="cam-led-4" class="ir-led"></span>
+                  <span class="cam-lbl">4号·岗亭走廊</span>
+                </span>
+              </button>
+            </div>
+            <div class="aux-keys">
+              <button id="btn-zoom" type="button" class="bezel-hw-btn hw-zoom-btn" data-action="zoom:toggle">
+                <img class="hw-icon hw-icon-sm" src="./assets/ui/icon-zoom.png" alt="">
+                <span id="btn-zoom-lbl" class="bezel-hw-lbl">放大细看</span>
+              </button>
+              <button id="btn-note" type="button" class="bezel-hw-btn hw-note-tab" data-action="note:toggle">
+                <img class="hw-icon hw-icon-sm" src="./assets/ui/icon-note.png" alt="">
+                <span class="bezel-hw-lbl">交接便签</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="intercom-strip">
+            <span id="intercom-speaker" class="intercom-speaker">值班记录 凌晨 00:00</span>
+            <p id="intercom-text" class="intercom-text">主电跳闸，四路监控转入备用电源，桌角有今晚交接便签。</p>
+          </div>
+
+          <div class="meter-strip">
+            <div class="battery-gauge" aria-label="卷帘门应急电瓶表">
+              <div class="nixie-window">
+                <span id="bat-readout" class="bat-readout">电瓶 5/5</span>
+                <div class="bat-leds">
+                  <span id="bat-seg-1" class="bat-seg seg-lit"></span>
+                  <span id="bat-seg-2" class="bat-seg seg-lit"></span>
+                  <span id="bat-seg-3" class="bat-seg seg-lit"></span>
+                  <span id="bat-seg-4" class="bat-seg seg-lit"></span>
+                  <span id="bat-seg-5" class="bat-seg seg-lit"></span>
+                </div>
+              </div>
+            </div>
+            <div class="meter-right">
+              <span id="hw-fault-sticker" class="hw-fault-sticker">备用线路正常</span>
+              <button id="btn-shake" type="button" class="util-btn" data-action="shake:toggle">震屏开</button>
+              <button id="btnAudio" type="button" class="util-btn" data-action="audio:toggle">声音开</button>
+            </div>
+          </div>
+
+          <section class="control-group deck-row-decoy" aria-label="探照灯与走廊电铃">
+            <div class="sub-row">
+              <button id="btn-light" type="button" class="rig-btn rig-light" data-action="light:fire">
+                <img class="hw-icon hw-icon-md" src="./assets/ui/icon-spotlight.png" alt="">
+                <span class="rig-copy">
+                  <span id="btn-light-title" class="rig-title">探照灯</span>
+                  <span id="btn-light-sub" class="rig-sub">⚡️0 · 冷却 5.5秒</span>
+                </span>
+              </button>
+              <button id="btn-pa-bell" type="button" class="rig-btn rig-pa" data-action="pa:fire">
+                <img class="hw-icon hw-icon-md" src="./assets/ui/icon-pa-bell.png" alt="">
+                <span class="rig-copy">
+                  <span id="btn-pa-title" class="rig-title">走廊电铃</span>
+                  <span id="btn-pa-sub" class="rig-sub">⚡️0 · 冷却 5.5秒</span>
+                </span>
+              </button>
+            </div>
+          </section>
+
+          <section class="control-group deck-row-seal" aria-label="落卷帘门与消防警铃">
+            <div class="seal-row">
+              <button id="btn-shutter" type="button" class="rig-btn rig-shutter" data-action="shutter:slam">
+                <img class="hw-icon hw-icon-lg" src="./assets/ui/icon-shutter.png" alt="">
+                <span class="rig-copy">
+                  <span id="btn-shutter-title" class="rig-title">落卷帘门</span>
+                  <span id="btn-shutter-sub" class="rig-sub">⚡️1 · 冷却 3秒</span>
+                </span>
+              </button>
+              <button id="btn-alarm" type="button" class="rig-btn rig-alarm" data-action="alarm:pull">
+                <img class="hw-icon hw-icon-md" src="./assets/ui/icon-alarm.png" alt="">
+                <span class="rig-copy">
+                  <span id="btn-alarm-title" class="rig-title">消防警铃</span>
+                  <span id="btn-alarm-sub" class="rig-sub">⚡️0 · 限1次（直接撤离）</span>
+                </span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section id="repair-section" class="repair-section" hidden>
+        <div class="repair-board">
+          <div class="repair-header-block">
+            <span class="repair-kicker">天亮整备 · 下一晚设备取舍</span>
+            <h2 id="repair-header" class="repair-title">备用电源不够，只能保两样正常：</h2>
+            <p id="repair-subtitle" class="repair-subtitle">没选的那样会在下一晚受限。</p>
+          </div>
+          <div id="repair-cards" class="repair-cards"></div>
+          <p id="repair-status" class="repair-status"></p>
+          <button id="repair-confirm-btn" type="button" class="rig-btn rig-confirm" data-action="repair:confirm">确认方案，开始第二夜</button>
+        </div>
+      </section>
+
+      <section id="ending-section" class="ending-section" hidden>
+        <div class="ending-panel">
+          <div class="ending-meta">
+            <span id="ending-badge" class="ending-badge">值班记录</span>
+            <span id="ending-number" class="ending-number">结案 01/11</span>
+          </div>
+          <div class="stamp-box">
+            <span id="ending-stamp" class="ending-stamp">【守夜接班派】</span>
+            <p id="ending-sub" class="ending-sub"></p>
+          </div>
+          <div id="ending-cg-box" class="ending-cg-box" hidden>
+            <div class="ending-cg-frame">
+              <div id="ending-cg-mount" class="ending-cg-mount"></div>
+              <div id="ending-cg-fx" class="ending-cg-fx" aria-hidden="true"></div>
+              <span id="ending-cg-achievement" class="ending-cg-achievement"></span>
+            </div>
+            <div class="ending-cg-actions">
+              <button id="ending-cg-fullscreen-btn" type="button" class="ending-cg-tool-btn" data-action="cg:fullscreen">全屏看画</button>
+              <button id="ending-cg-replay-btn" type="button" class="ending-cg-tool-btn" data-action="ending:replay-voice" hidden>重听语音</button>
+            </div>
+          </div>
+          <h2 id="ending-title" class="ending-title"></h2>
+          <div id="ending-lines" class="ending-lines"></div>
+          <p id="ending-hook" class="ending-hook"></p>
+          <div id="ending-metrics" class="ending-metrics"></div>
+          <p id="card-notice" class="card-notice"></p>
+          <div class="ending-actions">
+            <div class="ending-primary-row">
+              <button id="ending-retry-btn" type="button" class="rig-btn rig-confirm ending-action-btn" data-action="game:retry-night">重试第二夜</button>
+              <button id="ending-repick-btn" type="button" class="rig-btn rig-light ending-action-btn" data-action="game:repick-repair" hidden>换套设备重试本夜</button>
+            </div>
+            <div class="ending-secondary-row">
+              <button id="export-card-btn" type="button" class="rig-btn rig-light ending-action-btn" data-action="card:export">生成无剧透工牌</button>
+              <button id="ending-restart-btn" type="button" class="rig-btn rig-muted-reset ending-action-btn" data-action="game:restart">从第一夜重新开始</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="note-modal" class="note-modal" role="dialog" aria-modal="true" aria-label="上一班交接便签与物证夹" hidden>
+      <div class="note-paper">
+        <img class="note-paper-img" src="./assets/ui/note-paper-bg.webp" alt="">
+        <div class="note-ink-scratches" aria-hidden="true"></div>
+        <div class="note-content">
+          <h2 id="note-header" class="note-header">上一班交接便签 · 第一夜</h2>
+          <ol id="note-rules-list" class="note-rules-list"></ol>
+          <div id="note-register-box" class="note-register-box">
+            <span class="register-kicker">今晚值班与车辆登记</span>
+            <p id="note-vehicle-reg" class="note-reg-line"></p>
+            <p id="note-duty-reg" class="note-reg-line"></p>
+          </div>
+          <div class="evidence-section">
+            <span class="evidence-kicker">已捡到的线索与对讲记录</span>
+            <div id="evidence-list" class="evidence-list"></div>
+          </div>
+        </div>
+        <button id="note-close-btn" type="button" class="note-corner-close" data-action="note:close" aria-label="收起便签回监控">收起便签</button>
+      </div>
+    </div>
+
+    <div id="share-modal" class="share-modal" role="dialog" aria-modal="true" aria-label="无剧透值班工牌预览" hidden>
+      <div class="share-modal-inner">
+        <canvas id="share-card-canvas" class="share-card-canvas" width="750" height="1000"></canvas>
+        <p id="share-modal-tip" class="share-modal-tip">长按保存或截屏分享（无剧透）</p>
+        <p id="share-modal-notice" class="share-modal-notice"></p>
+        <div class="share-modal-actions">
+          <button id="share-download-btn" type="button" class="rig-btn rig-light" data-action="card:download">下载卡片</button>
+          <button id="share-comment-btn" type="button" class="rig-btn rig-observe" data-action="card:comment" hidden>带图发到评论区</button>
+          <button id="share-close-btn" type="button" class="rig-btn rig-observe" data-action="card:close">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="cg-fullscreen-modal" class="cg-fullscreen-modal" role="dialog" aria-modal="true" aria-label="结局全屏画作预览" hidden>
+      <div class="cg-fullscreen-inner">
+        <div id="cg-fullscreen-mount" class="cg-fullscreen-mount"></div>
+        <p id="cg-fullscreen-caption" class="cg-fullscreen-caption"></p>
+        <button id="cg-fullscreen-close-btn" type="button" class="rig-btn rig-observe cg-close-btn" data-action="cg:close">关闭</button>
+      </div>
+    </div>
+
+    <!-- Stage 3 full-screen first-person cracked security booth glass jumpscare overlay -->
+    <div id="jumpscare-overlay" class="jumpscare-overlay" aria-hidden="true" hidden>
+      <div id="jumpscare-stage" class="jumpscare-stage">
+        <canvas id="jumpscare-canvas" class="jumpscare-canvas" width="900" height="675"></canvas>
+      </div>
+    </div>
+  </div>
+  <script src="./assets/audio-bank/bgm-stems.js"></script>
+  <script src="./game.js"></script>
+</body>
+</html>

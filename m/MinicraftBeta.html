@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+	<head><base href="https://www.bilibilitoy.com/toy/MinicraftBeta/56861621488640-v181130/"><script>window.__TOY_META__={"toy_id":56861621488640,"author_mid":0,"room":false};window.__TOY_SLUG__="MinicraftBeta";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=56861621488640;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/MinicraftBeta/56861621488640-v181130/index.html");}</script>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+		<meta name="mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+	<meta name="theme-color" content="#000000" />
+
+	<meta name="screen-orientation" content="landscape" />
+	<meta name="x5-orientation" content="landscape" />
+	<meta name="full-screen" content="yes" />
+	<meta name="x5-fullscreen" content="true" />
+	<title>Minicraft · Bilibili Toy Beta</title>
+<script src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<script>window.MC_BUILD="5a5ee2ee37";console.log("[minicraft] build "+window.MC_BUILD);</script>
+<meta name="license" content="Proprietary - All Rights Reserved - blabby_">
+	<link rel="license" href="README.md">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+	<body>
+
+		<div id="stage">
+			<canvas id="game" tabindex="0"></canvas>
+		</div>
+
+		<noscript>Minicraft needs JavaScript enabled.</noscript>
+
+
+
+
+<script>window.__MC_PROTECT_CFG__={"buildId":"74f27d4bd764818f","env":"beta","api":"https://minicraft.blabby.net","mf":"p/64122e7840a9363f.data","prefix":"mcbeta.","srcBuild":"5a5ee2ee37","buildBytes":[116,242,125,75,215,100,129,143]};</script>
+		<script>
+(function () {
+  "use strict";
+  var CFG = {"buildId":"74f27d4bd764818f","env":"beta","api":"https://minicraft.blabby.net","mf":"p/64122e7840a9363f.data","prefix":"mcbeta.","srcBuild":"5a5ee2ee37","buildBytes":[116,242,125,75,215,100,129,143]};
+  var API = CFG.api;
+  var ENV = CFG.env;
+  var BUILD_ID = CFG.buildId;
+  if (CFG.srcBuild) window.MC_BUILD = CFG.srcBuild;
+  var state = (window.MC_PROTECT_STATE = window.MC_PROTECT_STATE || {});
+  state.buildId = BUILD_ID;
+  state.env = ENV;
+  state.wm = "";
+  state.ready = false;
+  state.tags = [];
+  state.files = {};
+  state.hashes = {};
+  state.error = null;
+
+  // —— 第一层（解密）加载界面起：强制横屏 + 强制全屏/沉浸 + 禁止页面缩放 ——
+  // 不依赖后面才解密出来的游戏脚本，从这一行开始就在页面上生效，并持续整个页面生命周期。
+  (function installViewportLock() {
+    try {
+      var mv = document.querySelector('meta[name="viewport"]');
+      if (!mv) {
+        mv = document.createElement("meta");
+        mv.setAttribute("name", "viewport");
+        (document.head || document.documentElement).appendChild(mv);
+      }
+      mv.setAttribute("content", "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no, viewport-fit=cover");
+    } catch (eMv) {}
+    try {
+      if (!document.getElementById("mc-vp-lock-css")) {
+        var lockCss = document.createElement("style");
+        lockCss.id = "mc-vp-lock-css";
+        lockCss.textContent =
+          "html,body{touch-action:none!important;overscroll-behavior:none!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;" +
+          "-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}";
+        (document.head || document.documentElement).appendChild(lockCss);
+      }
+    } catch (eCss) {}
+    try { document.documentElement.style.touchAction = "none"; } catch (eTa) {}
+    try { if (document.body) document.body.style.touchAction = "none"; } catch (eTb) {}
+
+    var prevent = function (e) { try { if (e && e.cancelable) e.preventDefault(); } catch (e0) {} };
+    // 手势缩放（iOS Safari）/ 双指缩放 / 双击放大 / Ctrl+滚轮 / 快捷键缩放，全部拦截
+    try {
+      ["gesturestart", "gesturechange", "gestureend"].forEach(function (t) {
+        window.addEventListener(t, prevent, { capture: true, passive: false });
+      });
+      window.addEventListener("touchmove", function (e) {
+        if (e && e.touches && e.touches.length > 1) prevent(e);
+      }, { capture: true, passive: false });
+      window.addEventListener("wheel", function (e) {
+        if (e && (e.ctrlKey || e.metaKey)) prevent(e);
+      }, { capture: true, passive: false });
+      window.addEventListener("dblclick", prevent, { capture: true, passive: false });
+      window.addEventListener("keydown", function (e) {
+        if (e && (e.ctrlKey || e.metaKey) && /^[+\-=_0]$/.test(String(e.key || ""))) prevent(e);
+      }, { capture: true });
+    } catch (eEv) {}
+
+    var ToyLandscapeEarly = {
+      toyApplied: false,
+      toyAsked: false,
+      toyWatching: false,
+      lastApplyAt: 0
+    };
+    window.__mcEarlyLandscape = ToyLandscapeEarly;
+    function lockOrient() {
+      try {
+        if (screen.orientation && screen.orientation.lock) {
+          var q = screen.orientation.lock("landscape");
+          if (q && q.catch) q.catch(function () {});
+        }
+      } catch (e) {}
+    }
+    function hasToyMode() {
+      return !!(window.toy && typeof window.toy.setContainerMode === "function");
+    }
+    function askToy(reason) {
+      var t = window.toy;
+      if (!t || typeof t.setContainerMode !== "function") return false;
+      ToyLandscapeEarly.toyAsked = true;
+      ToyLandscapeEarly.lastApplyAt = Date.now();
+      try {
+        var p = t.setContainerMode({ orientation: "landscape", immersive: true });
+        Promise.resolve(p).then(function () { ToyLandscapeEarly.toyApplied = true; }, function () {});
+      } catch (e) {}
+      return true;
+    }
+    function watchToy() {
+      var t = window.toy;
+      if (!t || typeof t.onContainerChange !== "function" || ToyLandscapeEarly.toyWatching) return;
+      ToyLandscapeEarly.toyWatching = true;
+      try {
+        t.onContainerChange(function (s) {
+          if (!s) return;
+          if (s.orientation !== "landscape" || s.immersive === false) askToy("container-change");
+          try { window.dispatchEvent(new Event("resize")); } catch (e) {}
+        });
+      } catch (e) { ToyLandscapeEarly.toyWatching = false; }
+    }
+    function requestFs() {
+      // Toy 容器：用 setContainerMode(immersive) 由 App 切横屏+沉浸；端外浏览器：走全屏 API + 屏幕方向锁
+      if (hasToyMode()) return;
+      try {
+        if (document.fullscreenElement || document.webkitFullscreenElement) { lockOrient(); return; }
+        var de = document.documentElement;
+        var req = de.requestFullscreen || de.webkitRequestFullscreen || de.msRequestFullscreen;
+        if (!req) { lockOrient(); return; }
+        var r = req.call(de, { navigationUI: "hide" });
+        if (r && r.then) r.then(lockOrient, function () {});
+      } catch (e) { lockOrient(); }
+    }
+    function applyEarly(reason) {
+      askToy(reason);
+      watchToy();
+      lockOrient();
+      requestFs();
+    }
+    applyEarly("boot");
+    var tries = 0;
+    var tick = setInterval(function () {
+      tries++;
+      if (hasToyMode() && !ToyLandscapeEarly.toyApplied) askToy("tick");
+      if (!ToyLandscapeEarly.toyWatching) watchToy();
+      if ((ToyLandscapeEarly.toyApplied && ToyLandscapeEarly.toyWatching) || tries > 150) clearInterval(tick);
+    }, 100);
+    var gestureTypes = ["pointerdown", "touchstart", "mousedown", "keydown", "click"];
+    gestureTypes.forEach(function (t) {
+      window.addEventListener(t, function () {
+        var now = Date.now();
+        if (now - ToyLandscapeEarly.lastApplyAt < 250) return;
+        applyEarly("gesture");
+      }, { capture: true, passive: true });
+    });
+    window.addEventListener("orientationchange", function () { applyEarly("orientationchange"); });
+    window.addEventListener("resize", function () { if (ToyLandscapeEarly.toyApplied) lockOrient(); });
+    try { document.addEventListener("fullscreenchange", lockOrient); } catch (eFs) {}
+    try {
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible") applyEarly("visible");
+      });
+    } catch (eVis) {}
+  })();
+
+  var gate = document.createElement("div");
+  gate.id = "mc-protect-gate";
+  gate.style.cssText =
+    "position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0b1020;color:#e8eefc;font:15px/1.7 system-ui,-apple-system,'Segoe UI',sans-serif;padding:24px;text-align:center;transition:opacity .25s";
+  var titleEl = document.createElement("div");
+  titleEl.textContent = "Minicraft";
+  titleEl.style.cssText = "font-size:22px;font-weight:700;letter-spacing:.08em;margin-bottom:12px";
+  var msgEl = document.createElement("div");
+  msgEl.textContent = "正在验证身份并准备资源…";
+  msgEl.style.cssText = "opacity:.82;max-width:520px;white-space:pre-wrap";
+  gate.appendChild(titleEl);
+  gate.appendChild(msgEl);
+  function mountGate() {
+    if (!gate.parentNode && document.documentElement) document.documentElement.appendChild(gate);
+  }
+  mountGate();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountGate);
+
+  function say(msg) {
+    msgEl.textContent = msg;
+  }
+  function fail(message, code) {
+    state.error = { code: code || "ERROR", message: message };
+    msgEl.textContent = message;
+    msgEl.style.color = "#ff9aa2";
+    gate.style.background = "#140b0e";
+    mountGate();
+  }
+  function bytesOf(str) {
+    return new TextEncoder().encode(str);
+  }
+  function b64ToBytes(s) {
+    var t = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    var bin = atob(t);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function hexToBytes(hex) {
+    var out = new Uint8Array(hex.length / 2);
+    for (var i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+    return out;
+  }
+  function bytesToHex(buf) {
+    var a = new Uint8Array(buf);
+    var s = "";
+    for (var i = 0; i < a.length; i++) s += ("0" + a[i].toString(16)).slice(-2);
+    return s;
+  }
+  function concatBytes() {
+    var total = 0;
+    var i;
+    for (i = 0; i < arguments.length; i++) total += arguments[i].length;
+    var out = new Uint8Array(total);
+    var off = 0;
+    for (i = 0; i < arguments.length; i++) {
+      out.set(arguments[i], off);
+      off += arguments[i].length;
+    }
+    return out;
+  }
+  async function sha256Hex(data) {
+    var input = typeof data === "string" ? bytesOf(data) : data;
+    return bytesToHex(await crypto.subtle.digest("SHA-256", input));
+  }
+  function sleep(ms) {
+    return new Promise(function (r) { setTimeout(r, ms); });
+  }
+  async function waitToy(limitMs) {
+    var t0 = Date.now();
+    while (!(window.toy && typeof window.toy.getUserProfile === "function")) {
+      if (Date.now() - t0 > limitMs) throw new Error("Toy 环境初始化超时，请从 Toy 重新进入");
+      await sleep(60);
+    }
+  }
+  async function getProfile() {
+    var r;
+    try {
+      r = await window.toy.getUserProfile();
+    } catch (e) {
+      throw new Error("获取 Toy 用户信息失败");
+    }
+    var d = r && r.data ? r.data : r || {};
+    var oid = String(d.toyOpenId || d.openId || d.mid || "").trim();
+    if (!oid) throw new Error("未获取到 Toy 用户标识");
+    return {
+      toyOpenId: oid,
+      nickname: String(d.nickname || d.uname || "玩家").slice(0, 40),
+      avatar: String(d.avatar || d.face || ""),
+    };
+  }
+  async function getIdentityToken() {
+    try {
+      if (!window.toy || typeof window.toy.getIdentityToken !== "function") return "";
+      var r = await window.toy.getIdentityToken();
+      var d = r && r.data ? r.data : r || {};
+      return String(d.token || d.identityToken || "").trim();
+    } catch (e) {
+      return "";
+    }
+  }
+  function lsGet(k) {
+    try { return localStorage.getItem(CFG.prefix + k) || ""; } catch (e) { return ""; }
+  }
+  function lsSet(k, v) {
+    try { localStorage.setItem(CFG.prefix + k, v); } catch (e) {}
+  }
+  function getDeviceId() {
+    var d = lsGet("minicraft.cloudv2.device");
+    if (d && /^[a-z0-9]{8,64}$/.test(d)) return d;
+    var u8 = new Uint8Array(12);
+    crypto.getRandomValues(u8);
+    d = "d";
+    for (var i = 0; i < u8.length; i++) d += (u8[i] & 15).toString(16);
+    lsSet("minicraft.cloudv2.device", d);
+    return d;
+  }
+  function getDeviceKey() {
+    var k = lsGet("minicraft.cloudv2.devkey").toLowerCase();
+    return /^[a-f0-9]{32,64}$/.test(k) ? k : "";
+  }
+  function deviceInfo() {
+    var o = {};
+    try {
+      o.ua = String(navigator.userAgent || "").slice(0, 512);
+      o.platform = String(navigator.platform || "").slice(0, 64);
+      o.lang = String(Array.isArray(navigator.languages) ? navigator.languages.slice(0, 6).join(",") : navigator.language || "").slice(0, 96);
+      o.hc = Number(navigator.hardwareConcurrency) || 0;
+      o.tp = Number(navigator.maxTouchPoints) || 0;
+    } catch (e) {}
+    try {
+      o.sw = Number(screen.width) || 0;
+      o.sh = Number(screen.height) || 0;
+      o.dpr = Number(window.devicePixelRatio) || 1;
+    } catch (e) {}
+    try {
+      o.lg = String(navigator.language || "").slice(0, 32);
+      o.tz = String(Intl.DateTimeFormat().resolvedOptions().timeZone || "").slice(0, 64);
+    } catch (e) {}
+    return o;
+  }
+  async function postJson(url, body, headers) {
+    var h = { "content-type": "application/json" };
+    if (headers) for (var k in headers) h[k] = headers[k];
+    var res = await fetch(url, { method: "POST", headers: h, body: JSON.stringify(body), cache: "no-store" });
+    var json = null;
+    try { json = await res.json(); } catch (e) {}
+    return { status: res.status, ok: res.ok, json: json };
+  }
+  async function createSession(profile, token) {
+    var body = {
+      toyOpenId: profile.toyOpenId,
+      nickname: profile.nickname,
+      avatar: profile.avatar,
+      env: ENV,
+      deviceId: getDeviceId(),
+      clientVer: String(window.MC_BUILD || CFG.srcBuild || ""),
+      advStrict: true,
+      identityToken: token || "",
+      deviceInfo: deviceInfo(),
+    };
+    var dk = getDeviceKey();
+    if (dk) body.deviceKey = dk;
+    var r = await postJson(API + "/v1/session", body);
+    if (!r.ok) {
+      var em = r.json && r.json.error && r.json.error.message ? r.json.error.message : "账号初始化失败（" + r.status + "）";
+      throw new Error(em);
+    }
+    if (r.json && r.json.deviceKey) {
+      var s = String(r.json.deviceKey).toLowerCase();
+      if (/^[a-f0-9]{32,64}$/.test(s)) lsSet("minicraft.cloudv2.devkey", s);
+    }
+    if (r.json && r.json.token) lsSet("minicraft.cloudv2.auth", JSON.stringify(r.json));
+  }
+  function errInfo(r) {
+    var e = r.json && r.json.error ? r.json.error : {};
+    return { code: e.code || "HTTP_" + r.status, message: e.message || "服务暂不可用，请稍后重试（" + r.status + "）" };
+  }
+
+  var manifest = null;
+  var fileById = {};
+  var fileByPath = {};
+  var jsonText = {};
+  var blobUrl = {};
+  var blobPromise = {};
+  var kBuild = null;
+  var WM = "";
+  var userInfo = null;
+  var userToken = "";
+  var heartbeatTimer = null;
+  var banned = false;
+
+  function mimeOf(path) {
+    var p = path.toLowerCase();
+    if (/\.png$/.test(p)) return "image/png";
+    if (/\.jpe?g$/.test(p)) return "image/jpeg";
+    if (/\.webp$/.test(p)) return "image/webp";
+    if (/\.gif$/.test(p)) return "image/gif";
+    if (/\.svg$/.test(p)) return "image/svg+xml";
+    if (/\.mp3$/.test(p)) return "audio/mpeg";
+    if (/\.ogg$/.test(p)) return "audio/ogg";
+    if (/\.wav$/.test(p)) return "audio/wav";
+    if (/\.m4a$/.test(p)) return "audio/mp4";
+    if (/\.json$/.test(p)) return "application/json;charset=utf-8";
+    if (/\.css$/.test(p)) return "text/css;charset=utf-8";
+    if (/\.js$/.test(p)) return "text/javascript;charset=utf-8";
+    return "application/octet-stream";
+  }
+  async function decryptEntry(entry) {
+    var res = await fetch(entry.p, { cache: "default" });
+    if (!res.ok) throw new Error("资源加载失败：" + entry.path + "（" + res.status + "）");
+    var buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length < 47) throw new Error("加密资源损坏");
+    if (buf[0] !== 0x55 || buf[1] !== 0x4d || buf[2] !== 0x43 || buf[3] !== 0x31) throw new Error("加密格式不匹配");
+    if (buf[4] !== 1) throw new Error("加密版本不支持");
+    for (var i = 0; i < 8; i++) if (buf[5 + i] !== CFG.buildBytes[i]) throw new Error("构建标识不匹配");
+    if (buf[13] !== entry.kind) throw new Error("资源类型不匹配");
+    var dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(14, false) !== entry.id) throw new Error("资源编号不匹配");
+    var iv = buf.subarray(19, 31);
+    var body = buf.subarray(31, buf.length - 16);
+    var tag = buf.subarray(buf.length - 16);
+    var aad = new Uint8Array(13);
+    aad.set(CFG.buildBytes, 0);
+    aad[8] = entry.kind;
+    var adv = new DataView(aad.buffer);
+    adv.setUint32(9, entry.id, false);
+    var plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: iv, additionalData: aad, tagLength: 128 },
+      kBuild,
+      concatBytes(body, tag)
+    );
+    var out = new Uint8Array(plain);
+    if (entry.c) {
+      if (typeof DecompressionStream === "undefined") throw new Error("解压不支持");
+      var ds = new DecompressionStream("gzip");
+      var stream = new Blob([out]).stream().pipeThrough(ds);
+      out = new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return out;
+  }
+  function makeBlobUrl(path) {
+    if (blobUrl[path]) return Promise.resolve(blobUrl[path]);
+    if (blobPromise[path]) return blobPromise[path];
+    blobPromise[path] = (async function () {
+      var e = fileByPath[path];
+      if (!e) throw new Error("未知资源：" + path);
+      var bytes = await decryptEntry(e);
+      var url = URL.createObjectURL(new Blob([bytes], { type: mimeOf(path) }));
+      blobUrl[path] = url;
+      return url;
+    })();
+    return blobPromise[path];
+  }
+  function logicalOf(url) {
+    var s = String(url == null ? "" : url);
+    if (!s || s.indexOf("data:") === 0 || s.indexOf("blob:") === 0) return "";
+    var clean = s.split("#")[0].split("?")[0];
+    var i = clean.indexOf("/res/");
+    if (i >= 0) return clean.slice(i + 1);
+    if (clean.indexOf("res/") === 0) return clean;
+    i = clean.indexOf("/data/");
+    if (i >= 0) {
+      var tail = clean.slice(i + 1);
+      if (fileByPath[tail]) return tail;
+      var base = tail.split("/").pop();
+      if (base && fileByPath["data/" + base]) return "data/" + base;
+      return tail;
+    }
+    if (clean.indexOf("data/") === 0) {
+      if (fileByPath[clean]) return clean;
+      var b2 = clean.split("/").pop();
+      if (b2 && fileByPath["data/" + b2]) return "data/" + b2;
+      return clean;
+    }
+    if (fileByPath[clean]) return clean;
+    return "";
+  }
+
+  function installHooks() {
+    var imgDesc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    if (imgDesc && imgDesc.set) {
+      Object.defineProperty(HTMLImageElement.prototype, "src", {
+        configurable: true,
+        enumerable: imgDesc.enumerable,
+        get: function () {
+          return this.__mcLogical || imgDesc.get.call(this);
+        },
+        set: function (v) {
+          var logical = logicalOf(v);
+          var e = logical ? fileByPath[logical] : null;
+          if (!e || (e.kind !== 1 && e.kind !== 6)) {
+            this.__mcLogical = "";
+            imgDesc.set.call(this, v);
+            return;
+          }
+          var self = this;
+          self.__mcLogical = logical;
+          makeBlobUrl(logical).then(function (u) {
+            if (self.__mcLogical === logical) imgDesc.set.call(self, u);
+          }, function () {
+            imgDesc.set.call(self, "");
+          });
+        },
+      });
+    }
+
+    var mediaProto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    var mediaDesc = mediaProto ? Object.getOwnPropertyDescriptor(mediaProto, "src") : null;
+    if (mediaDesc && mediaDesc.set) {
+      Object.defineProperty(mediaProto, "src", {
+        configurable: true,
+        enumerable: mediaDesc.enumerable,
+        get: function () {
+          return this.__mcLogical || mediaDesc.get.call(this);
+        },
+        set: function (v) {
+          var logical = logicalOf(v);
+          var e = logical ? fileByPath[logical] : null;
+          if (!e || e.kind !== 2) {
+            this.__mcLogical = "";
+            mediaDesc.set.call(this, v);
+            return;
+          }
+          var self = this;
+          self.__mcLogical = logical;
+          makeBlobUrl(logical).then(function (u) {
+            if (self.__mcLogical === logical) {
+              mediaDesc.set.call(self, u);
+              try { self.load(); } catch (e2) {}
+            }
+          }, function () {
+            mediaDesc.set.call(self, "");
+          });
+        },
+      });
+    }
+    var NativeAudio = window.Audio;
+    if (NativeAudio) {
+      var PatchedAudio = function Audio(src) {
+        var a = arguments.length ? new NativeAudio() : new NativeAudio();
+        if (src !== undefined) a.src = src;
+        return a;
+      };
+      PatchedAudio.prototype = NativeAudio.prototype;
+      window.Audio = PatchedAudio;
+    }
+
+    var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+    if (nativeFetch) {
+      window.fetch = function (input, init) {
+        var url = typeof input === "string" ? input : input && input.url ? input.url : "";
+        var logical = logicalOf(url);
+        if (logical && jsonText[logical] !== undefined) {
+          return Promise.resolve(
+            new Response(jsonText[logical], { status: 200, headers: { "content-type": "application/json;charset=utf-8" } })
+          );
+        }
+        if (logical && fileByPath[logical]) {
+          return makeBlobUrl(logical).then(function (u) {
+            return nativeFetch(u, init);
+          });
+        }
+        var isApi = url.indexOf(API + "/") === 0 || /^https:\/\/minicraft\.blabby\.net\//.test(url);
+        if (isApi) {
+          var opts = {};
+          if (init) for (var k in init) opts[k] = init[k];
+          var h = new Headers(opts.headers || (input && input.headers) || undefined);
+          h.set("x-mc-fp", WM);
+          opts.headers = h;
+          if (!opts.method && input && input.method) opts.method = input.method;
+          return nativeFetch(input instanceof Request ? new Request(input, opts) : input, input instanceof Request ? undefined : opts);
+        }
+        return nativeFetch(input, init);
+      };
+    }
+
+    var XHR = window.XMLHttpRequest;
+    if (XHR && XHR.prototype) {
+      var nativeOpen = XHR.prototype.open;
+      var nativeSend = XHR.prototype.send;
+      XHR.prototype.open = function (method, url, async) {
+        this.__mc = { method: method, url: String(url == null ? "" : url), async: async !== false };
+        this.__mcLogical = logicalOf(url);
+        var args = Array.prototype.slice.call(arguments);
+        return nativeOpen.apply(this, args);
+      };
+      XHR.prototype.send = function (body) {
+        var meta = this.__mc;
+        var logical = this.__mcLogical || "";
+        if (logical && jsonText[logical] !== undefined) {
+          var text = jsonText[logical];
+          var xhr = this;
+          Object.defineProperty(xhr, "readyState", { value: 4, configurable: true });
+          Object.defineProperty(xhr, "status", { value: 200, configurable: true });
+          Object.defineProperty(xhr, "statusText", { value: "OK", configurable: true });
+          Object.defineProperty(xhr, "responseText", { value: text, configurable: true });
+          var resp = text;
+          if (xhr.responseType === "json") {
+            try { resp = JSON.parse(text); } catch (e) {}
+          }
+          Object.defineProperty(xhr, "response", { value: resp, configurable: true });
+          var fire = function () {
+            try { xhr.dispatchEvent(new Event("readystatechange")); } catch (e) {}
+            try { xhr.dispatchEvent(new Event("load")); } catch (e) {}
+            try { xhr.dispatchEvent(new Event("loadend")); } catch (e) {}
+          };
+          if (meta && meta.async === false) fire();
+          else setTimeout(fire, 0);
+          return;
+        }
+        return nativeSend.call(this, body);
+      };
+    }
+  }
+
+  function injectCssUrls(text, cssPath) {
+    var urls = [];
+    text.replace(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/g, function (m, q, u) {
+      if (u && u.indexOf("data:") !== 0 && u.indexOf("#") !== 0) urls.push(u);
+      return m;
+    });
+    var uniq = [];
+    urls.forEach(function (u) { if (uniq.indexOf(u) < 0) uniq.push(u); });
+    if (!uniq.length) return Promise.resolve(text);
+    return Promise.all(uniq.map(function (u) {
+      var abs;
+      try {
+        abs = new URL(u, "https://mc.local/" + cssPath).pathname.replace(/^\/+/, "");
+      } catch (e) {
+        abs = "";
+      }
+      if (abs && fileByPath[abs]) {
+        return makeBlobUrl(abs).then(function (blob) { return { from: u, to: blob }; }).catch(function () { return null; });
+      }
+      return null;
+    })).then(function (pairs) {
+      var out = text;
+      pairs.forEach(function (p) {
+        if (!p) return;
+        var re = new RegExp("url\\(\\s*(['\"]?)" + p.from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\1\\s*\\)", "g");
+        out = out.replace(re, 'url("' + p.to + '")');
+      });
+      return out;
+    });
+  }
+
+  async function mapLimit(items, limit, fn) {
+    var out = new Array(items.length);
+    var next = 0;
+    var workers = [];
+    for (var w = 0; w < Math.min(limit, items.length); w++) {
+      workers.push((async function () {
+        while (true) {
+          var idx = next++;
+          if (idx >= items.length) return;
+          out[idx] = await fn(items[idx], idx);
+        }
+      })());
+    }
+    await Promise.all(workers);
+    return out;
+  }
+
+  async function heartbeat() {
+    if (banned || !userInfo) return;
+    try {
+      var r = await postJson(API + "/api/protect/ping", {
+        env: ENV,
+        buildId: BUILD_ID,
+        toyOpenId: userInfo.toyOpenId,
+        identityToken: userToken,
+      });
+      if (r.status === 403 || r.status === 401) {
+        var info = errInfo(r);
+        if (info.code === "BANNED") freeze(info.message);
+      }
+    } catch (e) {}
+  }
+  function freeze(message) {
+    banned = true;
+    state.banned = true;
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    try { window.stop(); } catch (e) {}
+    gate.style.opacity = "1";
+    gate.style.display = "flex";
+    gate.style.background = "#140b0e";
+    titleEl.textContent = "Minicraft";
+    fail(message || "代码访问权限已被封禁，无法进入游戏。", "BANNED");
+  }
+
+  async function boot() {
+    say("正在连接 Toy 环境…");
+    await waitToy(10000);
+    say("正在验证用户身份…");
+    userInfo = await getProfile();
+    userToken = await getIdentityToken();
+
+    var kr = await postJson(API + "/api/protect/key", {
+      env: ENV,
+      buildId: BUILD_ID,
+      toyOpenId: userInfo.toyOpenId,
+      identityToken: userToken,
+    });
+    if (kr.status === 404 && kr.json && kr.json.error && kr.json.error.code === "NO_ACCOUNT") {
+      say("正在初始化账号…");
+      await createSession(userInfo, userToken);
+      kr = await postJson(API + "/api/protect/key", {
+        env: ENV,
+        buildId: BUILD_ID,
+        toyOpenId: userInfo.toyOpenId,
+        identityToken: userToken,
+      });
+    }
+    if (!kr.ok) {
+      var ke = errInfo(kr);
+      if (ke.code === "BANNED") return freeze(ke.message);
+      throw new Error(ke.message || "身份验证失败");
+    }
+    var key = kr.json || {};
+    if (key.buildId !== BUILD_ID || key.env !== ENV) throw new Error("版本信息不匹配，请刷新后重试");
+    WM = String(key.wm || "");
+    if (!/^[a-f0-9]{16,64}$/.test(WM)) throw new Error("水印信息无效");
+    state.wm = WM;
+    state.uidHash = WM.slice(0, 16);
+
+    var ku = b64ToBytes(key.ku);
+    var baseKey = await crypto.subtle.importKey("raw", ku, "HKDF", false, ["deriveKey"]);
+    var wrapKey = await crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: bytesOf("umc-build-wrap-v1"), info: bytesOf(BUILD_ID) },
+      baseKey,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"]
+    );
+    var wrapped = b64ToBytes(key.wrappedK);
+    if (wrapped.length < 45 || wrapped[0] !== 1) throw new Error("密钥封装格式无效");
+    var wIv = wrapped.subarray(1, 13);
+    var wBody = wrapped.subarray(13, wrapped.length - 16);
+    var wTag = wrapped.subarray(wrapped.length - 16);
+    var kRaw = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: wIv, additionalData: bytesOf("wrap:" + BUILD_ID + ":" + ENV), tagLength: 128 },
+      wrapKey,
+      concatBytes(wBody, wTag)
+    );
+    kBuild = await crypto.subtle.importKey("raw", kRaw, "AES-GCM", false, ["decrypt"]);
+
+    say("正在解密资源索引…");
+    var mfRes = await fetch(CFG.mf, { cache: "no-store" });
+    if (!mfRes.ok) throw new Error("资源索引加载失败（" + mfRes.status + "）");
+    var mfBuf = new Uint8Array(await mfRes.arrayBuffer());
+    if (mfBuf.length < 47 || mfBuf[0] !== 0x55 || mfBuf[1] !== 0x4d || mfBuf[2] !== 0x43 || mfBuf[3] !== 0x31) {
+      throw new Error("资源索引格式错误");
+    }
+    var mfIv = mfBuf.subarray(19, 31);
+    var mfBody = mfBuf.subarray(31, mfBuf.length - 16);
+    var mfTag = mfBuf.subarray(mfBuf.length - 16);
+    var mAad = new Uint8Array(13);
+    mAad.set(CFG.buildBytes, 0);
+    mAad[8] = 7;
+    var mPlain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: mfIv, additionalData: mAad, tagLength: 128 },
+      kBuild,
+      concatBytes(mfBody, mfTag)
+    );
+    manifest = JSON.parse(new TextDecoder("utf-8").decode(mPlain));
+    if (!manifest || manifest.buildId !== BUILD_ID || !Array.isArray(manifest.files)) throw new Error("资源索引校验失败");
+    manifest.files.forEach(function (f) {
+      fileById[f.id] = f;
+      fileByPath[f.path] = f;
+    });
+
+    var byKind = function (k) { return manifest.files.filter(function (f) { return f.kind === k; }); };
+    var jsonFiles = byKind(5).sort(function (a, b) { return manifest.files.indexOf(a) - manifest.files.indexOf(b); });
+    var cssPaths = Array.isArray(manifest.styles) ? manifest.styles : [];
+    var jsPaths = Array.isArray(manifest.scripts) ? manifest.scripts : [];
+
+    say("正在准备数据文件…");
+    await Promise.all(jsonFiles.map(async function (f) {
+      var bytes = await decryptEntry(f);
+      var text = new TextDecoder("utf-8").decode(bytes);
+      var pad = "\n" + " ".repeat(1 + (parseInt(WM.slice(0, 2), 16) % 17));
+      var marked = text + pad;
+      jsonText[f.path] = marked;
+      state.files[f.path] = await sha256Hex(marked);
+    }));
+
+    say("正在准备样式…");
+    var cssHashes = [];
+    var cssTexts = [];
+    for (var ci = 0; ci < cssPaths.length; ci++) {
+      var cf = fileByPath[cssPaths[ci]];
+      if (!cf) continue;
+      var cbytes = await decryptEntry(cf);
+      var ctext = new TextDecoder("utf-8").decode(cbytes);
+      var markedCss = ctext + '\n:root{--mc-wm:"' + WM + '"}\n';
+      state.files[cf.path] = await sha256Hex(markedCss);
+      cssHashes.push(state.files[cf.path]);
+      cssTexts.push({ path: cf.path, text: markedCss });
+    }
+
+    say("正在准备脚本（0/" + jsPaths.length + "）…");
+    var scriptEntries = jsPaths.map(function (p, i) {
+      var f = fileByPath[p];
+      if (!f) throw new Error("脚本清单缺失：" + p);
+      return { f: f, index: i };
+    });
+    var vwCfg = manifest.vw || {};
+    var vMarker = String(vwCfg.marker || "__MCID_");
+    var vPrefix = String(vwCfg.prefix || "_w") + WM.slice(0, Number(vwCfg.hexLen) || 8) + "_";
+    var vRe = new RegExp(vMarker + "(\\d+)__", "g");
+    var vRenamed = 0;
+    var decoder = new TextDecoder("utf-8");
+    var decoded = await mapLimit(scriptEntries, 16, async function (item) {
+      var bytes = await decryptEntry(item.f);
+      var text = decoder.decode(bytes);
+      if (text.indexOf(vMarker) >= 0) {
+        var vCache = {};
+        text = text.replace(vRe, function (m, d) {
+          var v = vCache[d];
+          if (v === undefined) {
+            v = vPrefix + d;
+            vCache[d] = v;
+            vRenamed++;
+          }
+          return v;
+        });
+      }
+      var tag = "\n;(function(){var w=typeof window!=='undefined'?window:globalThis;var s=w.MC_PROTECT_STATE||(w.MC_PROTECT_STATE={});if(!s.tags)s.tags=[];s.tags.push('" + WM + "-" + item.index + "');})();\n";
+      return text + tag;
+    });
+    state.renamed = vRenamed;
+    state.varPrefix = vPrefix;
+    var jsHashParts = [];
+    cssHashes = cssHashes;
+    var cssSet = {};
+    cssPaths.forEach(function (p) {
+      var f = fileByPath[p];
+      if (f) cssSet[p] = true;
+    });
+    for (var si = 0; si < decoded.length; si++) {
+      var sf = scriptEntries[si].f;
+      state.files[sf.path] = await sha256Hex(decoded[si]);
+      jsHashParts.push(decoded[si]);
+    }
+
+    for (var cj = 0; cj < cssTexts.length; cj++) {
+      say("正在注入样式…");
+      var resolved = await injectCssUrls(cssTexts[cj].text, cssTexts[cj].path);
+      var styleEl = document.createElement("style");
+      styleEl.setAttribute("data-mc-css", cssTexts[cj].path);
+      styleEl.textContent = resolved;
+      document.head.appendChild(styleEl);
+    }
+
+    installHooks();
+
+    state.jsHash = await sha256Hex(jsHashParts.join("\n"));
+    state.cssHash = await sha256Hex(cssHashes.join("|"));
+    state.jsonHash = await sha256Hex(jsonFiles.map(function (f) { return state.files[f.path]; }).join("|"));
+    state.hashes = { js: state.jsHash, css: state.cssHash, json: state.jsonHash };
+
+    say("正在启动游戏…");
+    (0, eval)(
+      "(function(){var w=window;var s=w.MC_PROTECT_STATE||(w.MC_PROTECT_STATE={});s.tags=s.tags||[];w.MC=w.MC||{};w.MC.wm=" +
+        JSON.stringify(WM) +
+        ";w.MCMark={wm:" +
+        JSON.stringify(WM) +
+        ",buildId:" +
+        JSON.stringify(BUILD_ID) +
+        "};})();"
+    );
+    var runErr = null;
+    function onRunErr(ev) {
+      if (!runErr) runErr = (ev && ev.error) || new Error((ev && ev.message) || "script error");
+    }
+    window.addEventListener("error", onRunErr);
+    for (var ei = 0; ei < decoded.length; ei++) {
+      var sc = document.createElement("script");
+      sc.textContent = decoded[ei];
+      sc.setAttribute("data-mc-js", String(ei));
+      (document.head || document.documentElement).appendChild(sc);
+      if (sc.parentNode) sc.parentNode.removeChild(sc);
+      if (runErr) break;
+    }
+    window.removeEventListener("error", onRunErr);
+    if (runErr) throw runErr;
+    try {
+      document.dispatchEvent(new Event("DOMContentLoaded"));
+    } catch (e) {}
+
+    state.ready = true;
+    gate.style.opacity = "0";
+    setTimeout(function () {
+      if (gate.parentNode) gate.parentNode.removeChild(gate);
+    }, 300);
+
+    var hb = Math.max(15000, Number(key.hb) || 60000);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(heartbeat, hb);
+    setTimeout(heartbeat, Math.min(hb, 5000));
+  }
+
+  boot().catch(function (err) {
+    fail((err && err.message) || "加载失败，请稍后重试", "BOOT_FAILED");
+    console.error("[mc-protect]", err);
+  });
+})();
+
+		</script>
+</body>
+</html>
+
+

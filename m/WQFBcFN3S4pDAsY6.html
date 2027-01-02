@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/WQFBcFN3S4pDAsY6/72054015550464-v181027/"><script>window.__TOY_META__={"toy_id":72054015550464,"author_mid":0,"room":false};window.__TOY_SLUG__="WQFBcFN3S4pDAsY6";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72054015550464;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/WQFBcFN3S4pDAsY6/72054015550464-v181027/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
+<title>方块练枪模拟器 · 星核竞技场</title>
+<link rel="stylesheet" href="style.css">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<div id="game"></div>
+<div id="gradeVignette"></div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="dmgVignette"></div><div id="shieldVignette"></div>
+  <div id="crosshair"><i></i><i></i><i></i><i></i><i class="dot"></i></div>
+  <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+  <div id="centerMsg"></div>
+  <div id="killMedal"><span class="medal" id="medalText">击杀</span><div class="medalSub" id="medalSub"></div></div>
+  <div id="motionBlur"></div>
+  <div id="hurtDir"><i></i></div>
+  <div id="lowHp">⚠ 生命危急 · 寻找绿色补给</div>
+  <div id="slideTag">滑 铲</div>
+  <div id="tacTag">战术冲刺</div>
+  <div id="breathTag">Shift 屏息稳镜</div>
+  <div id="scopeOverlay"><i id="scopeRing"></i><i id="scopeCenter"></i><canvas id="mythicScopeDot" width="192" height="192"></canvas></div>
+  <div id="pickupPrompt"></div>
+  <div id="speedBox" class="hud-plate">0.0 m/s</div>
+  <div id="passivePanel"><h3 id="passiveTitle">被动技能</h3><p id="passiveMine"></p><p><b>护甲优先：</b>真人 75 生命 + 50 护甲；AI 50 生命 + 25 护甲。护甲先承伤，溢出才扣生命。</p><p><b>滑铲动量：</b>冲刺中蹲下滑铲，滑铲跳保留大部分速度，可滑铲开火。</p><p><b>战术冲刺：</b>疾跑中双击 W 或长按 Shift 触发，移速更快、枪身侧抬、视野微增，持续消耗体力；期间不能开火，开火/机瞄立即退出并有短暂抬枪延迟，可直接衔接滑铲。设置「操作」可开关、改键，并可调后坐与枪身摆动强度。</p><p><b>脱战修复：</b>6 秒未受击后缓慢回复生命；拾取光球补生命 / 护甲 / 弹匣；全部武器备弹无限，换弹永不缺弹。</p><p><b>武器熟练：</b>非狙击枪械装有大窗红点机瞄，右键机瞄只轻微收窄视野，红点与弹着点对齐并收束散布；✦ 专属皮肤带本枪专属瞄点，◆ 神话皮肤为悬浮机瞄，瞄点白芯深描边永不被特效遮挡。机瞄视距可在设置「战斗/HUD」调整远近（也可每把枪单独保存），狙击开镜倍率与镜筒大小也可调。狙击快速开镜（约 0.25 秒丝滑到位、开镜过半即可精准开火，关镜快速回落），开镜移速降低、带轻微呼吸晃动，按住 Shift 屏息稳镜（耗体力）；身体 150 伤一枪致命。换弹时有完整换匣 / 上弹动作，切枪可打断。</p><p>松开 ~ 关闭</p></div>
+  <div id="fpsBox" class="hud-plate hidden">60 FPS</div>
+  <div id="netPing" class="hud-plate hidden">备用通道 · 测速中</div>
+  <div id="skillBox" class="hud-plate">
+    <div class="sk-name" id="skillName">Q · 烟雾掩护</div>
+    <div class="sk-cd" id="skillCd">就绪</div>
+    <div id="skillBarWrap"><i id="skillBar"></i></div>
+    <div id="stamWrap"><i id="stamBar"></i></div>
+  </div>
+  <div id="stats" class="hud-plate">
+    <div><span class="lab">击杀</span><b id="stKills">0</b></div>
+    <div><span class="lab">死亡</span><b id="stDeaths">0</b></div>
+    <div class="acc"><span class="lab">命中率</span><b id="stAcc">—</b></div>
+    <div class="streak"><span class="lab">连杀</span><b id="stStreak">0</b></div>
+    <div class="goal"><span class="lab" id="stGoalLab">目标</span><b id="stGoal">20</b></div>
+  </div>
+  <div id="compassWrap">
+    <div id="teamScore" class="hud-plate"></div>
+    <canvas id="compass" width="760" height="52"></canvas>
+  </div>
+  <div id="streakBox" class="hud-plate"></div>
+  <div id="throwBox" class="hud-plate"></div>
+  <div id="capBarWrap"><div class="cap-lab" id="capLab">占领据点</div>
+    <div id="capBarBg"><i id="capBar"></i></div></div>
+  <div id="flashOverlay"></div>
+  <canvas id="radar" width="112" height="112"></canvas>
+  <div id="killfeed"></div>
+  <button id="pauseBtn" aria-label="暂停">暂停</button>
+  <div id="vitals" class="hud-plate">
+    <div id="protectTag"></div>
+    <div class="bar-row"><span class="lab">生命</span><div class="bar"><i id="hpBar" style="width:100%"></i></div><span class="bar-num" id="hpNum">75</span></div>
+    <div class="bar-row"><span class="lab">护甲</span><div class="bar"><i id="armorBar" style="width:100%"></i></div><span class="bar-num" id="armorNum">50</span></div>
+  </div>
+  <div id="weaponBox" class="hud-plate">
+    <div id="weaponName">蜂刺冲锋枪</div>
+    <div id="weaponMeta">主枪 · 全自动</div>
+    <div id="ammo">27<small> / ∞</small></div>
+    <div id="reloadTip"></div>
+    <div id="reloadBarWrap"><i id="reloadBar"></i></div>
+    <div class="slots">
+      <span class="slot sel" id="slot0">1 主枪</span><span class="slot" id="slot1">2 副枪</span><span class="slot" id="slot2">3 长刃</span>
+    </div>
+  </div>
+  <div id="chatFeed"></div>
+  <button id="blockBar" type="button">▦ <b>木板</b> 方块 · X 挖掘 · V 放置 · Z 切换</button>
+</div>
+
+<!-- 触屏 -->
+<div id="touchUI">
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <button class="tbtn" id="btnFire">开火</button>
+  <button class="tbtn" id="btnJump">跳跃</button>
+  <button class="tbtn" id="btnAim">瞄准</button>
+  <button class="tbtn" id="btnReload">换弹</button>
+  <button class="tbtn" id="btnMelee">近战</button>
+  <button class="tbtn" id="btnWeapon">武器</button>
+  <button class="tbtn" id="btnCrouch">蹲下</button>
+  <button class="tbtn" id="btnSlide">滑铲</button>
+  <button class="tbtn" id="btnTac">战术</button>
+  <button class="tbtn" id="btnSkill">技能</button>
+  <button class="tbtn" id="btnPickup">拾取</button>
+  <button class="tbtn" id="btnPack">背包</button>
+  <button class="tbtn" id="btnThrow">投掷</button>
+  <button class="tbtn" id="btnStreak">连杀</button>
+  <button class="tbtn" id="btnDig">挖掘</button>
+  <button class="tbtn" id="btnPlace">放块</button>
+</div>
+
+<!-- 主菜单 -->
+<div id="menu">
+  <div class="menu-inner">
+    <div class="logo-sub">星核竞技场 · 联机对战 · 神话皮肤</div>
+    <h1 class="logo">方块<em>练枪模拟器</em></h1>
+    <p class="logo-tag">方块人特种兵登场 · 全部武器备弹无限（∞）· 个人竞技 / 团队竞技 5v5 / 据点争夺 / 靶场练习 · 枪匠改装配件、背包 5 套配装、连杀奖励与投掷物 · 皮肤靠累计游玩时长解锁，B 键打开背包。</p>
+    <div class="mode-row" style="grid-template-columns:repeat(2,1fr)">
+      <button class="mode-btn sel" id="modeArena"><b>个人竞技</b><span>自由混战，先达目标击杀者胜</span></button>
+      <button class="mode-btn" id="modeTdm"><b>团队竞技 5v5</b><span>蓝红两队对抗，队友 AI 协同，比分先到目标胜</span></button>
+      <button class="mode-btn" id="modeDom"><b>据点争夺</b><span>占领 A / B / C 三个据点持续计分，先到 150 分胜</span></button>
+      <button class="mode-btn" id="modeRange"><b>靶场练习</b><span>巡逻靶机不还击，练枪法走位</span></button>
+    </div>
+    <div class="map-label">地 图</div>
+    <div class="mode-row map-row" style="grid-template-columns:repeat(4,1fr)">
+      <button class="mode-btn sel" id="mapYard"><b>装卸货场</b><span>写实工业货场 · 已拓宽 1.6 倍：中路双侧巷宽敞、中央开阔，可双人并行滑铲</span></button>
+      <button class="mode-btn" id="mapCabin"><b>战斗小屋</b><span>室内训练屋 · 已拓宽 1.6 倍：大厅走廊门口加宽，二层平台窗口，清房更舒展</span></button>
+      <button class="mode-btn" id="mapShipment"><b>方块装卸货场</b><span>体素方块版 · 同步拓宽 1.6 倍 · 方块可挖可放</span></button>
+      <button class="mode-btn" id="mapArena"><b>星核竞技场</b><span>科幻双堡大图 · 中央星核柱，远近皆可打</span></button>
+    </div>
+    <div class="panel">
+      <div class="set-row"><label id="aiLabel">AI 数量</label>
+        <input type="range" id="aiCount" min="1" max="12" step="1" value="7"><span class="val" id="aiCountVal">7</span></div>
+      <div class="set-row"><label id="killTargetLabel">胜利击杀</label>
+        <input type="range" id="killTarget" min="5" max="50" step="5" value="20"><span class="val" id="killTargetVal">20</span></div>
+      <div class="set-row"><label>难度</label>
+        <div class="seg" id="diffSeg">
+          <button data-diff="easy">简单</button><button data-diff="normal" class="sel">中级</button><button data-diff="hard">困难</button>
+        </div></div>
+      <div class="set-row"><label>界面配色</label>
+        <div class="swatches" id="swatches">
+          <button class="swatch sel" data-color="#22d3ee" style="background:#22d3ee" aria-label="青蓝"></button>
+          <button class="swatch" data-color="#fb923c" style="background:#fb923c" aria-label="橙焰"></button>
+          <button class="swatch" data-color="#c084fc" style="background:#c084fc" aria-label="紫电"></button>
+          <button class="swatch" data-color="#a3e635" style="background:#a3e635" aria-label="荧绿"></button>
+          <button class="swatch" data-color="#fb4d6d" style="background:#fb4d6d" aria-label="绯红"></button>
+        </div></div>
+      <div id="loadoutSummary"></div>
+    </div>
+    <button id="startBtn">开始战斗</button>
+    <div class="menu-links">
+      <button id="toggleNet">联机房间</button>
+      <button id="togglePack">背包 / 配装</button>
+      <button id="toggleArsenal">武器库 / 枪匠</button>
+      <button id="toggleSettings">设置</button>
+      <button id="toggleHelp">操作说明</button>
+    </div>
+    <div class="panel hidden" id="settingsPanel" style="margin-top:14px">
+      <h3>设置</h3>
+      <div class="set-row"><label>鼠标灵敏度</label>
+        <input type="range" id="sens" min="20" max="300" value="100"><span class="val" id="sensVal">1.0</span></div>
+      <div class="set-row"><label>音量</label>
+        <input type="range" id="vol" min="0" max="100" value="70"><span class="val" id="volVal">70</span></div>
+      <div class="set-row"><label>画质</label>
+        <div class="seg" id="qualitySeg">
+          <button data-q="low">流畅</button><button data-q="mid" class="sel">均衡</button><button data-q="high">极致</button>
+        </div></div>
+      <label class="check-row"><input type="checkbox" id="fxToggle" checked> 特效（弹道 / 火花 / 伤害数字）</label>
+    </div>
+    <div class="panel hidden" id="helpPanel" style="margin-top:14px">
+      <h3>操作说明</h3>
+      <div class="help-grid">
+        <div><b>W A S D</b>移动</div><div><b>鼠标</b>瞄准视角</div>
+        <div><b>左键</b>开火</div><div><b>右键</b>大窗红点机瞄 / 狙击高倍开镜</div>
+        <div><b>Shift</b>冲刺（默认切换）· 狙击开镜时屏息稳镜</div><div><b>空格</b>跳跃</div>
+        <div><b>疾跑中双击 W / 长按 Shift</b>战术冲刺（更快，枪身侧抬，不能开火，耗体力）</div><div><b>战术冲刺中左键 / 右键</b>立即退出并抬枪（短暂延迟）</div>
+        <div><b>疾跑中按 Ctrl / C</b>滑铲</div><div><b>按住 Ctrl / C</b>蹲下（松开站起）</div>
+        <div><b>滑铲中空格</b>滑铲跳</div><div><b>Q</b>战术技能（4 秒冷却）</div>
+        <div><b>R</b>换弹</div><div><b>滚轮 / 鼠标侧键</b>双枪切换</div>
+        <div><b>1 / 2 / 3</b>主枪 / 副枪 / 长刃</div><div><b>E</b>快速近战</div>
+        <div><b>F</b>拾取地面武器</div><div><b>N</b>检视武器</div>
+        <div><b>~</b>被动技能说明</div><div><b>右键</b>按住机瞄（可改切换）</div>
+        <div><b>B</b>背包（配装 / 皮肤装备卸下）</div><div><b>T / Enter</b>联机聊天</div>
+        <div><b>G / 鼠标中键</b>投掷手雷 / 闪光弹</div><div><b>4 / 5 / 6</b>连杀奖励（侦察 / 空投 / 哨戒炮）</div>
+        <div><b>H</b>快捷信号「集合！」</div><div><b>Tab</b>查看战绩榜</div>
+        <div><b>X</b>挖掘准星方块（方块装卸货场）</div><div><b>V</b>放置方块搭掩体 / 垫脚</div>
+        <div><b>Z</b>切换放置的方块种类</div><div><b>触屏</b>「挖掘 / 放块」按钮，点底部方块栏换块</div>
+        <div><b>Esc</b>暂停 / 关闭背包</div>
+      </div>
+      <p style="color:var(--dim);font-size:13px;margin:12px 0 0">双枪槽 + 长刃：1 主枪、2 副枪、3 长刃，滚轮或鼠标侧键在双枪间切换；走近地面武器按 F 拾取并替换当前枪槽，被替换的枪会掉在原地。全部武器备弹无限（HUD 显示 ∞），换弹不消耗备弹，可在武器库查看每把枪的完整参数。触屏：摇杆推满疾跑，点「战术」按钮进入战术冲刺，点「滑铲 / 拾取 / 技能 / 背包 / 投掷 / 连杀」按钮完成对应动作，蹲下按钮按住生效、松开站起。玩法：团队竞技 5v5 与据点争夺带队友 AI、己方出生区与队伍比分；连杀 3 侦察无人机（小地图显敌）/ 5 空投补给箱 / 7 哨戒炮，按 4/5/6 释放；G 或鼠标中键投掷配装里的手雷或闪光弹；背包里有 5 套配装（主武器+副武器+近战+投掷物+被动），枪匠可改每把枪的 5 个配件并真实改变数值与外观；皮肤不再用金币购买，靠累计游玩时长解锁（专属 30 分钟起、神话 2–4 小时），在武器库/背包点「装备 / 卸下」。联机：主菜单「联机房间」创建房间后把 6 位房间码发给朋友（或复制邀请信息），你作主机，他们连进来一起打（需联网）。</p>
+    </div>
+  </div>
+</div>
+
+<!-- 死亡 -->
+<div id="deathOverlay" class="overlay hidden">
+  <div class="card">
+    <h2 style="color:var(--danger)">已被击倒</h2>
+    <div class="sub" id="killerInfo">重新部署中…</div>
+    <div id="respawnCount">2</div>
+    <div class="sub">秒后重新部署 · 复活附带 1.2 秒护盾 · 可切换配装（复活生效）</div>
+    <div class="death-presets" id="deathPresets"></div>
+  </div>
+</div>
+
+<!-- 暂停 -->
+<div id="pauseOverlay" class="overlay hidden">
+  <div class="card">
+    <h2>已暂停</h2>
+    <div class="sub" id="pauseInfo">方块练枪模拟器 · 星核竞技场</div>
+    <button class="big-btn primary" id="resumeBtn">继续战斗</button>
+    <div class="set-row"><label>灵敏度</label>
+      <input type="range" id="sens2" min="20" max="300" value="100"><span class="val" id="sens2Val">1.0</span></div>
+    <div class="set-row"><label>音量</label>
+      <input type="range" id="vol2" min="0" max="100" value="70"><span class="val" id="vol2Val">70</span></div>
+    <label class="check-row" style="justify-content:center"><input type="checkbox" id="fxToggle2" checked> 特效开关</label>
+    <button class="big-btn" id="pauseSettingsBtn">游戏设置</button>
+    <button class="big-btn" id="restartBtn">重新开始</button>
+    <button class="big-btn" id="quitBtn">返回主菜单</button>
+  </div>
+</div>
+
+<!-- 结算 -->
+<div id="endOverlay" class="overlay hidden">
+  <div class="card">
+    <h2 id="endTitle">胜利</h2>
+    <div class="sub" id="endSub"></div>
+    <div class="result-grid">
+      <div><b id="rKills">0</b><span>击杀</span></div>
+      <div><b id="rDeaths">0</b><span>死亡</span></div>
+      <div><b id="rAcc">0%</b><span>命中率</span></div>
+      <div><b id="rTime">0:00</b><span>用时</span></div>
+    </div>
+    <div id="endBoard" style="margin-bottom:14px"></div>
+    <button class="big-btn primary" id="againBtn">再来一局</button>
+    <button class="big-btn" id="endMenuBtn">返回主菜单</button>
+  </div>
+</div>
+
+<!-- 战绩榜 -->
+<div id="boardOverlay" class="overlay hidden" style="background:rgba(3,7,12,.55)">
+  <div class="card"><h2 style="font-size:24px">战绩榜</h2><div id="boardBox"></div></div>
+</div>
+
+
+
+<div id="backpackOverlay" class="overlay hidden">
+  <div class="card pack-card">
+    <div class="pack-head"><h2>背包</h2><span style="color:var(--dim);font-size:13px" id="packHint">B / Esc 关闭</span>
+      <div class="pack-stats" id="packStats"></div></div>
+    <div id="packBody"></div>
+    <div id="packMsg"></div>
+    <button class="big-btn primary" id="closePackBtn">关闭背包（B）</button>
+  </div>
+</div>
+
+<div id="gunsmithOverlay" class="overlay hidden">
+  <div class="card pack-card">
+    <div class="pack-head"><h2 id="gsTitle">枪匠</h2>
+      <span style="color:var(--dim);font-size:13px">5 个配件槽 · 改动真实影响数值与枪身外观 · 自动保存到背包配装</span></div>
+    <div id="gsBody"></div>
+    <button class="big-btn primary" id="closeGsBtn">完成改装</button>
+  </div>
+</div>
+
+<div id="netOverlay" class="overlay hidden">
+  <div class="card net-card">
+    <h2>联机房间</h2>
+    <div class="sub" style="text-align:center">你作主机创建房间，朋友用房间码连进来 · 最多 8 名真人 + AI 补位 · 需联网</div>
+    <div id="netStatus"></div>
+    <div id="netSteps"></div>
+    <div id="netDiagWrap"><div id="netDiag"></div><button id="copyDiagBtn" type="button">复制诊断信息</button></div>
+    <div id="netEntry">
+      <div class="set-row"><label>昵称</label>
+        <input class="text-input" id="netName" maxlength="12" placeholder="输入你的昵称"></div>
+      <button class="big-btn primary" id="createRoomBtn">创建房间（我是主机）</button>
+      <div class="net-row">
+        <input class="text-input" id="joinCode" maxlength="200" placeholder="输入 6 位房间码（可粘贴邀请信息）" autocomplete="off" autocapitalize="characters" spellcheck="false"
+          style="text-transform:uppercase;letter-spacing:.3em;text-align:center;font-weight:900">
+        <button class="big-btn" id="joinRoomBtn" style="margin:0">加入房间</button>
+      </div>
+      <button class="big-btn hidden" id="reconnectBtn">重新连接上次房间</button>
+      <button class="big-btn" id="joinMqttBtn">直接用备用通道加入（直连连不上时用）</button>
+      <p class="pack-note">联机双通道：优先 WebRTC 直连/中继；若你的网络把直连和中继都拦了（诊断里「本地候选：无」就是这种情况），会自动切换到备用通道（WebSocket 中继，和打开网页同类流量，国内网络也能通），不用做任何操作。主机负责模拟 AI 与命中判定。本版重点优化备用通道客机流畅度：移动本地预测不等待主机、其他玩家平滑插值、快照增量压缩、自动测速选最快中继站（延迟过高自动切换），对局左上角会显示当前延迟和通道。本版为华南路线优化：直连优先走华南就近节点（虎牙广州、芒果长沙、斗鱼武汉等），备用通道国内中继站优先测速、延迟接近时优先国内站，原有节点全部保留兜底。联机协议与 net5 版一致，朋友用 net5 旧版也能连（更旧版本连不上）；连接过程每一步都会显示在上方，连不上时把诊断小字截图发给对方。</p>
+    </div>
+    <div id="netLobby" class="hidden">
+      <div style="text-align:center;color:var(--dim);font-size:13px;letter-spacing:.3em">房间码</div>
+      <div class="room-code" id="roomCodeText">------</div>
+      <div class="net-row">
+        <input class="text-input" id="inviteLink" readonly>
+        <button class="big-btn" id="copyInviteBtn" style="margin:0;flex:0 0 128px">复制邀请信息</button>
+      </div>
+      <p class="pack-note" style="margin:2px 0 8px">邀请方式：把房间码（或复制的邀请信息）发给朋友，朋友打开游戏进「联机房间」输入房间码加入；在游戏链接后加 ?room=房间码 打开会自动填码。</p>
+      <div class="roster" id="rosterList"></div>
+      <div class="set-row"><label>模式</label>
+        <select id="netMode"><option value="arena">个人竞技</option><option value="tdm">团队竞技 5v5</option><option value="dom">据点争夺</option><option value="range">靶场练习</option></select></div>
+      <div class="set-row"><label>地图</label>
+        <select id="netMap"><option value="yard">装卸货场（写实 · 拓宽版）</option><option value="cabin">战斗小屋（室内 · 拓宽版）</option><option value="shipment">方块装卸货场（体素 · 拓宽版）</option><option value="arena">星核竞技场（大图）</option></select></div>
+      <div class="set-row"><label>AI 数量</label>
+        <input type="range" id="netAi" min="0" max="12" step="1" value="7"><span class="val" id="netAiVal">7</span></div>
+      <div class="set-row"><label>胜利击杀</label>
+        <input type="range" id="netKill" min="5" max="50" step="5" value="20"><span class="val" id="netKillVal">20</span></div>
+      <div class="set-row"><label>难度</label>
+        <select id="netDiff"><option value="easy">简单</option><option value="normal">中级</option><option value="hard">困难</option></select></div>
+      <button class="big-btn primary" id="netStartBtn">开始对局（主机）</button>
+      <div class="sub" id="netWaitText" style="text-align:center"></div>
+      <div id="netChatLog"></div>
+      <div class="net-row">
+        <input class="text-input" id="netChatInput" maxlength="120" placeholder="房间聊天…">
+        <button class="big-btn" id="netChatSend" style="margin:0;flex:0 0 96px">发送</button>
+      </div>
+      <button class="big-btn" id="leaveRoomBtn">离开房间</button>
+    </div>
+    <button class="big-btn" id="closeNetBtn">关闭面板</button>
+  </div>
+</div>
+
+<div id="chatBar" class="hidden">
+  <input class="text-input" id="chatInput" maxlength="120" placeholder="输入聊天内容，Enter 发送，Esc 关闭">
+  <button class="big-btn primary" id="chatSendBtn" style="margin:0;flex:0 0 92px">发送</button>
+</div>
+
+<div id="arsenalOverlay" class="overlay hidden">
+  <div class="card arsenal-card">
+    <h2 style="font-size:27px">武器库 / 配装</h2>
+    <div class="sub" style="text-align:center">选择主枪、副枪、长刃与涂装 · 点「枪匠」改装配件 · ✦ 专属 / ◆ 神话皮肤靠累计游玩时长解锁，点「装备 / 卸下」切换，纯外观不改变数值</div>
+    <div class="arsenal-tabs" id="arsenalTabs"></div>
+    <div class="arsenal-layout">
+      <div class="weapon-grid" id="weaponGrid"></div>
+      <div class="weapon-detail" id="weaponDetail"></div>
+    </div>
+    <button class="big-btn primary" id="closeArsenalBtn">完成配装</button>
+  </div>
+</div>
+<div id="settingsOverlay" class="overlay hidden">
+  <div class="card settings-card">
+    <h2 style="font-size:26px">游戏设置</h2>
+    <div class="sub" style="text-align:center">修改即时生效，并保存在本机浏览器</div>
+    <div class="set-tabs" id="setTabs"></div>
+    <div id="setPages"></div>
+    <button class="big-btn" id="resetSettingsBtn">恢复默认设置</button>
+    <button class="big-btn primary" id="closeSettingsBtn">完成</button>
+  </div>
+</div>
+<div id="errorBox"></div>
+<script src="three.js"></script>
+<script src="peerjs.min.js"></script><!-- 联机组件本地版；单文件版缺失时由 JS 自动从备用 CDN 加载 -->
+<script src="game.js"></script>
+</body>
+</html>

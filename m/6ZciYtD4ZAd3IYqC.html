@@ -1,0 +1,785 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/6ZciYtD4ZAd3IYqC/72524448686080-v180685/"><script>window.__TOY_META__={"toy_id":72524448686080,"author_mid":0,"room":false};window.__TOY_SLUG__="6ZciYtD4ZAd3IYqC";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72524448686080;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/6ZciYtD4ZAd3IYqC/72524448686080-v180685/index.html");}</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#141737">
+<title>米奥：节拍闪避</title>
+<link rel="icon" href="./media/icon-9f6c5b6c331b.webp">
+<link rel="stylesheet" href="./ui-409740910e0a.css">
+<script src="./video.js"></script>
+<script id="toySdk" async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="symbols"><defs>
+<symbol id="ic-play" viewBox="0 0 24 24"><path d="M6 3 Q6 1 8 2L22 11Q23 12 22 13L8 22Q6 23 6 21Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="ic-pause" viewBox="0 0 24 24"><path d="M7 5V19M17 5V19" stroke-width="5"/></symbol>
+<symbol id="ic-left" viewBox="0 0 24 24"><path d="M16 4L8 12L16 20" stroke-width="4"/></symbol>
+<symbol id="ic-right" viewBox="0 0 24 24"><path d="M8 4L16 12L8 20" stroke-width="4"/></symbol>
+<symbol id="ic-fast" viewBox="0 0 24 24"><path d="M3 5L10 12L3 19M13 5L20 12L13 19" stroke-width="3.8"/></symbol>
+<symbol id="ic-shirt" viewBox="0 0 24 24"><path d="M8 3Q12 11 16 3L22 6L20 12L18 11V21H6V11L4 12L2 6Z"/></symbol>
+<symbol id="ic-volume" viewBox="0 0 24 24"><path d="M3 9H6L11 4V20L6 15H3Z" fill="currentColor"/><path d="M15 8Q19 12 15 16M18 5Q25 12 18 19"/></symbol>
+<symbol id="ic-quiet" viewBox="0 0 24 24"><path d="M3 9H6L11 4V20L6 15H3Z" fill="currentColor"/><path d="M16 9L22 15M22 9L16 15"/></symbol>
+<symbol id="ic-expand" viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M3 15V21H9M15 21H21V15" stroke-width="2.8"/></symbol>
+<symbol id="ic-reduce" viewBox="0 0 24 24"><path d="M3 9H9V3M15 3V9H21M3 15H9V21M15 21V15H21" stroke-width="2.8"/></symbol>
+<symbol id="ic-cup" viewBox="0 0 24 24"><path d="M6 3H18V8C18 18 6 18 6 8Z" fill="#ffc235"/><path d="M6 5H2L3 9Q4 12 7 11M18 5H22L21 9Q20 12 17 11M12 16V21M7 21H17" /><path d="M9 6V8" stroke="#fff4ba"/></symbol>
+<symbol id="ic-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#5edef3"/><path d="M9 9C9 4 17 5 15 10Q14 12 12 13V14M12 17.25V17.35" stroke-width="2.6"/></symbol>
+<symbol id="ic-x" viewBox="0 0 24 24"><path d="M5 5L19 19M19 5L5 19" stroke-width="3.5"/></symbol>
+<symbol id="ic-note" viewBox="0 0 24 24"><path d="M8 17V6L21 3V15 M8 10L21 7"/><ellipse fill="currentColor" cx="5.5" cy="18" rx="3" ry="2.6"/><ellipse fill="currentColor" cx="18.5" cy="16" rx="3" ry="2.6"/></symbol>
+<symbol id="ic-paw" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><ellipse cx="3.3" cy="10" rx="2.4" ry="3.4" transform="rotate(-28 3.3 10)"/><ellipse cx="8.5" cy="5.4" rx="2.8" ry="3.7" transform="rotate(-11 8.5 5.4)"/><ellipse cx="15.5" cy="5.4" rx="2.8" ry="3.7" transform="rotate(11 15.5 5.4)"/><ellipse cx="20.8" cy="10" rx="2.45" ry="3.4" transform="rotate(28 20.8 10)"/><path d="M5 16C11 8 13 8 19 16Q23 24 12 21Q1 24 5 16Z"/></g></symbol>
+<symbol id="ic-refresh" viewBox="0 0 24 24"><path d="M20 10A8.4 8.4 0 1 0 19.5 16M21 4V10H15"/></symbol>
+<symbol id="ic-follow" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4.5"/><path d="M2 21Q2 14 9 14Q16 14 16 21ZM19 6V14M15 10H23"/></symbol>
+<symbol id="ic-like" viewBox="0 0 24 24"><path d="M3 10H7V21H3ZM7 10L10 6L11 2Q15 2 14 9H20Q23 9 21 14L19 20Q18 21 15 21H7Z"/></symbol>
+<symbol id="ic-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M6 8H18M12 9V18M7.5 12Q8 16 6 17M16 12L18 17"/></symbol>
+<symbol id="ic-star" viewBox="0 0 24 24"><path d="M12 2L15.3 8.25L22.5 9.25L17.3 14.4L18.5 21.5L12 18.2L5.5 21.5L6.7 14.4L1.5 9.25L8.7 8.25Z"/></symbol>
+<symbol id="ic-video" viewBox="0 0 24 24"><path d="M7 2L11 6M17 2L13 6M8 11V15M16 11V15"/><rect x="2" y="6" height="15" width="20" rx="4"/></symbol>
+<symbol id="ic-check" viewBox="0 0 24 24"><path d="M3 12L9 18L21 5" stroke-width="4"/></symbol>
+<symbol id="ic-padlock" viewBox="0 0 24 24"><path d="M6 10V7a6 6 0 0 1 12 0v3"/><rect x="3" y="10" width="18" height="12" rx="3"/><path d="M12 15v3"/></symbol>
+<symbol id="ic-clean" viewBox="0 0 48 48"><path fill="#f87436" stroke="#401f19" d="M11 28L7 45l11-4 6 5 6-5 11 4-4-17"/><path fill="#ffdb55" stroke="#fffae8" d="M24 2l6 4 8 1 2 7 5 6-4 7-3 7-8 1-6 5-7-5-7-1-3-7-4-7 5-6 2-7 8-1Z"/><circle cx="24" cy="20" r="12.5" fill="#c55408" stroke="#fff1a3"/><path d="M16 20l6 6 10-12" stroke="#fffec6" stroke-width="4.5"/></symbol>
+<symbol id="ic-gem" viewBox="0 0 48 48"><path d="M2 17L12 6h24l10 11-22 26Z" fill="#81fbff" stroke="#fff"/><path d="M3 18H16L24 42Z" fill="#6c54ff" stroke="none"/><path d="M45 18H32L24 42Z" fill="#e28cff" stroke="none"/><path d="M16 17L24 6 32 17Z" fill="#fcfffa" stroke="none"/><path d="M4 17H45M12 6l12 36L36 6" stroke="#f9faff" stroke-width="1.6"/><path d="M38 0L40 8 47 11 40 13 38 21 36 13 29 11 36 8Z" stroke="none" fill="white"/></symbol>
+</defs></svg>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="symbols"><defs>
+ <linearGradient id="opalEdge" x1="4%" y1="9%" x2="90%" y2="87%">
+  <stop stop-color="#fff"/><stop offset=".09" stop-color="#58fffa"/>
+  <stop offset=".18" stop-color="#719bff"/><stop offset=".29" stop-color="#ffb9ff"/>
+  <stop offset=".38" stop-color="#fff3b5"/><stop offset=".46" stop-color="white"/>
+  <stop offset=".54" stop-color="#76fffc"/><stop offset=".64" stop-color="#57b4ff"/>
+  <stop offset=".76" stop-color="#fbb5ff"/><stop offset=".88" stop-color="#edfaff"/><stop offset="1" stop-color="#41edff"/>
+ </linearGradient>
+ <linearGradient id="opalCore" x1="12%" y1="0%" x2="86%" y2="100%">
+  <stop stop-color="#6a31f5"/><stop offset=".23" stop-color="#2810a5"/><stop offset=".51" stop-color="#103ab3"/><stop offset=".8" stop-color="#b30aff"/><stop offset="1" stop-color="#331059"/>
+ </linearGradient>
+ <linearGradient id="opalFace" x1="20%" y1="0%" x2="33%" y2="100%">
+  <stop stop-color="#fff8fb"/><stop offset=".34" stop-color="#80fbff"/><stop offset=".46" stop-color="#5197ff"/><stop offset=".58" stop-color="#734dff"/><stop offset=".77" stop-color="#fa81ff"/><stop offset="1" stop-color="#fff4b3"/>
+ </linearGradient>
+ <linearGradient id="opalLetter" x1="0%" y1="0%" x2="0%" y2="100%">
+  <stop stop-color="#fff"/><stop offset=".43" stop-color="#f4ffff"/><stop offset=".49" stop-color="#baf8ff"/><stop offset=".5" stop-color="#71d4ff"/>
+  <stop offset=".82" stop-color="#e5d1ff"/><stop offset="1" stop-color="#fff"/>
+ </linearGradient>
+ <g id="cutJewel" stroke-linejoin="round">
+  <path d="M-59 -11L-38 -38H38L59 -11L0 49Z" fill="#5ea6ff" stroke="#171044" stroke-width="11"/>
+  <path d="M-59 -11L-38 -38H38L59 -11L0 49Z" fill="url(#opalFace)" stroke="white" stroke-width="6"/>
+  <path d="M-59 -11L-38 -38L-19 -11Z" fill="#80fffd"/>
+  <path d="M-38 -38L-19 -11L0 -38Z" fill="#37befd"/>
+  <path d="M0 -38L-19 -11H19Z" fill="#fff"/>
+  <path d="M0 -38L19 -11L38 -38Z" fill="#bdb6ff"/>
+  <path d="M38 -38L19 -11L59 -11Z" fill="#fff4cb"/>
+  <path d="M-59 -11H-19L0 49Z" fill="#7152ff"/>
+  <path d="M-59 -11L-33 1L0 49Z" fill="#c7faff"/>
+  <path d="M-19 -11L0 49L19 -11Z" fill="url(#opalFace)"/>
+  <path d="M-19 -11L0 49L0 -4Z" fill="#37d7ff" opacity=".74"/>
+  <path d="M59 -11H19L0 49Z" fill="#d233e9"/>
+  <path d="M59 -11L32 3L0 49Z" fill="#ffbcee"/>
+  <path d="M-38 -38L-19 -11L0 49L19 -11L38 -38M-59 -11H59M-19 -11L0 -38L19 -11" stroke="#fff" stroke-width="2.4" fill="none"/>
+  <path d="M-30 -51Q-29 -27 -5 -25Q-28 -24 -30 -1Q-32 -24 -55 -25Q-32 -27 -30 -51" fill="#fff"/>
+ </g>
+ <symbol id="ic-brilliant" viewBox="-69 -57 138 117"><use href="#cutJewel"/></symbol>
+ <g id="iceCorner" stroke-linejoin="round">
+  <path d="M-11 126L-14 18L17 -13L139 -10L61 0L40 17L9 47Z" fill="url(#opalCore)" stroke="#f2fdff" stroke-width="3"/>
+  <path d="M-12 114L-5 44L-39 11L-8 15L-28 -24L21 -9L17 -34L54 -4L107 -11L59 7L20 4L4 20L2 55Z" fill="url(#opalEdge)" stroke="#fff" stroke-width="2.5"/>
+  <path d="M9 5L17 -5L107 -11L54 2ZM7 9L-5 17L-12 103L2 46Z" fill="#7857f9"/>
+  <path d="M-9 16L-39 11L-7 37ZM17 -32L46 -9L21 -9Z" fill="#89f8ff"/>
+  <path d="M-28 -24L1 5L21 -9Z" fill="#ffb6ff"/>
+  <path d="M-28 -24L-9 16L1 5Z" fill="#64edff"/>
+  <path d="M-19 -14L-1 11L17 -4Z" fill="#fff"/>
+  <path d="M-6 148L2 57L6 47ZM150 -6L62 -1L42 7Z" fill="#fffffc"/>
+  <g transform="translate(7 8) rotate(-45) scale(.46)"><use href="#cutJewel"/></g>
+ </g>
+ <g id="crestWing" stroke-linejoin="round">
+  <path d="M5 14L-86 11L-146 -3L-124 -10L-181 -29L-149 -34L-208 -73L-84 -50L-21 -26Z" fill="url(#opalCore)" stroke="#e4ffff" stroke-width="4"/>
+  <path d="M-27 -8L-111 -26L-184 -61L-97 -46Z" fill="url(#opalEdge)"/>
+  <path d="M-99 -43L-180 -62L-121 -39Z" fill="#fff"/>
+  <path d="M-32 -1L-122 -15L-164 -29L-106 -23Z" fill="#b4edff"/>
+  <path d="M-54 10L-134 -4L-94 -8Z" fill="#f6ceff"/>
+ </g>
+ <g id="ic-crest">
+  <use href="#crestWing"/><use href="#crestWing" transform="scale(-1 1)"/>
+  <path d="M0 -94L17 -65L64 -80L53 -42L89 -27L34 -1H-34L-89 -27L-53 -42L-64 -80L-17 -65Z" fill="url(#opalFace)" stroke="#fff" stroke-width="3"/>
+  <g transform="translate(0 -35) scale(.83)"><use href="#cutJewel"/></g>
+  <path d="M-171 -7L-141 -17H141L171 -7L146 14L156 35L0 50L-156 35L-146 14Z" fill="#0c0a3b" stroke="url(#opalEdge)" stroke-width="6"/>
+  <path d="M-148 -8L-118 -11H117L149 -8L123 11L141 29L0 39L-141 29L-123 11Z" fill="url(#opalCore)"/>
+  <text x="0" y="26" font-family="Impact,Arial Black,sans-serif" letter-spacing="1.8" font-size="42" font-weight="900" text-anchor="middle" textLength="255" lengthAdjust="spacingAndGlyphs" transform="skewX(-9)" paint-order="stroke" stroke="#17113a" stroke-width="5.4" fill="url(#opalLetter)">ALL PERFECT</text>
+ </g>
+</defs></svg>
+
+<div id="root" data-route="home">
+ <div class="sky" aria-hidden="true"><div class="beam"></div><div class="dash"></div><div class="dots"></div><div class="bolt"></div></div>
+ <div class="safe" id="safe">
+  <div id="bootWait" role="status"><span><svg class="icon" aria-hidden="true"><use href="#ic-paw"/></svg></span><b>正在放上唱片</b><a href="">等待太久？重新加载</a><noscript>请用启用 JavaScript 的浏览器打开</noscript></div>
+  <div class="layout" id="layout" hidden>
+   <nav id="utilities">
+    <button class="disc-button" id="mute" title="静音" aria-label="静音"><svg class="icon" aria-hidden="true"><use href="#ic-volume"/></svg></button>
+    <button class="disc-button" id="expand" aria-label="全屏" title="全屏"><svg class="icon" aria-hidden="true"><use href="#ic-expand"/></svg></button>
+   </nav>
+   <section id="home" class="page" aria-label="主界面">
+    <div class="headliner" id="homeBand">
+     <div class="heroDisc" aria-hidden="true"></div><i id="recordPulse" aria-hidden="true"></i>
+     <img id="bandArt" alt="戴耳机的米奥亮出肉垫，背后是五位对手" data-img="headliner" fetchpriority="high" draggable="false">
+    </div>
+    <div class="heroMenu">
+     <h1><img data-img="logo" fetchpriority="high" alt="米奥：节拍闪避" draggable="false"></h1>
+     <button class="chunk primary" id="choose"><svg class="icon" aria-hidden="true"><use href="#ic-play"/></svg><b>开始游戏</b><span><svg class="icon" aria-hidden="true"><use href="#ic-fast"/></svg></span></button>
+     <div class="subButtons">
+      <button class="chunk paper" id="toRanks"><svg class="icon" aria-hidden="true"><use href="#ic-cup"/></svg><b>排行榜</b></button>
+      <button class="chunk paper" id="toHelp"><svg class="icon" aria-hidden="true"><use href="#ic-help"/></svg><b>怎么玩</b></button>
+     </div>
+    </div>
+    <button id="musicCue" type="button" hidden><i><svg class="icon" aria-hidden="true"><use href="#ic-note"/></svg></i><b id="musicAction">点击开启音乐</b><svg class="icon" aria-hidden="true"><use href="#ic-play"/></svg></button>
+    <div class="edition"><i></i><span id="edition"></span></div>
+   </section>
+   <section id="deck" class="page" aria-label="选曲" hidden>
+    <canvas id="deckFx" aria-hidden="true"></canvas>
+    <div class="deckTop">
+     <button class="disc-button" id="homeBtn" aria-label="返回主界面"><svg class="icon" aria-hidden="true"><use href="#ic-left"/></svg></button>
+     <h2>选曲</h2>
+     <span class="index"><strong id="trackNo">01</strong> / 10</span>
+     <i class="headLine"></i>
+     
+     <button class="rankTab" id="albumRanks"><svg class="icon" aria-hidden="true"><use href="#ic-cup"/></svg><b>排行榜</b></button>
+    </div>
+    <div class="recordZone" id="recordZone">
+     <div class="sleeves" id="sleeves" aria-label="专辑封面"></div>
+     <div id="crystalMount" aria-hidden="true">
+ <svg class="crystalEdge" viewBox="0 0 512 512" fill="none" stroke-linejoin="round">
+  <rect x="-9" y="-9" width="530" height="530" rx="6" stroke="#131545" stroke-width="18"/>
+  <rect x="-9" y="-9" width="530" height="530" rx="6" stroke="url(#opalEdge)" stroke-width="15"/>
+  <rect x="-6" y="-6" width="524" height="524" rx="5" stroke="url(#opalCore)" stroke-width="5"/>
+  <rect x="-1.5" y="-1.5" width="515" height="515" rx="3" stroke="white" stroke-width="3"/>
+  <rect x="-11" y="-11" width="534" height="534" rx="6" class="glossPath" stroke="white" stroke-width="8" stroke-dasharray="46 12 6 5 8 457"/>
+  <use href="#iceCorner"/>
+  <use href="#iceCorner" transform="translate(512) scale(-1 1)"/>
+  <use href="#iceCorner" transform="translate(0 512) scale(1 -1)"/>
+  <use href="#iceCorner" transform="translate(512 512) scale(-1 -1)"/>
+  <g transform="translate(-8 256) rotate(-90) scale(.28)"><use href="#cutJewel"/></g>
+  <g transform="translate(520 256) rotate(90) scale(.28)"><use href="#cutJewel"/></g>
+ </svg>
+ <svg class="crystalCrest" viewBox="-225 -98 450 157"><use href="#ic-crest"/></svg>
+ <i></i><i></i><i></i><i></i><i></i><i></i>
+</div>
+
+     <div class="record"><div class="grooves"></div><div class="label"><i></i><svg class="icon" aria-hidden="true"><use href="#ic-paw"/></svg></div></div>
+     <button id="prev" aria-label="上一张专辑" class="turn"><svg class="icon" aria-hidden="true"><use href="#ic-left"/></svg></button>
+     <button id="next" aria-label="下一张专辑" class="turn"><svg class="icon" aria-hidden="true"><use href="#ic-right"/></svg></button>
+    </div>
+    <div class="trackStrip">
+     <button id="audition" aria-label="播放或暂停试听"><svg class="icon" aria-hidden="true"><use href="#ic-volume"/></svg></button>
+     <div id="wave" aria-hidden="true"></div><span id="auditionTxt">试听</span>
+    </div>
+    <div class="tape" id="tape" aria-label="选择专辑"></div>
+    <div id="songInfo" aria-live="polite">
+     <div class="opponent"><i id="sideMark"></i><span>VS</span><b id="artist"></b><em id="opponentRole" hidden></em></div>
+     <h2 id="stageName"></h2>
+     <h3><svg class="icon" aria-hidden="true"><use href="#ic-note"/></svg><span id="trackName"></span></h3>
+     <p><span id="genre"></span><i></i><span id="tempo"></span><i></i><span id="duration"></span></p>
+    </div>
+    <div class="trackStats">
+      <div class="difficulty"><span>难度</span><b id="stars"></b><strong id="starCount" hidden></strong></div>
+      <div class="personal" title="这首曲目的最高通关分数"><span>历史最高分<small id="bonusTag" hidden>联网榜</small></span><div class="bestLine"><b id="personalBest"></b><div id="medal" hidden></div></div></div>
+      <div class="beatChip"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12H6L9 3L14 21L17 12H23"/></svg><span id="beatRule"></span></div>
+    </div>
+    <div class="model">
+     <div class="plinth"></div>
+     <canvas width="660" height="600" id="model" aria-label="米奥换装展示"></canvas>
+     <button id="patMio" type="button" aria-label="摸摸米奥的头"></button>
+     <div id="mioReply" role="status" hidden></div>
+     <button id="lostDisc" aria-label="取出隐藏唱片" title="隐藏唱片" hidden></button>
+     <div class="costume"><svg class="icon" aria-hidden="true"><use href="#ic-shirt"/></svg><span id="skin"></span></div>
+    </div>
+    <div id="zeroReveal" hidden role="dialog" aria-modal="true" aria-labelledby="lostTitle">
+ <div class="lostAura"></div>
+ <button id="shutZero" aria-label="放回唱片" type="button">×</button>
+ <button type="button" id="playLost" aria-label="点唱片进入隐藏曲">
+  <span class="zeroRing"><i></i><em>00</em></span>
+ </button>
+ <div class="zeroNotes">
+  <small>NO. 00　 /　隐藏唱片</small>
+  <h2 id="lostTitle">谢谢你来过</h2>
+  <p id="lostCredit"></p>
+  <button type="button" id="enterZero"><svg class="icon" aria-hidden="true"><use href="#ic-play"/></svg> 点唱片进入</button>
+ </div>
+</div>
+
+    <div class="actions">
+     <button id="flipSide" hidden type="button">
+      <i class="turnIcon" aria-hidden="true"><img alt="" id="otherCover">
+       <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 33A27 27 0 0 1 49 11L55 17M55 6V17H44M59 31A27 27 0 0 1 15 53L9 47M9 58V47H20"/></svg>
+      </i>
+      <svg class="icon" aria-hidden="true"><use href="#ic-padlock"/></svg><span><small id="sideTarget"></small><b id="flipText">翻面挑战</b></span>
+     </button>
+     <button id="fight"><svg class="icon" aria-hidden="true"><use href="#ic-paw"/></svg><b>开始游戏</b><svg class="icon" aria-hidden="true"><use href="#ic-fast"/></svg></button>
+    </div>
+   </section>
+  </div>
+  <section id="active" hidden>
+   <div class="arena">
+    <main id="frame" aria-label="米奥：节拍闪避">
+<div id="board"><canvas id="scene" width="1600" height="900" tabindex="0" aria-label="米奥与对手的节奏对决。在选曲标明的那一拍点屏幕闪避。闪避积攒 LINK，失误清空。对手破防后连续点按。">需要支持 Canvas 和 Web Audio 的浏览器。</canvas>
+<button id="skipLesson" hidden type="button" aria-label="跳过教程" title="跳过教程">跳过教程 <svg viewBox="0 0 28 25" aria-hidden="true"><path d="M3 4L12 12.5 3 21M14 4L23 12.5 14 21" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="4" fill="none"/></svg></button>
+</div>
+<div id="status">正在调音…</div><div class="sr" id="reader" aria-live="polite"></div>
+</main>
+
+    <canvas id="diamondFall" aria-hidden="true" hidden></canvas>
+    <button id="reveal" hidden><svg class="awardCrest" viewBox="-225 -98 450 157" aria-hidden="true"><use href="#ic-crest"/></svg><img alt="" id="revealCover"><span><strong id="revealText"></strong><small id="revealTitle"></small></span><svg class="icon" aria-hidden="true"><use href="#ic-right"/></svg></button>
+    <div id="matchTools" role="group" aria-label="对局控制">
+     <button type="button" id="gameMute" aria-label="静音"><svg class="icon" aria-hidden="true"><use href="#ic-volume"/></svg></button>
+     <button type="button" id="pauseGame" aria-label="暂停游戏"><svg class="icon" aria-hidden="true"><use href="#ic-pause"/></svg></button>
+     <button type="button" id="gameFull" aria-label="全屏"><svg class="icon" aria-hidden="true"><use href="#ic-expand"/></svg></button>
+    </div>
+    <div id="matchActions" hidden>
+     <div class="roundCard">
+      <div class="roundHead">
+       <div class="roundRecord"><img id="roundCover" alt=""></div>
+       <div class="roundName"><span id="roundChapter"></span><strong id="roundSong"></strong></div>
+       <span class="roundWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <button id="resumeGame" type="button"><svg class="icon" aria-hidden="true"><use href="#ic-play"/></svg><strong id="resumeText">继续游戏</strong><svg class="icon" aria-hidden="true"><use href="#ic-fast"/></svg></button>
+      <button type="button" class="chip" id="returnSong"><svg class="icon" aria-hidden="true"><use href="#ic-left"/></svg><strong id="exitText">选曲</strong></button>
+      <button type="button" class="chip" id="battleRank"><svg class="icon" aria-hidden="true"><use href="#ic-cup"/></svg><strong>榜单</strong></button>
+      <button type="button" class="chip" id="retryPost" hidden>重新提交</button>
+      <span id="reported" role="status"></span>
+      <button type="button" class="chip" id="replayGame"><svg class="icon" aria-hidden="true"><use href="#ic-refresh"/></svg><strong id="replayText">再来一局</strong></button>
+     </div>
+    </div>
+   </div>
+  </section>
+ </div>
+ <div id="backdrop" aria-hidden="true"><div class="poster"></div><div class="poster"></div><div class="rays"></div><div class="dots"></div></div>
+ <dialog id="panel" aria-labelledby="panelTitle">
+   <div class="panelBar"><div class="labelIcon" id="panelIcon"></div><h2 id="panelTitle"></h2>
+    <button id="dismiss" class="disc-button" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#ic-x"/></svg></button>
+   </div>
+   <div id="gate" class="pane" hidden>
+    <div class="gateIntro"><img id="gateCover" alt=""><div><label id="gateHint">本曲挑战</label><h3 id="gateSong"></h3></div></div>
+    <p id="gateInfo"></p>
+    <div class="seals">
+     <div><svg class="icon" aria-hidden="true"><use href="#ic-follow"/></svg><b>关注</b><em></em></div>
+     <div><svg class="icon" aria-hidden="true"><use href="#ic-like"/></svg><b>点赞</b><em></em></div>
+     <div><svg class="icon" aria-hidden="true"><use href="#ic-coin"/></svg><b>投币</b><em></em></div>
+     <div><svg class="icon" aria-hidden="true"><use href="#ic-star"/></svg><b>收藏</b><em></em></div>
+    </div>
+    <div class="response" id="gateStatus" role="status"></div>
+    <div class="gateControls"><button class="chunk paper" id="visit"><svg class="icon" aria-hidden="true"><use href="#ic-video"/></svg><b>去视频页</b></button><button class="chunk primary" id="recheck"><svg class="icon" aria-hidden="true"><use href="#ic-refresh"/></svg><b>重新检测</b></button></div>
+    <button class="textBtn" id="freeWatch">观看免费玩法演示 <svg class="icon" aria-hidden="true"><use href="#ic-right"/></svg></button>
+   </div>
+   <div id="ranks" class="pane" hidden>
+    <div class="rankNav">
+     <button id="rankPrev" class="naked" aria-label="上一关"><svg class="icon" aria-hidden="true"><use href="#ic-left"/></svg></button>
+     <img id="rankCover" alt="">
+     <span id="rankSong"></span>
+     <button id="rankNext" class="naked" aria-label="下一关"><svg class="icon" aria-hidden="true"><use href="#ic-right"/></svg></button>
+    </div>
+    <div class="periods" aria-label="排行周期"><button id="day" aria-pressed="true">本日榜</button><button id="week" aria-pressed="false">本周榜</button></div>
+    <div class="rankHeader"><span>名次</span><span id="rankCol">玩家</span><span>积分</span></div>
+    <div id="rows" aria-live="polite"></div>
+    <div id="mine"></div>
+    <div class="rankFoot"><span id="rankNote"></span><button class="naked" id="rankRefresh" aria-label="刷新排行榜"><svg class="icon" aria-hidden="true"><use href="#ic-refresh"/></svg></button></div>
+   </div>
+   <div id="guide" class="pane" hidden>
+    <div class="demo">
+     <video id="lessonFilm" aria-label="下班倒计时实机示范。第七拍点屏幕闪避，破防后连点。" playsinline webkit-playsinline loop preload="none" disablepictureinpicture disableremoteplayback></video>
+     <button id="playPreview" type="button" aria-label="播放实机示范" hidden><svg class="icon" aria-hidden="true"><use href="#ic-play"/></svg></button>
+     <button id="demoMute" class="disc-button" aria-label="切换演示声音"><svg class="icon" aria-hidden="true"><use href="#ic-volume"/></svg></button>
+    </div>
+    <div class="tips">
+     <p><b>01</b><span>示范曲数到<strong>第 7 拍</strong>点一下屏幕闪避。其他曲目看选曲页的拍数。</span></p>
+     <p><b>02</b><span>闪避积攒 LINK，最高 <strong>5×</strong>。失误扣一颗心，倍率重置。</span></p>
+     <p><b>03</b><span>对手破防后，看到「反击开始」就<strong>连点屏幕</strong>反击。</span></p>
+    </div>
+    <button id="guideGo" class="chunk primary"><svg class="icon" aria-hidden="true"><use href="#ic-play"/></svg><b>去选曲</b></button>
+   </div>
+ </dialog>
+ <div class="cover" hidden id="loading"><div class="loader"></div><b id="loadMsg">正在放上唱片</b><button id="cancelLoad" class="chip">返回选曲</button></div>
+ <div id="toast" hidden role="status"></div>
+</div>
+<script src="./play-6c73323c44c5.js"></script>
+</body></html>

@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><base href="https://www.bilibilitoy.com/toy/yuanyingrun/72416755729408-v181004/"><script>window.__TOY_META__={"toy_id":72416755729408,"author_mid":0,"room":false};window.__TOY_SLUG__="yuanyingrun";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72416755729408;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/yuanyingrun/72416755729408-v181004/index.html");}</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#173f45">
+<title>元婴快跑 · 山野斗法</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect fill='%2320484b' width='64' height='64' rx='16'/%3E%3Ctext x='4' y='52' font-size='55' fill='%23ffe0a4'%3E元%3C/text%3E%3C/svg%3E">
+<link rel="preload" href="./round.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="./style.css">
+<script id="toy-sdk" async src="https://s1.hdslb.com/bfs/seed/toy/app/sdk/toy-sdk.js"></script>
+<script defer src="./game-14a9d3d58f25bdde.js"></script>
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body data-screen="home">
+<svg aria-hidden="true" id="symbols" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8q4 4 0 8m3-11q6 7 0 14"/></symbol>
+<symbol id="i-quiet" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6m0-6-5 6"/></symbol>
+<symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+<symbol id="i-minimize" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/></symbol>
+<symbol id="i-group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M1.5 20c0-8.4 15-8.4 15 0M16 4a4 4 0 010 8m2 2c2.5.6 4.2 2.5 4.2 5.6"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="13" rx="3"/><path d="M8 4h9q3 0 3 3v10"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1Zm0 0v14M5 9h4m6 0h4m-14 4h4m6 0h4"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="m11 4-8 8 8 8m-8-8h18"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M5 5l14 14m0-14L5 19"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-hills" viewBox="0 0 24 24"><path d="M2 20 10 5l8 15ZM14 12l3-4 5 12h-4M7.2 10.5l2.6 2.1 2.7-2.4"/><circle cx="18" cy="4" r="1.9"/></symbol>
+<symbol id="i-replay" viewBox="0 0 24 24"><path d="m2 5 1 6 6-1M3 11a9 9 0 1 1 2 7"/></symbol>
+<symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 1Q13 11 23 12Q13 13 12 23Q11 13 1 12Q11 11 12 1"/></symbol>
+<symbol id="i-dice" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 7h.01M17 7h.01M12 12h.01M7 17h.01M17 17h.01" stroke-width="3"/></symbol>
+<symbol id="i-keys" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="15" rx="3"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12.5h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 16h8"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M6 4Q6 1 9 3L21 10Q24 12 21 14L9 21Q6 23 6 20Z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-paw" viewBox="0 0 28 28"><g fill="currentColor" stroke="none" transform="rotate(-14 14 14)"><ellipse cx="4" cy="12" rx="3.2" ry="4.2"/><ellipse cx="10" cy="6.5" rx="3.2" ry="4.2"/><ellipse cx="18.1" cy="6.5" rx="3.2" ry="4.2"/><ellipse cx="24" cy="12" rx="3.2" ry="4.2"/><path d="M4 21Q5 18 10 14Q14 10 18 14Q27 21 22 25C20 27 17 24 14 24C10 24 9 27 6 25Q3 24 4 21Z"/></g></symbol>
+</defs></svg>
+<canvas id="inkSky" aria-hidden="true"></canvas>
+<canvas id="stage" aria-hidden="true"></canvas>
+<canvas id="marks" aria-hidden="true"></canvas>
+<canvas id="inkPaper" aria-hidden="true"></canvas>
+<button id="skipFilm" type="button">跳过 <svg><use href="#i-next"/></svg></button>
+<div id="arrival" hidden tabindex="0" role="button" aria-label="切换斗法提示">
+  <strong id="travelName"></strong>
+  <div id="lessonPic" aria-hidden="true"></div>
+  <div id="lessonTitle" aria-live="polite"></div>
+  <span id="lessonInfo"></span>
+  <div id="travelBar"><span id="trailHeads"></span><b aria-hidden="true"><i></i></b><span id="loadText">入场中…</span></div>
+  <div id="tipTouch"><svg><use href="#i-paw"/></svg>点击屏幕切换提示<svg><use href="#i-next"/></svg></div>
+</div>
+<section id="home" class="scene" tabindex="-1">
+ <div class="home-art"><div id="welcomeMark" role="status"></div></div><div class="wash"></div>
+ <main class="home-menu">
+  <h1 id="brand" aria-label="元婴快跑"></h1>
+  <div class="home-actions">
+   <button id="quick" class="primary"><svg aria-hidden="true"><use href="#i-play"/></svg>快速开战</button>
+   <button id="online" class="secondary"><svg aria-hidden="true"><use href="#i-group"/></svg>联机斗法</button>
+  </div>
+  <div class="home-tools">
+   <button id="practice" class="text-button"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.7"/><circle cx="12" cy="12" r="5"/><path d="M12 12L21 3M16 8V4L19 1V5H23L20 8Z"/></svg>木桩试招</button>
+   <button id="guide" class="text-button"><svg aria-hidden="true"><use href="#i-book"/></svg>斗法指南</button>
+  </div>
+ </main>
+</section>
+<section id="lobby" class="scene" tabindex="-1">
+ <button class="back plain" id="lobbyBack"><svg><use href="#i-back"/></svg>返回</button>
+ <main class="partyPaper paper">
+    <header class="row"><h2>联机斗法</h2><span id="roomLabel"><svg><use href="#i-dice"/></svg>随机地图</span></header>
+   <div id="netSetup" hidden>
+    <div id="modeSet" class="tabs row" role="group" aria-label="匹配模式"></div>
+    <div class="row teamShelf">
+     <div class="partyFaces" id="partyFaces"></div>
+     <button id="friends" class="netLink"><svg><use href="#i-group"/></svg>好友组队</button>
+     <button id="exitParty" class="netLink" hidden>离队</button>
+    </div>
+    <div class="row lobbyFacts"><span id="matchHint"></span><button id="roomCode" title="复制队伍码"></button></div>
+    <button id="queue" class="primary"></button>
+    <div class="lobbyFoot"><strong>匹配后选择修士</strong>　满 30 秒由电脑补位</div>
+    <div id="incoming" hidden><span id="fromWho"></span><button id="joinFriend">入队</button><button id="decline">忽略</button></div>
+   </div>
+ </main>
+</section>
+<section id="pick" class="scene" tabindex="-1">
+ <button class="back plain" id="pickBack"><svg><use href="#i-back"/></svg>返回</button>
+ <div aria-hidden="true" id="speedInk" hidden>
+  <svg viewBox="0 0 500 500" preserveAspectRatio="xMidYMid meet" focusable="false">
+   <defs>
+    <path id="auspiciousCloud" d="M0 29h53c11 0 14-10 6-14-5-3-12 1-13 5m-28 5c10 0 9-10 19-10 2 0 4 0 5 1C49-2 76 2 79 17c7-3 14 1 14 7h25M77 33h28m-77 2h17" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path id="bambooLeafTrace" d="M0 0Q13-15 40-16 9-12 0 0Z"/>
+   </defs>
+   <g class="ink-edge" fill="#265858">
+    <path d="M102 409Q15 329 43 205C58 139 108 75 183 60 90 90 62 169 59 198Q83 98 209 57 117 94 83 194L99 161Q61 252 99 337L85 311Q91 339 118 368L103 360 127 388 111 378 145 414 104 393 136 426 93 397Z"/>
+    <path fill="#153f43" d="M72 133Q21 227 47 306C17 243 37 183 72 133M57 342Q74 384 103 401Q75 380 57 342M60 274Q61 335 98 375Q61 328 60 274"/>
+    <path fill="#39756b" d="M330 57C421 69 480 187 446 288Q482 145 330 57M385 99C432 134 451 186 435 253Q440 152 385 99M442 303Q429 364 369 403L387 381 363 391 380 374 353 392Q409 345 429 277L424 320Z"/>
+    <circle cx="40" cy="328" r="4"/><circle cx="48" cy="342" r="2.3"/><circle cx="103" cy="119" r="2.9"/><circle cx="359" cy="397" r="2.1"/><circle cx="453" cy="245" r="3.6"/>
+   </g>
+   <g class="gold-paper" fill="none" stroke="#ffe0a0">
+    <path stroke-width="2.1" d="M180 430A196 196 0 0 1 198 62M318 67A196 196 0 0 1 387 388"/>
+    <path stroke-width=".9" d="M47 266A203 203 0 0 1 206 52M439 326A203 203 0 0 1 396 389"/>
+    <use href="#auspiciousCloud" x="-8" y="295" stroke-width="3"/>
+    <use href="#auspiciousCloud" x="357" y="133" stroke-width="3"/>
+    <use href="#auspiciousCloud" x="8" y="141" stroke-width="2"/>
+   </g>
+   <g class="bamboo-print" fill="currentColor">
+    <path d="M-6 231Q61 130 134 130Q51 147-6 238M488 398Q452 342 399 338Q454 348 488 402"/>
+    <path d="M27 192Q28 156 68 112Q59 147 27 192M64 157Q70 134 114 113Q89 142 64 157M43 181Q75 163 116 169Q88 177 43 181M74 156Q108 139 146 146Q129 154 74 156M40 179Q15 160 17 126Q35 143 40 179M100 166Q124 162 133 169Z"/>
+    <use href="#bambooLeafTrace" transform="translate(451 365) rotate(170) scale(1.2 1.8)"/>
+    <use href="#bambooLeafTrace" transform="translate(435 353) rotate(208) scale(1.37 1.94)"/>
+    <use href="#bambooLeafTrace" transform="translate(437 354) rotate(273) scale(1.26 2.1)"/>
+   </g>
+  </svg>
+ </div>
+ <div id="spinArea" title="拖动旋转" aria-hidden="true"></div>
+ <div id="previewOptions">
+    <div class="preview-top">
+     <svg class="ink-title" viewBox="0 0 256 60" preserveAspectRatio="none" aria-hidden="true">
+      <path fill="#d6ab64" d="M17 19Q90 7 234 7L238 11Q134 8 17 19M31 48Q127 44 230 44L221 48 240 47Q180 51 28 54Z"/>
+      <path fill="#193c3e" d="M23 15Q90 7 216 7L245 11 222 13 245 15 235 19 252 22 241 23 245 26 232 28 242 31 235 35 249 37 226 39 238 41 223 43 231 46Q129 46 23 51L36 47 6 47 25 44 6 43 20 39 11 37 20 31 2 30 19 27 9 25 22 23 12 21 44 16 14 18Z"/>
+      <path fill="#497467" d="M17 16Q94 5 178 10L76 13 63 14ZM44 45Q120 39 225 44L193 45Q122 44 44 45"/>
+      <path stroke="#d7af67" stroke-width="1" fill="none" d="M45 27h8M199 30h10M32 51Q156 46 215 48"/>
+      <path fill="#f6cd84" d="m47 32 6-7 7 7-7 6zm3 0 3 3 4-3-4-4z" fill-rule="evenodd"/>
+     </svg>
+     <span id="previewName"></span>
+     <svg class="paw-seal" viewBox="0 0 32 32" aria-hidden="true">
+      <path fill="#c3462b" d="M1 2L14 1 30 2 31 17 30 30 15 31 2 30Z"/>
+      <path fill="none" stroke="#ffe7b7" stroke-width="1.2" d="M4 4H28V28H4Z"/>
+      <g fill="#fff2d4"><path d="M9 21C9 17 14 13 16 13S23 18 23 21C23 26 19 23 16 23S9 26 9 21"/><ellipse cx="9" cy="13" rx="2.1" ry="3"/><ellipse cx="16" cy="9.5" rx="2.5" ry="3"/><ellipse cx="23" cy="13" rx="2.1" ry="3"/></g>
+     </svg>
+    </div>
+ </div>
+ <main class="picker paper" aria-labelledby="lineupTitle">
+    <header class="row">
+      <div><h2 id="lineupTitle" aria-live="polite">选只灵兽</h2><div id="pickDots" aria-hidden="true"></div></div>
+      <button class="text-button" id="random" title="随机更换这一项"><svg><use href="#i-dice"/></svg>随缘</button>
+    </header>
+    <div id="pickPages">
+      <div class="pick-page" data-choice="animal">
+        <div class="choices row" id="animals" role="group" aria-label="选择灵兽"></div>
+        <div id="catchphrase" class="pick-hint" aria-live="polite"></div>
+      </div>
+      <div class="pick-page" data-choice="job" hidden>
+        <div class="choices row" id="jobs" role="group" aria-label="选择功法"></div>
+        <div class="pick-info"><b id="moveName"></b><span id="artPair"></span><span id="moveHelp"></span></div>
+      </div>
+      <div class="pick-page map-select" data-choice="map" hidden>
+        <div class="choices row" id="maps" role="group" aria-label="选择场地"></div>
+        <div class="row place-intro"><span id="mapCaption"></span><button id="inspect" title="查看场地全景"><svg><use href="#i-hills"/></svg>全景</button></div>
+      </div>
+      <div class="pick-page bots" data-choice="count" hidden>
+        <div id="opponents" aria-hidden="true"></div>
+        <div class="row tabs" id="counts" role="group" aria-label="电脑人数"></div>
+        <div class="pick-hint" id="crowd"></div>
+      </div>
+      <div class="pick-page bots" data-choice="difficulty" hidden>
+        <div class="choices row" id="levels" role="group" aria-label="对手难度"></div>
+        <div class="pick-hint" id="battleBrief"></div>
+      </div>
+    </div>
+    <div id="netChoice" hidden>
+      <div class="battlefield">
+        <div id="matchVista" aria-hidden="true"></div>
+        <div><h3 id="matchMap"></h3><small id="matchRule"></small></div>
+        <strong id="chooseTime" role="timer">30</strong>
+      </div>
+      <div id="draftRow" aria-label="本场修士"></div>
+    </div>
+    <button id="nextChoice" class="primary"><span></span><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+    <button class="primary" id="lockIn" hidden>确认出战</button>
+    <button id="play" class="primary" hidden><svg aria-hidden="true"><use href="#i-play"/></svg><span id="playLabel">开战</span><small id="vsCount"></small></button>
+ </main>
+</section>
+<section id="tour" class="scene" tabindex="-1" aria-label="场地全景">
+ <div id="panArea" aria-hidden="true"></div>
+ <button id="tourBack" class="back plain"><svg><use href="#i-back"/></svg>返回选择</button>
+ <div class="tour-controls">
+   <button class="round" id="prevMap" aria-label="上一处场地" aria-keyshortcuts="A"><svg><use href="#i-next"/></svg></button>
+   <div class="tour-label" aria-live="polite"><div id="tourName"></div><div id="tourTag"></div></div>
+   <button class="round" id="nextMap" aria-label="下一处场地" aria-keyshortcuts="D"><svg><use href="#i-next"/></svg></button>
+ </div>
+ <div class="tour-gaze"><span>拖动环视 · 滚轮缩放</span><button id="focusMap" class="plain" aria-keyshortcuts="Space"><svg><use href="#i-hills"/></svg><span>看近景</span></button></div>
+</section>
+<section id="match" class="scene" tabindex="-1">
+ <div id="sparring" hidden>
+   <div class="dummy-controls">
+     <div id="trialRanks" role="group" aria-label="试招境界">
+       <button data-tier="0">凝气</button><button data-tier="1">筑基</button><button data-tier="2">结丹</button><button data-tier="3">元婴</button>
+     </div>
+     <button id="repin" title="重置位置、血量、冷却和连击"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 .5 5M4 4v6h6"/></svg>重置</button>
+     <button id="parry" aria-pressed="false" title="木桩每隔三秒挥击，可练习格挡和回血"><svg aria-hidden="true"><use href="#i-paw"/></svg><span>还手</span></button>
+   </div>
+   <div id="trialStatus" hidden>
+    <span>单次<b id="trialDmg">0</b></span><span>连击<b id="trialCount">0</b></span><span>总伤<b id="trialSum">0</b></span>
+   </div>
+ </div>
+ <div id="linkStatus" hidden role="status"></div>
+ <div id="sight" hidden aria-hidden="true">
+  <svg viewBox="-25 -25 50 50" fill="none" stroke-linecap="round" stroke-linejoin="round">
+   <defs>
+    <path id="sightCurve" d="M5.6 -12.5A13.7 13.7 0 0 1 12.5 -5.6"/>
+    <path id="sightLeaf" d="M0 -8.9Q-1.1 -13.2 -4.2 -17.2L0 -21.9 4.2 -17.2Q1.1 -13.2 0 -8.9Z"/>
+    <g id="sightQuarter">
+     <use href="#sightCurve" stroke="#342034" stroke-width="5.4"/>
+     <use href="#sightCurve" stroke="#fffce6" stroke-width="2.3"/>
+     <use href="#sightLeaf" fill="currentColor" stroke="#342034" stroke-width="2"/>
+     <path d="M-1.47 -17.4 0 -19.12 1.47 -17.4" stroke="#fffce6" stroke-width="1.51"/>
+    </g>
+   </defs>
+   <g class="ring">
+    <use href="#sightQuarter"/><use href="#sightQuarter" transform="rotate(90)"/>
+    <use href="#sightQuarter" transform="rotate(180)"/><use href="#sightQuarter" transform="rotate(270)"/>
+   </g>
+   <circle r="3.2" fill="#fffdee" stroke="#342034" stroke-width="1.9"/>
+   <circle r="1.65" fill="var(--point)"/>
+  </svg>
+ </div>
+ <div id="clock" class="glass"><span class="clock-title" id="mapTitle">桃溪剑门</span><strong id="timer">00:00</strong><span id="survival"></span></div>
+ <div id="promotion" hidden role="status">
+    <svg class="splash" viewBox="0 0 322 110" aria-hidden="true">
+      <path fill="currentColor" d="M8 42Q45 46 122 22L97 18L238 14L218 20L280 16L262 25L303 24Q284 31 254 40L283 37L242 71L281 78L183 80L170 91L52 92L90 79L19 77L74 60L47 57L61 48Z"/>
+      <path fill="#341d31" d="M2 75L91 50L43 55L90 39L6 47L103 29L85 25L206 19L193 22L294 18L241 28L275 30L251 40L318 34L246 58L284 57L235 71L303 73L202 78L74 93L104 79L22 84L54 74Z"/>
+      <path fill="#fff3ac" d="M46 19L50 28L60 30L50 34L47 45L43 34L33 31L43 27ZM270 60L274 68L288 71L274 75L271 84L267 75L258 72L267 69Z"/>
+      <path fill="none" stroke="currentColor" stroke-width="2.35" d="M46 88L96 82M244 15L304 11M5 53L25 49M196 85L250 81"/>
+    </svg>
+    <b id="newRealm"></b><i>破</i><span id="newMove"></span>
+  </div>
+  <div id="weatherVane" hidden role="img" aria-label="风向">
+    <svg viewBox="0 0 71 38" aria-hidden="true">
+      <g class="streaks" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round">
+        <path d="M9 19H26C33 19 31 8 25 11Q23.8 11.6 23.7 13.1M13 14H17C21 14 21 8 17 9M13 24H23C28.8 24 26.6 32.2 22 29L21.2 28"/>
+      </g>
+      <circle cx="52" cy="19" r="15.75" fill="currentColor"/>
+      <g class="headwind"><path d="M42 12Q41.4 10.7 42.7 11L63.7 18Q65.5 19 63.7 20L42.7 27Q41.4 27.3 42 26L46.6 19Z"/></g>
+    </svg>
+  </div>
+  <div id="warning"></div>
+    <div id="recipe" hidden role="status"><b id="recipeName"></b><span id="recipeLine"></span></div>
+ <div id="self"><div id="portrait"></div><div id="vitals"><b id="realm"><span id="tier"></span><span id="need" aria-label="突破所需"></span></b><div id="health" role="meter" aria-label="气血" aria-valuemin="0" aria-valuemax="600" aria-valuenow="600"><i></i><b></b><svg viewBox="-1 -1 26 26" aria-hidden="true"><path d="M12 22 Q-1 13 1 7 C2 1 9 1 12 5 C15 1 22 1 23 7 Q25 13 12 22Z" fill="#ff7560" stroke-linejoin="round" stroke="currentColor" stroke-width="2.6"/><path d="M5 9 q0 -3 3 -3" fill="none" stroke="#fff6da" stroke-linecap="round" stroke-width="2.2"/></svg></div><div id="mana" role="meter" aria-label="法力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"></div></div><div id="rune" class="artWheel"><kbd>Q</kbd><i id="insignia"></i><strong id="spellTime"></strong><b id="spellName"></b></div><div id="runeAlt" class="artWheel"><kbd>E</kbd><i id="altIcon"></i><strong id="altTime"></strong><b id="altName"></b></div><div id="carry"></div></div>
+ <div id="touchPad" hidden>
+   <div id="walk" aria-label="移动"><div id="thumbRing"><i id="thumbNub"></i></div></div>
+   <div id="dragTarget" hidden aria-hidden="true"></div>
+   <button type="button" class="padAct" tabindex="-1" id="padAttack" aria-label="按住连续攻击，拖动瞄准">
+     <i><svg viewBox="0 0 28 28"><use href="#i-paw"/></svg></i><b id="attackText">攻击</b>
+   </button>
+   <button type="button" class="padAct" tabindex="-1" id="padSpell" aria-label="拖动瞄准，松开施法">
+     <i id="padSeal"></i><b id="artText">术法</b><strong id="padTime"></strong>
+   </button>
+   <button type="button" class="padAct" tabindex="-1" id="padAlt" aria-label="第二招，拖动瞄准，松开施法"><i id="padAltIcon"></i><b id="altText">术法</b><strong id="padAltTime"></strong></button>
+    <button type="button" class="padAct" tabindex="-1" id="padUp" aria-label="跳跃，再按住飞行，元婴状态瞬移">
+     <i><svg viewBox="0 0 32 32"><path d="M5 16 16 5l11 11M9 23l7-7 7 7M5 28h22" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/></svg></i>
+     <b id="upText">跳</b>
+   </button>
+ </div>
+ <div id="intro" hidden>
+    <div class="scene-info"><strong id="placeName"></strong><span id="placeGuide"></span></div>
+    <div id="startBeat"></div>
+  </div>
+ <div id="tip"></div>
+ <div id="observer" class="glass"><span id="watchText">已出局　·　三倍速观战　</span><button id="skip">马上再战 </button></div>
+</section>
+<section id="result" class="scene" tabindex="-1">
+ <div class="victor"><small>斗 法 魁 首</small><h2 id="champion"></h2><span id="championName"></span><button class="plain" id="replayFilm"><svg><use href="#i-replay"/></svg>重播化神</button></div>
+ <main class="paper resultbox">
+   <h2 id="endTitle"></h2>
+   <div class="results-line" id="endLine"></div>
+   <button class="primary" id="again"><svg><use href="#i-replay"/></svg>再来一局</button>
+   <div class="row endopts"><button class="text-button" id="toPick">换人换功法</button><button class="text-button" id="toMenu">返回首页</button></div>
+ </main>
+</section>
+<nav id="controls">
+ <button class="round" id="pause" title="暂停对局 (Esc)" aria-label="暂停对局"><svg><use href="#i-pause"/></svg></button>
+ <div id="mixControl"><button class="round" id="sound" title="开关声音 (M)" aria-label="开关声音" aria-pressed="true"><svg><use href="#i-speaker"/></svg></button>
+  <div id="mixOptions"><label>音乐<input type="range" min="0" max="100" value="72" id="musicVolume"></label><label>音效<input type="range" min="0" max="100" value="100" id="fxVolume"></label></div></div>
+ <button class="round" id="full" title="全屏 (F)" aria-label="切换全屏"><svg><use href="#i-expand"/></svg></button>
+</nav>
+<div class="shade" id="overlay" hidden>
+ <div class="paper dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="modalTitle">
+  <button class="text-button cross" aria-label="关闭" id="dismiss"><svg><use href="#i-x"/></svg></button>
+  <h2 id="modalTitle">斗法指南</h2>
+  <div id="pauseView" hidden>
+    <button class="primary" id="resume"><svg><use href="#i-play"/></svg>继续斗法</button>
+    <div class="quality"><span id="qualityName">画质</span><div class="row" id="quality" aria-label="画质"></div></div>
+    <button class="secondary" id="midGuide">斗法指南</button>
+    <button class="secondary" id="redo">重新开局</button>
+    <button class="text-button" id="leave">结束本局，返回首页</button>
+  </div>
+  <div id="helpView">
+   <div class="tabs row" id="helpTabs"></div>
+   <div class="help-page" id="helpText"></div>
+   <button id="understood" class="primary">知道了</button>
+  </div>
+ </div>
+</div>
+<div id="netShade" class="shade" hidden>
+ <div class="paper socialCard" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="socialTitle">
+  <button class="text-button cross" aria-label="关闭" id="netDismiss"><svg><use href="#i-x"/></svg></button>
+  <h2 id="socialTitle">联机斗法</h2>
+  <div id="gateBody">
+   <div id="gatePet"></div><p id="netMessage" role="status"></p>
+   <button class="primary" id="visitUp">去 UP 主主页</button>
+   <button class="secondary" id="retryGate">重新检查</button>
+   <button class="text-button" id="gateSolo">先玩单人</button>
+  </div>
+  <div id="bookBody" hidden>
+   <div id="myCard" class="row"><span id="myIcon"></span><div><small>我的游戏 UID</small><input id="myUid" aria-label="我的游戏 UID" readonly></div>
+   <button class="netLink" id="copyUid"><svg><use href="#i-copy"/></svg>复制</button></div>
+   <div class="row tabs" id="bookTabs"></div>
+   <form id="friendForm" class="row">
+    <input id="friendUid" autocomplete="off" spellcheck="false" enterkeyhint="done" maxlength="64" placeholder="粘贴好友 UID" aria-label="好友 UID 或队伍码">
+    <button type="submit" class="primary" id="makeFriend">添加</button>
+   </form>
+   <div id="contactList"></div>
+   <p id="bookHint"></p>
+  </div>
+ </div>
+</div>
+<div id="netToast" hidden role="status"></div>
+<div id="error" class="shade" hidden><div class="paper dialog"><h2>画面未能载入</h2><p id="errorText"></p><button class="primary" id="reloadGame">重新载入</button></div></div>
+
+
+</body>
+</html>

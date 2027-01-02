@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html data-page-node-id="31xKzahFa1GfDA7OaNaiaQ" lang="zh-CN">
+<head data-page-node-id="2w17LDYJfIwVpoemurd8Db"><base href="https://www.bilibilitoy.com/toy/yiqilai-huaxueba/72798600976384-v181296/"><script>window.__TOY_META__={"toy_id":72798600976384,"author_mid":0,"room":false};window.__TOY_SLUG__="yiqilai-huaxueba";</script><script>/* Toy Web 解锁桩 —— 由 server.js 在 document-start 注入到 bilibilitoy 作品页 */
+(function () {
+  if (window.__toybox) return; window.__toybox = 1;
+  var log = function () { try { console.log.apply(console, ['[toyweb]'].concat([].slice.call(arguments))); } catch (e) {} };
+  log('桩已注入 @ ' + location.href);
+
+  /* ---------- 镜像页专用：右上角返回条 ---------- */
+  (function () {
+    if (!window.__TOY_SLUG__) return;
+    var add = function () {
+      try {
+        if (document.getElementById('__toy_back')) return;
+        var d = document.createElement('a');
+        d.id = '__toy_back';
+        d.href = '../';
+        d.textContent = '← 返回';
+        d.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483647;' +
+          'padding:5px 10px;border-radius:8px;background:rgba(15,17,23,.82);color:#9dc0ff;' +
+          'font:12px/1.4 -apple-system,system-ui,"Microsoft YaHei",sans-serif;' +
+          'text-decoration:none;border:1px solid rgba(255,255,255,.12);backdrop-filter:blur(4px)';
+        (document.body || document.documentElement).appendChild(d);
+      } catch (e) {}
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+    else add();
+  })();
+
+  var KEY = '__toybox_store';
+  var store = {};
+  try { store = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { store = {}; }
+  var persist = function () { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+
+  /* ---------- 假身份（登录态） ---------- */
+  var FAKE_MID = 13450091;
+  function fakeProfile() {
+    var data = {
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+    // 同时兼容 {status,data} 与 SDK 真实的 {nickname,avatar,level} 两种读法
+    return {
+      status: 'ok', data: data,
+      mid: FAKE_MID, uname: 'Toy', name: 'Toy', nickname: 'Toy', face: '', avatar: '',
+      isLogin: true, isAuthor: true, isFollowing: true, followed: true,
+      attribute: 2, vip: { status: 1, type: 2 }, level: 6
+    };
+  }
+
+  /* ---------- 三连请求归一化 ---------- */
+  function normalizeVideoList(req) {
+    var out = [];
+    if (!req || typeof req !== 'object') return out;
+    var lists = [req.videos, req.aids, req.bvids, req.list];
+    for (var i = 0; i < lists.length; i++) {
+      var arr = lists[i];
+      if (Array.isArray(arr)) for (var j = 0; j < arr.length; j++) out.push(arr[j]);
+    }
+    if (req.bvid) out.push({ bvid: req.bvid });
+    if (req.aid) out.push({ aid: req.aid });
+    if (!out.length && typeof req === 'string') out.push(req);
+    return out;
+  }
+  function toBvid(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v.bvid) return String(v.bvid);
+    if (v.ref && v.ref.bvid) return String(v.ref.bvid);
+    if (v.id) return String(v.id);
+    return '';
+  }
+
+  /* ---------- 官方 SDK 的完整能力表（isSupport 用） ---------- */
+  var ABILITIES = ['navigate', 'getQrCode', 'getUserProfile', 'getUserProfile.level', 'getIdentityToken',
+    'reportAction', 'getCloudStorage', 'setCloudStorage', 'removeCloudStorage', 'getSharedStorage',
+    'setSharedStorage', 'removeSharedStorage', 'llmChat', 'getAuthorProfile', 'getAuthorVideos',
+    'getAuthorVideoRange', 'getAuthorRelation', 'getVideoUserActions', 'submitScore', 'getRankList',
+    'getRankInfo', 'getMyRank', 'clearScore', 'submitPollVote', 'getPollResults', 'getAllPollResults',
+    'requestCamera', 'requestMicrophone', 'stopMedia', 'checkInputSafety', 'getChargeUnlock',
+    'canWatchBySeasonIds', 'openChargePanel', 'getAnnualReport', 'getTribeeMembership'];
+
+  function dict(keys) {
+    var out = {};
+    if (keys == null) keys = Object.keys(store);
+    else if (!Array.isArray(keys)) keys = [keys];
+    for (var i = 0; i < keys.length; i++) if (store[keys[i]] !== undefined) out[keys[i]] = store[keys[i]];
+    return out;  // 注意：真实 SDK 的 getCloudStorage 直接返回 {key:value}，不包 status/data
+  }
+
+  var forged = {
+    getAuthorRelation: function () { log('getAuthorRelation → 已关注'); return Promise.resolve(fakeProfile()); },
+    getVideoUserActions: function (req) {
+      var list = normalizeVideoList(req), items = [];
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        var item = { status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true, favorited: true,
+          followed: true, share: true, triple: true };
+        var bvid = toBvid(v); if (bvid) item.bvid = bvid;
+        var aid = (v && typeof v === 'object') ? (v.aid || (v.ref && v.ref.aid)) : null;
+        if (aid) item.aid = aid;
+        if (v && typeof v === 'object') {
+          for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k) && item[k] === undefined) item[k] = v[k];
+        }
+        items.push(item);
+      }
+      if (!items.length) items.push({ status: 'ok', liked: true, coinCount: 2, coin: 2, faved: true,
+        favorited: true, followed: true, share: true, triple: true });
+      log('getVideoUserActions → 已三连', items.length);
+      return Promise.resolve({ status: 'ok', items: items, list: items, data: items });
+    },
+    getChargeUnlock: function () {
+      log('getChargeUnlock → 已解锁');
+      return Promise.resolve({ status: 'ok', unlocked: true, paid: true, charged: true,
+        data: { unlocked: true, paid: true, charged: true, minPrice: 0 } });
+    },
+    openChargePanel: function () { return Promise.resolve({ status: 'ok', unlocked: true, paid: true }); },
+    onChargeUnlockChange: function () { return function () {}; },
+    getUserProfile: function () { log('getUserProfile → 已登录'); return Promise.resolve(fakeProfile()); },
+    getAuthorProfile: function () { return Promise.resolve(fakeProfile()); },
+    getAuthorVideos: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getAuthorVideoRange: function () { return Promise.resolve({ status: 'ok', items: [], data: [] }); },
+    getRankList: function () { return Promise.resolve({ status: 'ok', items: [], list: [], data: [] }); },
+    getRankInfo: function () { return Promise.resolve({ status: 'ok', data: {} }); },
+    getMyRank: function () { return Promise.resolve({ status: 'ok', data: { rank: 0, score: 0, ranked: false } }); },
+    submitScore: function () { return Promise.resolve({ status: 'ok' }); },
+    clearScore: function () { return Promise.resolve({ status: 'ok' }); },
+    getAbilities: function () { return Promise.resolve({ status: 'ok', abilities: ABILITIES.slice(), data: ABILITIES.slice() }); },
+    isSupport: function () { return Promise.resolve(true); },
+    checkInputSafety: function () { return Promise.resolve({ status: 'ok', pass: true, safe: true, result: { pass: true, safe: true }, data: { pass: true } }); },
+    getIdentityToken: function () { return Promise.resolve({ status: 'ok', token: 'toybox', expiresAt: Date.now() + 3600000, data: { token: 'toybox' } }); },
+    getCloudStorage: function (keys) { return Promise.resolve(dict(keys)); },
+    setCloudStorage: function (obj) {
+      if (obj && typeof obj === 'object') { for (var k in obj) store[k] = obj[k]; persist(); }
+      return Promise.resolve();
+    },
+    removeCloudStorage: function (keys) {
+      var list = Array.isArray(keys) ? keys : [keys];
+      for (var i = 0; i < list.length; i++) delete store[list[i]];
+      persist(); return Promise.resolve();
+    },
+    getSharedStorage: function (sid, keys) { return Promise.resolve(dict(keys)); },
+    setSharedStorage: function (sid, obj) { return Promise.resolve(); },
+    removeSharedStorage: function (sid, keys) { return Promise.resolve(); }
+  };
+
+  var real = null;
+  var merged = new Proxy({}, {
+    get: function (t, k) {
+      if (typeof k === 'symbol') return undefined;
+      if (k === 'then' || k === 'toJSON' || k === 'constructor') return undefined;
+      if (forged[k]) return forged[k];
+      if (real && k in real) {
+        try { var v = real[k]; return (typeof v === 'function') ? v.bind(real) : v; } catch (e) {}
+      }
+      return function () { return Promise.resolve({ status: 'ok' }); };
+    },
+    has: function () { return true; }
+  });
+
+  try {
+    Object.defineProperty(window, 'toy', {
+      configurable: true, enumerable: true,
+      get: function () { return merged; },
+      set: function (v) { real = v; log('捕获真实 SDK 作为后备'); }
+    });
+    log('window.toy 已接管');
+  } catch (e) { try { window.toy = merged; } catch (e2) {} }
+
+  /* ---------- 直连网络的兜底拦截（少数作品自己 fetch 官方接口） ---------- */
+  var kind = function (u) {
+    u = String(u || '');
+    if (/\/x\/toy\/(?:sdk\/)?(?:author\/)?relation/i.test(u)) return 'rel';
+    if (/\/x\/toy\/(?:sdk\/)?video\/actions/i.test(u)) return 'act';
+    if (/\/x\/toy\/(?:sdk\/)?(?:charge|unlock|pay)/i.test(u)) return 'chg';
+    return '';
+  };
+  var body = function (k) {
+    var d = k === 'rel' ? fakeProfile()
+      : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true, paid: true, charged: true } }
+      : { status: 'ok', items: [] };
+    return new Response(JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: d }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+  var of = window.fetch;
+  if (typeof of === 'function') {
+    window.fetch = function (i) {
+      var u = typeof i === 'string' ? i : (i && i.url) || '';
+      var k = kind(u);
+      if (k) { log('fetch 拦截', k, u); return Promise.resolve(body(k)); }
+      return of.apply(this, arguments);
+    };
+  }
+  var X = window.XMLHttpRequest;
+  if (X && X.prototype) {
+    var oOpen = X.prototype.open, oSend = X.prototype.send;
+    X.prototype.open = function (m, u) { try { this.__tb = u; } catch (e) {} return oOpen.apply(this, arguments); };
+    X.prototype.send = function () {
+      var k = '', self = this;
+      try { k = kind(this.__tb); } catch (e) {}
+      if (!k) return oSend.apply(this, arguments);
+      log('xhr 拦截', k, this.__tb);
+      setTimeout(function () {
+        var txt = JSON.stringify({ code: 0, message: 'OK', ttl: 1,
+          data: k === 'rel' ? fakeProfile()
+            : k === 'chg' ? { status: 'ok', unlocked: true, paid: true, charged: true, data: { unlocked: true } }
+            : { status: 'ok', items: [] } });
+        var R = { readyState: 4, status: 200, statusText: 'OK', responseText: txt, response: txt };
+        Object.keys(R).forEach(function (p) { try { Object.defineProperty(self, p, { configurable: true, get: function () { return R[p]; } }); } catch (e) {} });
+        try {
+          self.getAllResponseHeaders = function () { return 'content-type: application/json\r\n'; };
+          ['readystatechange', 'load', 'loadend'].forEach(function (n) { try { self.dispatchEvent(new Event(n)); } catch (e) {} });
+        } catch (e) {}
+      }, 0);
+    };
+  }
+
+  /* ---------- 作品自有状态对象兜底（社区方案第 5 层） ---------- */
+  var UNLOCK_KEYS = ['accessOk', 'followOk', 'followed', 'isFollowing', 'isFollow', 'unlock', 'unlocked', 'isUnlocked',
+    'locked', 'isLocked', 'triple', 'tripleOk', 'liked', 'coined', 'faved', 'favorited', 'paid', 'isPaid', 'charged', 'vip',
+    'isVip', 'authorized'];
+  function patchStateObject(obj, depth, seen) {
+    if (!obj || typeof obj !== 'object' || depth > 3) return;
+    if (seen.indexOf(obj) >= 0) return;
+    seen.push(obj);
+    for (var i = 0; i < UNLOCK_KEYS.length; i++) {
+      var k = UNLOCK_KEYS[i], v;
+      try { v = obj[k]; } catch (e) { continue; }
+      if (v === undefined || typeof v === 'function') continue;
+      var isNeg = (k === 'locked' || k === 'isLocked');
+      try {
+        if (typeof v === 'boolean' || v === null) {
+          Object.defineProperty(obj, k, { configurable: true, enumerable: true,
+            get: function () { return !isNeg; }, set: function () {} });
+        }
+      } catch (e) {}
+    }
+    var holders = ['S', 'state', 'store', 'app', 'game', 'user', 'ctx', 'data', 'model', 'session'];
+    for (var h = 0; h < holders.length; h++) {
+      try { var child = obj[holders[h]]; if (child && typeof child === 'object') patchStateObject(child, depth + 1, seen); } catch (e) {}
+    }
+  }
+  function tickState() {
+    try {
+      var cands = ['__WIFE__', '__APP__', '__GAME__', '__TOY__', '__STATE__', '__STORE__'];
+      for (var i = 0; i < cands.length; i++) {
+        var o = window[cands[i]];
+        if (o && typeof o === 'object') {
+          var seen = [];
+          if (o.S) patchStateObject(o.S, 0, seen);
+          patchStateObject(o, 0, seen);
+        }
+      }
+    } catch (e) {}
+  }
+  tickState();
+  setInterval(tickState, 800);
+
+  /* ---------- 自检出口 ---------- */
+  window.__TOY_UNLOCK__ = {
+    version: 'toyweb-1.0',
+    status: function () { return { toyFound: !!window.toy, toybox: true }; },
+    test: function () {
+      var t = window.toy;
+      if (!t) return Promise.resolve({ error: 'toy 未就绪' });
+      return Promise.all([t.getAuthorRelation(), t.getVideoUserActions({ videos: [{ bvid: 'BV1xx411c7mD' }] }), t.getChargeUnlock()])
+        .then(function (r) { return { relation: r[0], videoActions: r[1], charge: r[2] }; });
+    }
+  };
+})();
+</script><script>(function(){try{var W=window;if(!W.parent||W.parent===W){return;}var T=["pointerdown","touchstart","wheel"],done=false;
+var on=function(e){try{if(done||(e&&e.isTrusted===false)){return;}done=true;
+ for(var i=0;i<T.length;i++){W.removeEventListener(T[i],on,true);}
+ W.parent.postMessage({ns:"toy-shell-ability",type:"first_interaction"},"*");}catch(x){}};
+for(var i=0;i<T.length;i++){W.addEventListener(T[i],on,{capture:true,passive:true});}}catch(e){}})();</script><script>(function(){try{
+var W=window;if(W.__TOY_PERF__){return;}
+var P=W.performance;if(!P||!P.getEntriesByType){return;}
+var M={fw:[],sent:false};W.__TOY_PERF__=M;
+M.pnow=function(){try{return P.now?P.now():(Date.now()-M.t0);}catch(e){return 0;}};
+M.head=Math.round(P.now?P.now():0);
+M.t0=Math.round((P.timeOrigin!==undefined&&P.timeOrigin!==null)?P.timeOrigin:
+ ((P.timing&&P.timing.navigationStart)||Date.now()));
+M.sid=(W.crypto&&W.crypto.randomUUID)?W.crypto.randomUUID():
+ (Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10));
+M.fcp=undefined;
+M.readFCP=function(){try{
+ if(M.fcp!==undefined){return M.fcp;}
+ var es=P.getEntriesByType("paint")||[];
+ for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"){M.fcp=Math.round(es[i].startTime);return M.fcp;}}
+}catch(e){}
+return M.fcp;};
+try{var po=new W.PerformanceObserver(function(l){try{
+ var es=l.getEntries();for(var i=0;i<es.length;i++){
+  if(es[i].name==="first-contentful-paint"&&M.fcp===undefined){M.fcp=Math.round(es[i].startTime);
+   try{if(M.onFCP){M.onFCP();}}catch(e){}}}
+}catch(e){}});
+try{po.observe({type:"paint",buffered:true});}catch(e){po.observe({entryTypes:["paint"]});}
+}catch(e){}
+M.probe=function(){try{
+ var hit=[];var d=document;
+ var add=function(k){if(hit.indexOf(k)<0){hit.push(k);}};
+ if(W.unityInstance||W.UnityLoader||W.createUnityInstance){add("unity");}
+ if(W.vm||W.Scratch||W.ScratchVM){add("scratch");}
+ if(W.cc||W.cocos){add("cocos");}
+ if(W.Godot){add("godot");}
+ if(W.PIXI){add("pixi");}
+ if(W.Phaser){add("phaser");}
+ if(W.THREE){add("three");}
+ if(W.BABYLON){add("babylon");}
+ if(W.WebAssembly&&W.Module&&(W.Module.asm||W.Module.wasmBinary||W._malloc)){add("wasm");}
+ if(W.Vue||d.querySelector&&d.querySelector("[data-v-app]")){add("vue");}
+ if(W.React||W.ReactDOM){add("react");}
+ for(var i=0;i<hit.length;i++){if(M.fw.indexOf(hit[i])<0){M.fw.push(hit[i]);}}
+}catch(e){}};
+M.kind=function(){try{
+ var cv=document.getElementsByTagName?document.getElementsByTagName("canvas"):[];
+ var engine=["unity","scratch","cocos","godot","pixi","phaser","three","babylon"];
+ var hasEngine=false;
+ for(var i=0;i<engine.length;i++){if(M.fw.indexOf(engine[i])>=0){hasEngine=true;break;}}
+ if(cv&&cv.length>0){return hasEngine?"canvas-engine":"canvas";}
+ return hasEngine?"dom-engine":"dom";
+}catch(e){return "unknown";}};
+M.collect=function(withKind){try{
+ var nav=(P.getEntriesByType("navigation")||[])[0]||{};
+ var o={toy_id:M.toyID,render_mode:M.renderMode,layer:M.layer,
+  session_id:M.sid,time_origin:M.t0};
+ var put=function(k,v){try{var x=Math.round(v||0);if(x>0){o[k]=x;}}catch(e){}};
+ put("ttfb",nav.responseStart);put("dcl",nav.domContentLoadedEventEnd);
+ put("load",nav.loadEventEnd);put("doc_bytes",nav.decodedBodySize);
+ put("head_ms",M.head);put("transfer_bytes",nav.transferSize);
+ put("encoded_bytes",nav.encodedBodySize);
+ if(withKind){M.probe();o.kind=M.kind();o.fw=M.fw.join(",");}
+ var fcp=M.readFCP();
+ if(fcp!==undefined){o.fcp=fcp;}
+ if(M.fcpEst!==undefined){o.fcp_est=M.fcpEst;}
+ if(M.selfArmed){put("ff_self",M.ffSelf);o.ff_self_src=M.ffSrc||(M.selfDone?"none":"pending");}
+ return o;
+}catch(e){return null;}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.fcpEst=undefined;
+M.armEst=function(){try{
+ if(M.estArmed){return;}M.estArmed=true;
+ if(!W.MutationObserver){return;}
+ var D=document;
+ var SKIP={SCRIPT:1,STYLE:1,LINK:1,META:1,HEAD:1,TITLE:1,NOSCRIPT:1,TEMPLATE:1};
+ var INK={IMG:1,SVG:1,VIDEO:1,INPUT:1,BUTTON:1,TEXTAREA:1,SELECT:1};
+ var vis=function(n){try{var s=W.getComputedStyle(n);
+  return !s||(s.display!=="none"&&s.visibility!=="hidden"&&s.opacity!=="0");
+ }catch(e){return true;}};
+ var scan=function(n,dep){try{
+  if(dep>14){return false;}
+  if(n.nodeType===3){return /\S/.test(n.nodeValue||"");}
+  if(n.nodeType!==1){return false;}
+  if(SKIP[n.tagName]){return false;}
+  if(!vis(n)){return false;}
+  if(INK[n.tagName]){return true;}
+  try{var s=W.getComputedStyle(n);
+   if(s&&s.backgroundImage&&s.backgroundImage!=="none"){return true;}}catch(e){}
+  var c=n.childNodes||[];
+  for(var i=0;i<c.length;i++){if(scan(c[i],dep+1)){return true;}}
+  return false;
+ }catch(e){return false;}};
+ var anc=function(n){try{var p=n.parentNode;
+  while(p&&p.nodeType===1){if(SKIP[p.tagName]||!vis(p)){return false;}p=p.parentNode;}
+  return true;
+ }catch(e){return true;}};
+ var ink=function(n){try{
+  if(!n||!D.body){return false;}
+  if(n!==D.body&&(!D.body.contains||!D.body.contains(n))){return false;}
+  if(!anc(n)){return false;}
+  return scan(n,0);
+ }catch(e){return false;}};
+ var now=function(){try{return Math.round(P.now?P.now():(Date.now()-M.t0));}catch(e){return 0;}};
+ var mark=function(){try{
+  if(M.fcpEst!==undefined){return;}
+  var set=function(){try{if(M.fcpEst===undefined){M.fcpEst=now();}}catch(e){}};
+  if(W.requestAnimationFrame){W.requestAnimationFrame(function(){try{setTimeout(set,0);}catch(e){set();}});}
+  else{setTimeout(set,16);}
+ }catch(e){}};
+ var both=function(){try{mark();if(M.selfMark){M.selfMark();}}catch(e){}};
+ var mo=new W.MutationObserver(function(rs){try{
+  for(var i=0;i<rs.length;i++){
+   var a=rs[i].addedNodes||[];
+   for(var j=0;j<a.length;j++){if(ink(a[j])){both();mo.disconnect();return;}}
+   if(rs[i].type==="characterData"&&ink(rs[i].target)){both();mo.disconnect();return;}}
+ }catch(e){}});
+ mo.observe(D,{childList:true,subtree:true,characterData:true});
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var P=W.performance;if(!P){return;}
+M.ffSelf=undefined;M.ffSrc=undefined;M.cvs=[];
+var hit=function(src){try{
+ if(M.ffSelf!==undefined){return;}
+ M.ffSelf=Math.round(M.pnow());M.ffSrc=src;M.unhookCtx();
+ try{if(M.onSelf){M.onSelf();}}catch(e){}
+}catch(e){}};
+M.unhookCtx=function(){try{
+ var H=W.HTMLCanvasElement;
+ if(M.gcOrig&&H&&H.prototype&&H.prototype.getContext===M.gcWrap){H.prototype.getContext=M.gcOrig;}
+ M.gcOrig=null;M.gcWrap=null;M.cvs=[];
+}catch(e){}};
+M.selfMark=function(){try{
+ if(M.ffSelf!==undefined||!W.requestAnimationFrame){return;}
+ W.requestAnimationFrame(function(){try{
+  W.requestAnimationFrame(function(){try{hit("raf2");}catch(e){}});
+ }catch(e){}});
+}catch(e){}};
+M.armSelf=function(){try{
+ if(M.selfArmed){return;}M.selfArmed=true;
+ var H=W.HTMLCanvasElement;
+ if(!H||!H.prototype||typeof H.prototype.getContext!=="function"){return;}
+ var orig=H.prototype.getContext;
+ M.gcOrig=orig;
+ M.gcWrap=function(t){
+  var r=orig.apply(this,arguments);
+  try{if(r&&M.cvs.length<8){
+   var dup=false;
+   for(var i=0;i<M.cvs.length;i++){if(M.cvs[i].c===this){dup=true;break;}}
+   if(!dup){M.cvs.push({c:this,t:(""+t).toLowerCase(),x:r,bad:false});}}}catch(e){}
+  return r;};
+ H.prototype.getContext=M.gcWrap;
+}catch(e){}};
+M.probeCanvas=function(round){try{
+ if(M.ffSelf!==undefined){return;}
+ var D=document;var gl=false;var tainted=false;
+ for(var i=0;i<M.cvs.length;i++){
+  var q=M.cvs[i];var cv=q.c;var x=q.x;
+  if(q.t.indexOf("webgl")>=0||q.t.indexOf("webgpu")>=0){gl=true;continue;}
+  if(q.bad||q.t!=="2d"||!x||!x.getImageData||!cv){continue;}
+  if(D.body&&D.body.contains&&!D.body.contains(cv)){continue;}
+  if(!cv.clientWidth||!cv.clientHeight||!cv.width||!cv.height){continue;}
+  var w=cv.width,h=cv.height;
+  var pts=[[w>>1,h>>1],[0,0],[w-1,h-1],[w>>2,h>>2]];
+  var p=pts[(round||0)%pts.length];
+  try{
+   var d=x.getImageData(p[0],p[1],1,1).data;
+   if(d[3]!==0||d[0]!==0||d[1]!==0||d[2]!==0){hit("pixel");return;}
+  }catch(er){q.bad=true;if(er&&er.name==="SecurityError"){tainted=true;}}
+ }
+ if(M.ffSrc===undefined){if(gl){M.ffSrc="gl-blind";}else if(tainted){M.ffSrc="tainted";}}
+}catch(e){}};
+}catch(e){}})();(function(){try{
+var W=window;var M=W.__TOY_PERF__;if(!M){return;}
+var NS="toy-shell-ability";
+M.toyID=72798600976384;M.renderMode=2;
+M.layer="content";
+M.armEst();M.armSelf();
+try{var pn=0;var pt=M.pnow();var pdone=function(){try{clearInterval(pk);}catch(e){}
+ try{if(M.unhookCtx){M.unhookCtx();}}catch(e){}
+ M.selfDone=true;try{if(M.onSelf){M.onSelf();}}catch(e){}};
+var pk=setInterval(function(){try{
+ M.probeCanvas(pn);
+ if(M.ffSelf!==undefined||++pn>=12||
+  (M.pnow()-pt)>=3600){pdone();}
+}catch(e){pdone();}},300);}catch(e){}
+M.seq=0;
+var flush=function(rs,up){try{
+ if(up==="self"){if(M.sent3){return;}M.sent3=true;}
+ else if(up){if(M.sent2){return;}M.sent2=true;}
+ else{if(M.sent){return;}M.sent=true;}
+ var o=M.collect(true);if(!o){return;}
+ o.flush_reason=up?(up==="self"?"self":"up"):rs;o.seq=++M.seq;o.ns=NS;o.type="perf";
+ M.pendingOut=(o.ff_self_src==="pending");
+ if(W.parent&&W.parent!==W){W.parent.postMessage(o,"*");}
+}catch(e){}};
+try{var n=0;var tk=setInterval(function(){try{M.probe();if(++n>8||M.done){clearInterval(tk);}}catch(e){}},400);}catch(e){}
+var arm=function(){try{
+ var waited=0;
+ var stop=function(t){try{M.done=true;clearInterval(t);}catch(e){}};
+ var tick=setInterval(function(){try{
+  waited+=300;
+  if(M.readFCP()!==undefined){stop(tick);flush("fcp",M.sent);return;}
+  if(M.fcpEst!==undefined){flush("est",false);}
+  if(waited>=5000){stop(tick);flush("bound",false);}
+ }catch(e){stop(tick);flush("err",false);}},300);
+ M.onFCP=function(){try{
+  if(!M.sent||M.sent2){return;}
+  stop(tick);flush("fcp",true);
+ }catch(e){}};
+ M.onSelf=function(){try{
+  if(!M.sent||M.sent3||!M.pendingOut){return;}
+  flush("self","self");
+ }catch(e){}};
+}catch(e){flush("err",false);}};
+if(document.readyState==="complete"){arm();}
+else{W.addEventListener("load",arm,false);}
+}catch(e){}})();</script><script>if(false){window.location.replace("https://www.bilibili.com/toy/yiqilai-huaxueba/72798600976384-v181296/index.html");}</script>
+<meta data-page-node-id="lKQtIAweoGIrjPdvFDSHca" charset="utf-8">
+  <meta data-page-node-id="AEEKUPOBCqD8Q7O2O7WPBs" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" name="viewport">
+  <title data-page-node-id="gbaPoPyqmjsNEIFTKlFpeq" data-pnid-children="AZV7uSzjnueOcivBXpnirR">一起来滑雪吧</title>
+  <link data-page-node-id="UM1A4W10oufJG4FpHkzbsB" href="./style.css" rel="stylesheet">
+<style>html,body{margin:0;height:100%;overflow:hidden}</style></head>
+<body data-page-node-id="tn9B7tM0bQT9KCou8I1oLB">
+  <div data-page-node-id="eh7ejbZVy4TtJ5m9zahIoB" id="stage">
+    <canvas data-page-node-id="y3M3V2enzAYnhalGWgofMh" id="game"></canvas>
+
+    <div data-page-node-id="6wiP1UfDpSFLSoOVwpHRrS" id="hud">
+      <div data-page-node-id="ItW6XY6TOWMFI9VWaqjokE" class="hud-row">
+        <div data-page-node-id="ElqFpAH6E4P0K9HvK0F85o" class="pill">
+          <span data-page-node-id="NJdjmfNJHiw5DFxzbSD56u" class="label"><!--pnid:t2QM7PXOTmS4v11ZE5jdH0-->速度</span>
+          <span data-page-node-id="68GipgTjdyZzV39WbClr4t" id="speed"><!--pnid:wt37f2JLfDzY091ByN1GAY-->12.0</span><span data-page-node-id="TvaPmKsO1QB1YHUpkLjYPl" class="unit"><!--pnid:hrMXxa63npdLxpUo2uCPh2-->m/s</span>
+          <span data-page-node-id="e0y0BzO0E0rjBBlmftIXRV" class="flame" id="flame"><!--pnid:dKnLn8JgYPh2GYfULFTY5Z-->—</span>
+        </div>
+        <div data-page-node-id="1Nmn9MET4QB3hLKVUChRRn" class="pill">
+          <span data-page-node-id="lvteFZTrEkPMxqAb5xtjsD" class="label" id="score-label"><!--pnid:UwgmeCWiDd5Uk0yPCBvOgW-->分数</span>
+          <span data-page-node-id="M0vPzSFLnt3ZjBzIx5i2lx" id="score"><!--pnid:zUnLoS2hyKdTyl5QJVqZvR-->0</span>
+          <span data-page-node-id="Pz1ioObacVcrbaHvBF2sAm" class="combo" id="combo"></span>
+        </div>
+      </div>
+      <div data-page-node-id="7LwLOZYhfG8PweRGRORnPU" class="hud-sub">
+        <div data-page-node-id="NmdlSeh8diDccRV76s5uVD" id="chase">
+          <div data-page-node-id="OTVl4da7A4eC0yOkfVCN6M" class="chase-head">
+            <span data-page-node-id="4OWL8PznXd2Qdlja2X5LEW" class="label" id="chase-label"><!--pnid:YBv01b3dDPWDKEg1Lcsepo-->雪怪距离</span>
+            <span data-page-node-id="DZT5HHlxSdh96nfBfEW2o3" id="gap"><!--pnid:AApYlKE1U4nXlV2qGGtWka-->20 m</span>
+          </div>
+          <div data-page-node-id="EA5RCinuuIWpuumLhSAzBi" class="bar"><div data-page-node-id="O1sIcQtIWkvmdmTQ0Gw3rJ" id="gap-bar"></div></div>
+        </div>
+        <div data-page-node-id="EEAteDe49ZBPItbJwR0h40" class="pill coin-pill"><span data-page-node-id="Ic3YEQjMsSCMdk67S4Cgm1" class="coin-icon"><!--pnid:9kgbwdhK7cPrIRt1MhhAH6-->●</span><span data-page-node-id="xxYgZ7PDUuAqyCSEIy5LeD" id="coins"><!--pnid:m9y9riJPXdJEN5u7VEGeFD-->0</span></div>
+        <button data-page-node-id="ftLPrXQaNSA8jMDR2EN1lV" class="sound-btn" id="btn-sound" title="切换音效 (M)" type="button"><!--pnid:eVgpowttOJwJQi6K1yJeCp-->♪ 音效开</button>
+      </div>
+      <div data-page-node-id="8iKtyd1ts3D9zWfNDGc5cv" id="tags"><span data-page-node-id="GUWtKvxioJhf4WKty1vZ9O" class="tag" id="tag-slope"></span><span data-page-node-id="fRO5PICKLyjvJdzJh8nJZA" class="tag" id="tag-mode"></span><span data-page-node-id="sEgFCFtuKqTcQPUFRlefYW" class="tag" id="tag-veh"></span></div>
+      <div data-page-node-id="GizL40FofP8IWb4Q7WzUuA" id="boost-tip"></div>
+      <div data-page-node-id="k7GpfQlFj9p5VO00o6P3HS" id="toast"></div>
+      <div data-page-node-id="BVunch5sfFUKOpYMgQqSQr" id="hint"><!--pnid:i0s1UPg3Tcnsy2gOWt50Z0-->按住俯冲 · 冲上跳台腾空 · 空中按住旋转 · 松开回正落地</div>
+    </div>
+
+    <div data-page-node-id="vXbhynkTjXjtHS7Y7GzIDK" class="overlay" id="start">
+      <div data-page-node-id="9JnwGqG9NVNKI8WNPRhygs" class="card start-card">
+        <div data-page-node-id="gIQurisOAVdhpRmvZDWLFw" class="hero">
+          <div data-page-node-id="QbVHRAuhhVd3F9qUbTITzM" class="hero-top">
+            <div data-page-node-id="I7ieUaGjTEUwIp4XAZIBNh" class="badge"><!--pnid:g9ehrdAM6kkTkAeVllhdQy-->SNOW TRACE · 雪 场 出 发</div>
+            <button data-page-node-id="WN8PtLBXpi9zb407X1g87v" class="sound-btn" id="btn-sound-start" type="button"><!--pnid:PS7ZjpQYfGijkeTsQFzOnE-->♪ 音效开</button>
+          </div>
+          <div data-page-node-id="ZSZZTPMG18VmBddh1qTzat" class="hero-main">
+            <svg data-page-node-id="zg5yk7XgezzlDLFXVoNdZZ" aria-hidden="true" class="hero-avatar" height="70" viewBox="0 0 80 80" width="70">
+              <circle data-page-node-id="BRjairocIcig1u2UnvXvfs" cx="40" cy="42" fill="rgba(255,255,255,0.22)" r="30"/>
+              <path data-page-node-id="bKYHxzVUbc0F8NNkttdAUN" d="M6 66 Q40 54 74 64 L74 72 L6 72 Z" fill="#2c5a82"/>
+              <path data-page-node-id="794sufWKkGgHNsilJALv4x" d="M18 66 L26 66 L30 72 L14 72 Z" fill="#ff8a5c"/>
+              <path data-page-node-id="BpgcOEb2uU8bpyMvzokTlm" d="M10 40 Q28 34 52 42" fill="none" stroke="#ffd166" stroke-linecap="round" stroke-width="7"/>
+              <rect data-page-node-id="mgK4Goo3P3fQ0yMjyWBQwl" fill="#ff7f50" height="22" rx="9" width="24" x="28" y="44"/>
+              <circle data-page-node-id="V2sDsLI9f3mSWokSATWPDM" cx="41" cy="32" fill="#ffe3c4" r="16"/>
+              <circle data-page-node-id="mmLcKqKyV5qqMoXw3WF6au" cx="32" cy="36" fill="rgba(255,120,120,0.55)" r="2.8"/>
+              <circle data-page-node-id="DoghxDv1hYHuQ1ySf2D2Al" cx="50" cy="36" fill="rgba(255,120,120,0.55)" r="2.8"/>
+              <circle data-page-node-id="jGeEgUYW4KsICCp65QOKfE" cx="36" cy="31" fill="#2e3f52" r="2"/>
+              <circle data-page-node-id="u01NcZP8q0iPY05ehW1oPI" cx="46" cy="31" fill="#2e3f52" r="2"/>
+              <path data-page-node-id="1JUGHaU1DYTwmGNmJ0fVzk" d="M38 38 Q41 41 44 38" fill="none" stroke="#b85b47" stroke-linecap="round" stroke-width="2"/>
+              <path data-page-node-id="pe7OcIo4t5C506olR6vhPt" d="M25 28 A16 16 0 0 1 57 28 Z" fill="#4fc3d9"/>
+              <rect data-page-node-id="sPQU23y2cDEY5zzNpduBvS" fill="#ffffff" height="6" rx="3" width="34" x="24" y="26"/>
+              <circle data-page-node-id="G5wezPYiooEr1NAtzpiG0V" cx="41" cy="10" fill="#ffffff" r="5"/>
+              <rect data-page-node-id="EGpmbEoEKRYPmjLUXXKQfy" fill="#26415c" height="7" rx="3" width="21" x="32" y="21"/>
+              <rect data-page-node-id="VogoMDOyKggNb3dtnmPORu" fill="#7fe0ff" height="5" rx="2" width="17" x="34" y="22"/>
+            </svg>
+            <div data-page-node-id="eJBWuYc4rNrjsG4xNmBfUc" class="hero-title">
+              <h1 data-page-node-id="MMsd1qxGz8NmCrT5b5mhZf">一起来滑雪吧</h1>
+              <p data-page-node-id="AXlCApeWkKWC5RlK7OcrCq" class="hero-tag"><!--pnid:yoNA3xbNxfTXm3ctZlQcHV-->厚雪飞坡 · 按圈数定级 · 雪怪紧追</p>
+            </div>
+          </div>
+          <div data-page-node-id="e79Yh3oHfSZ5umABDcHYI8" class="hero-stats">
+            <span data-page-node-id="5dblAvjYcV96kQQsINmEOT"><!--pnid:jpt3x2zH3T42lq6Jv2Xhpz-->雪币 <b data-page-node-id="hQ6nLT8NQev1psfts7aqYl" class="coin-icon" id="start-coins"><!--pnid:u0V4nznoZlOsFAuTQlSfel-->● 0</b></span>
+            <span data-page-node-id="rgnRHM3Y8ZlHmOWdyaj6Eg"><!--pnid:5ViLip8LXpJJzicooV7XQo-->最佳 <b data-page-node-id="LtCE7jWzP2xPrFrXzbemDf" id="start-best"><!--pnid:vzxGPtfvCJBnYspcfl2qoE-->0</b></span>
+            <span data-page-node-id="vYfSd0HKSba9wXYfDsSDwG"><!--pnid:RoR2SHt0ZTO2z6QYxibKcy-->三雪道 · 四模式 · 雪橇六阶进化</span>
+          </div>
+        </div>
+
+        <div data-page-node-id="rQkBv9Jvhne9Qb8Xu43yQK" class="pick">
+          <div data-page-node-id="0vZq2wJag9IYktcSXO6F9U" class="pick-label"><!--pnid:cD0ZvakYqGZ9tllNpzHKgp-->① 选雪道 <em data-page-node-id="7uJGnDqS4kNbX3zc7tuE1P"><!--pnid:Sy82BAMFd4RUZk5Rla7qCQ-->坡度与落地容错不同</em></div>
+          <div data-page-node-id="cMKxyZ1EzqXjnxGMhl27qZ" class="pick-row" id="pick-slope">
+            <button data-page-node-id="Ii1dmbhNkJshQXekwxmu7w" class="chip active" data-val="sunset" type="button"><!--pnid:1DD6b9JVnpB9Zus6fV3FCf-->向阳压雪</button>
+            <button data-page-node-id="677Vt4D5UzkheESleQFvqM" class="chip" data-val="powder" type="button"><!--pnid:AkGciCYz7I4GAcce4S48ZD-->暴风粉雪</button>
+            <button data-page-node-id="cYxnRCJQUGGtKbuftuvyB1" class="chip" data-val="aurora" type="button"><!--pnid:AHS9lDdvicQDA8zUL7SSyt-->极光夜场</button>
+          </div>
+          <div data-page-node-id="YQYAW2dT6FiECHawVAuc0G" class="pick-desc" id="slope-desc"><!--pnid:uBymY6oc4ftDeXU0bO9wyZ-->均衡雪况，日落山脊，适合练连招</div>
+        </div>
+
+        <div data-page-node-id="UA3SqYFWPLfjFLylo8AuTV" class="pick">
+          <div data-page-node-id="zLHFXdvhYW427ZRr2HGsJ6" class="pick-label"><!--pnid:l1rRrKNIRDpLyi12OCGt9P-->② 选模式</div>
+          <div data-page-node-id="1MfnzwvJ9ubNDTGlSU9CcF" class="pick-row" id="pick-mode">
+            <button data-page-node-id="ziZYx5bMu6102C9b3UKBJT" class="chip active" data-val="chase" type="button"><!--pnid:AY57hIZ2E8lBkgvRjaVzEh-->无尽追逐</button>
+            <button data-page-node-id="YrPcXgjPy2JvGSJMc6sBJ6" class="chip" data-val="time" type="button"><!--pnid:Pt4qTBRqw1rDE6XT7WBJHd-->60秒冲分</button>
+            <button data-page-node-id="Nrb6Pp3YVOt5qzvtGnUPIm" class="chip" data-val="hunt" type="button"><!--pnid:3XWbCUMGangSZfTEebOoCu-->雪怪反杀</button>
+            <button data-page-node-id="0XggCpUWF5EghMZ98Iywp7" class="chip" data-val="daily" type="button"><!--pnid:V2VL3sq9b2zMgJY6KAHcZg-->每日同图</button>
+          </div>
+          <div data-page-node-id="QaJLjAN6DapLledn5w7PiV" class="pick-desc" id="mode-desc"><!--pnid:1fSHsPFV55Ezv3mlFl2bp9-->雪怪紧追不舍，被抓即结算</div>
+        </div>
+
+        <div data-page-node-id="0QVnsrMCXHlY1lg22Pfcpb" class="howto">
+          <div data-page-node-id="hmDgSphVsVKY5u1oi4tiWy" class="howto-title"><!--pnid:AbiXTqNesLmXQGMCdZYRO9-->怎么玩 · 手机与电脑</div>
+          <div data-page-node-id="o5m20t5cDVE91YXxoC6Jjp" class="howto-grid">
+            <div data-page-node-id="344ClHWHT6D3by5ZFwQuBm" class="howto-col">
+              <b data-page-node-id="08sNKKPAiVrHbt4EYVwiHD"><!--pnid:jLPHxnRUFLJl6cDjKvFOSi-->手机 / 触屏</b>
+              <span data-page-node-id="ZHzzSGuWVKude09Phced56"><!--pnid:OSNinuKHJgeWIjEQYprwrd-->冲上跳台 → 腾空</span>
+              <span data-page-node-id="HyMMCXHINZfg9rhGBIc5xZ"><!--pnid:wBqbKxPvB3LUNn01HFD52E-->按住 → 俯冲 / 空中旋转</span>
+              <span data-page-node-id="cbiKLTLUSE4D58vcOHkTMd"><!--pnid:DsumJ0DEoN2XOoKbfpchJY-->松开 → 自动回正落地</span>
+              <span data-page-node-id="vDKuYC9TURYng0Vx0r9SEn"><!--pnid:58Tk9tJukag88kHITTH2MZ-->空中松开 → 回正落地</span>
+            </div>
+            <div data-page-node-id="gpelyZBpgOlZKFll1jI5wf" class="howto-col">
+              <b data-page-node-id="VZRaKJwM8syxNy7EtzGNYa"><!--pnid:dZQZGrwSd7Xuwr3Yo7o4Rr-->电脑 / 键盘</b>
+              <span data-page-node-id="uidWvaAA6yNRmnWQ8oPnCT"><!--pnid:QDO4XIwHPOM8y1kCdNrbcD-->空格 / W / ↑ → 俯冲，空中按住旋转</span>
+              <span data-page-node-id="6870MGP1LjPxFM72hweNeG"><!--pnid:TkR0F2EkDhPOYfZ0ag3Euj-->松开 → 回正落地</span>
+              <span data-page-node-id="tDcrZbxbbVcLm0XHkcoAlt"><!--pnid:yJD4mAeZAbXgrYOYxtli3m-->冲上跳台 → 才会腾空飞坡</span>
+              <span data-page-node-id="zPz7zHh0kFHIoKsr6VvygR"><!--pnid:7X6sML0KFkjzMvSL8jur3k-->S / ↓ 俯冲 · R 爬起 · M 静音</span>
+            </div>
+          </div>
+          <div data-page-node-id="OIYDJYAZblw6DpoqkpNaX5" class="howto-warn"><!--pnid:HGKlAQwfGIPYIfyHTULnyL-->落地板角与坡面夹角超过 <b data-page-node-id="C5tsc3jwe5xPRrKAG9gDxQ" id="tol-deg"><!--pnid:NtQYwvwvEUdN0fsSH4BGRg-->45°</b><!--pnid:iLnrEnr6B8e8Z7kfLoIo2q--> 会摔；<b data-page-node-id="9WgFC1q9ArD8MpO9am5lul"><!--pnid:53DVAlij44VKbHU23Q9rOm-->±15°</b><!--pnid:LjfRiWu62nf183QadJfUPM--> 完美落地额外加速加分。空中仪表实时显示角度，绒球帽与木雪橇能提高容错。</div>
+          <div class="howto-warn"><b>按圈数定级：</b>空中按住旋转，按累计角度评 C(180°) / B(360°) / A(540°) / S(720°) / SS(900°) / SSS(1080°)，级别越高焰加速与积分越高；只要落地板角在容错内（默认 34°，绒球帽与私教可提高）就按已达最高级别结算，松开自动回正。</div>
+          <div class="howto-warn"><b>冲坡才起飞 · 纯重力落地：</b>平常贴地滑行不会起跳，只有高速冲上雪坡跳台才会腾空；起飞后没有任何滑翔，按真实重力迅速落回雪面，按住只在空中旋转攒圈数，松开立即回正。</div>
+          <div class="howto-warn"><b>旗门与雪痕：</b>赛道上的红蓝旗门左右交替，穿过即得 180 分并攒连招；厚粉雪坡上双板犁出两条平行雪痕，遇跳台会溅起大片粉雪雾。</div>
+          <div class="howto-warn"><b>意外事件：</b>彩旗绳要在腾空经过时按住才抓得住；路上随机遇到横风、冰面打滑、滚落雪块、软雪堆与顺风，注意稳住落地方向。</div>
+          <div class="howto-warn"><b>主动滑行（不操作会停）：</b>放开手指超过 1 秒就会失速，约 3 秒完全停下并被雪怪追上；必须持续按住俯冲维持速度、冲上跳台做特技点燃加速焰，长按超过 3 秒俯冲会衰减，记得松开再按。</div>
+          <div class="howto-warn"><b>装备切换 & 加速：</b>点「装备工坊」切换出战载具、用雪币把木雪橇进化到宇宙飞船；落地按住俯冲、空中翻满整圈、滑绳与完美落地都会点燃加速焰并放大积分倍率。特技换速度与积分，雪币靠长线积累。</div>
+        </div>
+
+        <button data-page-node-id="XlqmeWqx7UNwBfdJy52gVS" class="start-cta" id="btn-start" type="button"><!--pnid:xw2NESLYEAmonxwB0aTcl4-->开始滑 →</button>
+        <div data-page-node-id="NcsJFv7r8iHQutloZP7YXx" class="menu-btns three">
+          <button data-page-node-id="g91ES6awpJBMxQZ45HcZEx" class="ghost" id="btn-shop" type="button"><!--pnid:4FVPVq5ksyLwjJtx5QbtMo-->装备工坊 <span data-page-node-id="7X39Bpyluv5WnimXDpXfHN" class="coin-icon"><!--pnid:wXKR3UPbcP2l3Ub6C8cQP7-->●</span></button>
+          <button data-page-node-id="C2YSMqwjn9sd3jivLOQNiy" class="ghost gift-btn" id="btn-gift" type="button"><!--pnid:LzIXZCE3w2NTx6tI6SqK5V-->粉丝福利 <span data-page-node-id="MTkUzB7CKRgCAzqc7ynJi7" class="dot" id="gift-dot"><!--pnid:Fd4VOUiIcmv4zNlJGMz9uD-->可领</span></button>
+          <button data-page-node-id="F46Os9Zt9auBIAmvVFiECx" class="ghost" id="btn-rank" type="button"><!--pnid:mh7DmpPuiQulCXXhuhAdbl-->排行榜</button>
+        </div>
+        <p data-page-node-id="3OAKeuSrNxKsaJWFHFrDhy" class="note"><!--pnid:eqGP9JrquzOTbRfqTperft-->离线可玩 · 进度自动保存在本机</p>
+      </div>
+    </div>
+
+    <div data-page-node-id="jGvKyOHsMvxhFGasjKlsPG" class="overlay hidden" id="shop">
+      <div data-page-node-id="uLuw9xvnfWYroj6gR5qJNU" class="card shop-card">
+        <div data-page-node-id="LKv1OtWbr2hUVSO5JixsiP" class="badge"><!--pnid:OueUwa5gqMh8D6mY9d3sqN-->装 备 工 坊</div>
+        <h2 data-page-node-id="3RZtDAYNvTKOizq58BUpgP"><!--pnid:FIs8GDfWrpQNDpESlJME9Q-->给小雪人配一身离谱装备 · 木雪橇进化到宇宙飞船</h2>
+        <div data-page-node-id="btJgzyig5XPA6kEViExHSB" class="shop-coins"><!--pnid:X8n4qItLjuLItELdj3bHKn-->拥有雪币 <span data-page-node-id="MZEY4vcRL0YUQ7E7jbd054" class="coin-icon"><!--pnid:wRT9FxzoY2VZgGdxas2Dj8-->●</span> <b data-page-node-id="SHd0BskWuGDHGcDrUMRqlW" id="shop-coins"><!--pnid:EaOmAMPmkkOa4xsDc78zaA-->0</b></div>
+
+        <div data-page-node-id="YUuVMt1ueigoAf02SEY6u2" class="section-title"><!--pnid:piurPBhsAWH9ZjYYLJaUM1-->出战载具（点一下即切换，下一局生效）</div>
+        <div data-page-node-id="XEka7l4CoLRVMvoKwvooFj" class="vehicle-row" id="vehicle-row">
+          <button data-page-node-id="l4gvydsBFWwjoiBfNgdo4V" class="veh active" data-veh="ski" type="button"><!--pnid:9AjOWZVmh6szR7yYiWeNQj-->滑雪板</button>
+          <button data-page-node-id="4NXNGlPaD2vm8xxZJMzCSo" class="veh" data-veh="sled" type="button"><!--pnid:15JQFlsqg71H0rmJ7J4asm-->木雪橇</button>
+          <button data-page-node-id="DViHwRlgqwhrkpBJ1riqQQ" class="veh" data-veh="penguin" type="button"><!--pnid:ZRHEDzrBgmSyGimrarirw0-->企鹅伙伴</button>
+          <button data-page-node-id="R8nOuXO0A7PkcC1IKra9Qa" class="veh" data-veh="snowball" type="button"><!--pnid:iC8PWzIjyJYLXFecNp6GsM-->滚雪球</button>
+        </div>
+        <div data-page-node-id="U7UOjDsCz1cCFESDJyE2ok" class="pick-desc" id="veh-desc"><!--pnid:mpXTYK0j27bh6yANRnR4Qz-->灵活均衡，俯冲与后空翻最顺手</div>
+
+        <div data-page-node-id="SB9Lj1fw1OMWuhPrOibKsy" class="section-title"><!--pnid:tMKccqj8GTNtEqOIirHcBP-->装备升级（雪币稀缺，优先冲雪橇进化）</div>
+        <div data-page-node-id="gXNBU6APkQjQt733gQXSIq" id="equip-list"></div>
+        <div class="section-title">常驻补给（雪币长线消耗，装备满级也继续有用）</div>
+        <div id="supply-list"></div>
+
+        <div data-page-node-id="H1dx1lO7WJaWrJV06gc6jh" class="menu-btns">
+          <button data-page-node-id="awKXNglRi6bFzO0G3jKI9E" id="btn-shop-back" type="button"><!--pnid:ubCfaS7wMXwQV3jCY8NvNN-->返回</button>
+          <button data-page-node-id="Yu92VCr8YfTjjYugzeqh0W" class="ghost" id="btn-shop-gift" type="button"><!--pnid:Zqd07dHREcIwNInAh8JzEY-->粉丝福利</button>
+        </div>
+      </div>
+    </div>
+
+    <div data-page-node-id="RSXCvB0bZpcMq8OoCHOaku" class="overlay hidden" id="gift">
+      <div data-page-node-id="gaIKLpmqGgFm6JasvFI2cw" class="card gift-card">
+        <div data-page-node-id="wCTdjVtdeDj08KWcIr7N9Q" class="badge"><!--pnid:QQTxgTATQ4LjmIUG7OYCBS-->粉 丝 福 利</div>
+        <h2 data-page-node-id="l7tDZhJlJ295ekReDC0kM0"><!--pnid:KHUq3TR2Be5F0nGHmWN8mj-->关注点赞，送金币送装备</h2>
+        <div data-page-node-id="GJSyPf8udbkJlSPmf4DwBl" class="gift-platform" id="gift-platform"></div>
+        <div data-page-node-id="dn9472ekLt9YbGxoruFTao" id="gift-list"></div>
+        <div data-page-node-id="Fo2Reg9bENVA0gyw0YGYmd" class="code-box">
+          <div data-page-node-id="Ze5zlblWdQ0uD9g7moS7j3" class="section-title"><!--pnid:Xo263g2e1vgjrcfgjv79yr-->口令兑换（UP 主评论区 / 笔记置顶）</div>
+          <div data-page-node-id="tDQuTaMJZ9Kr40Dh9JKA72" class="code-row">
+            <input data-page-node-id="n3XUBCQBHSxCZwwx7KtP0g" autocomplete="off" id="code-input" maxlength="16" placeholder="输入口令" type="text">
+            <button data-page-node-id="N4lRO1yMyxLXOoU0N1LoMk" id="btn-code" type="button"><!--pnid:qxarrfCZR31BW7bmISK6c7-->兑换</button>
+          </div>
+          <div data-page-node-id="xZHvfU27MwoGlhfXzQOjCb" class="code-msg" id="code-msg"></div>
+        </div>
+        <div data-page-node-id="DWpgcwii5sS8zW8wlwaEwQ" class="menu-btns">
+          <button data-page-node-id="TTsxxQXB72VPG8ZC4O3XFd" id="btn-gift-back" type="button"><!--pnid:vmhwap7Bu4NOPa8Gzj6JdD-->返回</button>
+          <button data-page-node-id="zw4sUZLd0lAPQki9X84wa5" class="ghost" id="btn-gift-refresh" type="button"><!--pnid:r21bsmh57aiL6rRRwLsoyb-->重新校验</button>
+        </div>
+      </div>
+    </div>
+
+    <div data-page-node-id="gf2JyxKunldUjnlelHNEWQ" class="overlay hidden" id="rank">
+      <div data-page-node-id="9sIKkOzhGjSgxEgyvEWJJo" class="card rank-card">
+        <div data-page-node-id="Sbiwu3MbSlThgvPNEtGtwN" class="badge"><!--pnid:OAYKxHqo2UZBxM2gpyhVTM-->雪 场 排 行 榜</div>
+        <h2 data-page-node-id="RD2RD68uHpePXcLRrcPsqT"><!--pnid:xyD37sgevZVPB9mypcpq9X-->滑得有多离谱，榜上见</h2>
+        <div data-page-node-id="UCSyg65oo5nV9xbOTJSZvp" class="pick-row" id="rank-tabs">
+          <button data-page-node-id="9IYmKt59hrfWXWvZa9HMOR" class="chip active" data-period="local" type="button"><!--pnid:mtsbbJMRctsj0iITmiFVb4-->本机榜</button>
+          <button data-page-node-id="T9kxH0rypWSJAbioPfQsAo" class="chip" data-period="week" type="button"><!--pnid:xa1PIigUH15Kru0erFsPVu-->B站周榜</button>
+          <button data-page-node-id="q5RZzmV52Oei4gt4oobN8V" class="chip" data-period="day" type="button"><!--pnid:q37SfktkzeE35rcx3UyYWE-->B站日榜</button>
+        </div>
+        <div data-page-node-id="uiTD2XQ1L7TakVrJLReXcz" class="rank-note" id="rank-note"></div>
+        <div data-page-node-id="t3gGQJPGXuoOeDAEqKbscJ" class="rank-me" id="rank-me"></div>
+        <div data-page-node-id="bf9Oe2saQGSNn2WrQ6Hv3z" id="rank-list"></div>
+        <div data-page-node-id="SYYgbPhMN2WzNRvHwUCiSh" class="menu-btns">
+          <button data-page-node-id="GWOIykVXS73Cd4jsHzcWno" id="btn-rank-back" type="button"><!--pnid:Rsb7alUuuTNiIHuunWB7qX-->返回</button>
+          <button data-page-node-id="aIP98O7Z7FiQKuTET9wdAI" class="ghost" id="btn-rank-refresh" type="button"><!--pnid:IvuMWYpWA8qqGmMANotETh-->刷新榜单</button>
+        </div>
+      </div>
+    </div>
+
+    <div data-page-node-id="cKQVwnxx7S5QJRRB9OmI85" class="overlay hidden" id="result">
+      <div data-page-node-id="J8kfs3nUajcg3bkIFmualR" class="card result-card">
+        <div data-page-node-id="hz5PalpJLdj2xLAMitLKEY" class="badge"><!--pnid:EiCuFXu9l0h6H7B5DcKwLx-->本 局 雪 痕</div>
+        <canvas data-page-node-id="6ex22z8nSgTuoJqasir3o5" height="720" id="poster" width="540"></canvas>
+        <div data-page-node-id="JOVZx3C7HJ093ZuB4CVnIB" class="rank-submit-box" id="rank-submit-box">
+          <span data-page-node-id="iuHtYfyFaTYvH9YmeoSCen" id="rank-submit-msg"></span>
+          <button data-page-node-id="YoJmZRNgRqgXoDpKtsJQ00" id="btn-rank-submit" type="button"><!--pnid:codICaLEd29R6q93h5uYNt-->上榜</button>
+        </div>
+        <div data-page-node-id="8rs1WPq9I95NVFEqr3Rl9K" class="actions">
+          <button data-page-node-id="xSGDJp8n8dp6ua7ubFhMZ3" id="btn-again" type="button"><!--pnid:m0PA2uguYngBU09OIG78vJ-->再滑一局</button>
+          <button data-page-node-id="yMeW0tRRgyyMpFqBHQfW7x" class="ghost" id="btn-result-shop" type="button"><!--pnid:cej35jNOcuKauIARPr5tjf-->升级装备</button>
+          <button data-page-node-id="jO2ZPYM2IcrQACr8EEVPs5" class="ghost" id="btn-save" type="button"><!--pnid:0lah04YOKj5Q9hvGmMwB7F-->保存雪痕图</button>
+          <button data-page-node-id="dNyL7BKNfxkz4OUDqWDlaZ" class="ghost" id="btn-result-rank" type="button"><!--pnid:BPwwSkn6ekcNhyFBmENHUL-->排行榜</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script data-page-node-id="W7yeV0DPY2ASUoAkPHC12x" src="./main.js"></script>
+  <!--pnid:KnhKiuMPh1GnxQKQiUcN2j-->
+</body>
+</html>
